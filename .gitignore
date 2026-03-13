@@ -4,9 +4,8 @@ __pycache__/
 .venv/
 
 # Data (runtime state, auto-generated)
-data/*.json
-data/*.json.bak
-data/*.json.tmp
+data/global/
+data/rooms/
 
 # Keep config/schema files in data/
 !data/room_dag.yaml
