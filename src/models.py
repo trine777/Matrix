@@ -38,10 +38,19 @@ class SeatState(str, Enum):
 
 
 class RoomState(str, Enum):
-    idle = "idle"          # 常驻待命，可接受任务 (≈ docker exited/stopped)
-    active = "active"      # 任务运行中 (≈ docker running)
-    paused = "paused"      # 管理员暂停 (≈ docker paused)
-    archived = "archived"  # 永久下线 (≈ docker removed)
+    """Derived state for API compatibility — not stored directly."""
+    idle = "idle"
+    active = "active"
+    paused = "paused"
+    archived = "archived"
+
+
+class RoomRunStatus(str, Enum):
+    """Stored on RoomRun — actual runtime status."""
+    active = "active"
+    paused = "paused"
+    completed = "completed"
+    failed = "failed"
 
 
 class NodeType(str, Enum):
@@ -287,35 +296,42 @@ class MemoryConfig(BaseModel):
     auto_summarize: bool = True  # 任务关闭时自动生成回顾
 
 
-class RoomContext(BaseModel):
-    public_docs: list[str] = []
-    execution_records: list[str] = []
-    retrospectives: list[str] = []
-    admin_custom: list[str] = []
-    rag_enabled: bool = False
-    rag_index_id: Optional[str] = None
-
-
-class Room(BaseModel):
+class RoomSpec(BaseModel):
+    """Static definition — what a room IS. (≈ image / directory / package)"""
     room_id: str = Field(default_factory=lambda: _id("room-"))
+    version: str = "v1"
     name: str
     description: str = ""
+    workflow_id: str = ""
     auth_method: str = "password"
     credentials_hash: str = ""
-    workflow_id: str = ""
-    current_task_id: Optional[str] = None
-    task_history: list[str] = []           # 历史 task_id 列表（积累）
-    run_count: int = 0                     # 已完成任务轮次
     plugin_id: str = ""
     seat_id: Optional[str] = None
-    context: RoomContext = RoomContext()
+    scripts: list[str] = []
+    context_tools: list[str] = []
+    public_docs: list[str] = []
+    sub_room_specs: list[str] = []
+    refs: list[str] = []
     memory: MemoryConfig = MemoryConfig()
     communication: Communication = Communication()
-    context_tools: list[str] = []
-    scripts: list[str] = []
-    state: RoomState = RoomState.idle
+    rag_enabled: bool = False
+    rag_index_id: Optional[str] = None
+    archived: bool = False
     created_by: str = ""
     created_at: datetime = Field(default_factory=datetime.utcnow)
+
+
+class RoomRun(BaseModel):
+    """Dynamic runtime — what a room is DOING right now. (≈ container / process)"""
+    run_id: str = Field(default_factory=lambda: _id("run-"))
+    room_id: str
+    task_id: str = ""
+    status: RoomRunStatus = RoomRunStatus.active
+    execution_records: list[str] = []
+    retrospective: Optional[str] = None
+    child_run_ids: list[str] = []
+    created_at: datetime = Field(default_factory=datetime.utcnow)
+    completed_at: Optional[datetime] = None
 
 
 # ── Seat ──────────────────────────────────────────────────────────

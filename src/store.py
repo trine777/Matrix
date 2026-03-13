@@ -17,7 +17,7 @@ from typing import Any, Optional
 
 from .models import (
     Skill, NodeTemplate, WorkflowDefinition,
-    Room, Seat, Task, Plugin,
+    RoomSpec, RoomRun, Seat, Task, Plugin,
     Artifact, FinalArtifact, HumanReview, LogEntry,
 )
 
@@ -26,7 +26,8 @@ _TABLES = {
     "skills": Skill,
     "node_templates": NodeTemplate,
     "workflows": WorkflowDefinition,
-    "rooms": Room,
+    "room_specs": RoomSpec,
+    "room_runs": RoomRun,
     "seats": Seat,
     "tasks": Task,
     "plugins": Plugin,
@@ -51,7 +52,8 @@ class Store:
         self.skills: dict[str, Skill] = {}
         self.node_templates: dict[str, NodeTemplate] = {}
         self.workflows: dict[str, WorkflowDefinition] = {}
-        self.rooms: dict[str, Room] = {}
+        self.room_specs: dict[str, RoomSpec] = {}
+        self.room_runs: dict[str, RoomRun] = {}
         self.seats: dict[str, Seat] = {}
         self.tasks: dict[str, Task] = {}
         self.plugins: dict[str, Plugin] = {}
@@ -160,38 +162,46 @@ class Store:
         """启动后自检：修复崩溃导致的状态不一致。
 
         检查项：
-        1. Room 是 active，但 current_task 不存在或已 closed → 回退到 idle
-        2. Task 是 running/rule_checking，但 Room 不是 active → 标记 blocked
-        3. Seat 是 running，但对应 Room 不是 active → reset
+        1. RoomRun active 但 task 不存在或已 closed → 标记 completed
+        2. Task 在瞬态中 但没有 active RoomRun → 标记 blocked
+        3. Seat running 但没有 active RoomRun → reset
         """
+        from .models import RoomRunStatus, SeatState, TaskState
+
         healed = 0
-        for room in self.rooms.values():
-            # Room active 但没有有效任务 → 回退 idle
-            if room.state.value == "active":
-                task = self.tasks.get(room.current_task_id) if room.current_task_id else None
+
+        # RoomRun active but task doesn't exist or is closed → complete
+        for run in self.room_runs.values():
+            if run.status == RoomRunStatus.active:
+                task = self.tasks.get(run.task_id) if run.task_id else None
                 if task is None or task.state.value == "closed":
-                    print(f"[store] HEAL: room {room.room_id} active but no running task → idle")
-                    from .models import RoomState
-                    room.state = RoomState.idle
+                    print(f"[store] HEAL: run {run.run_id} active but no running task → completed")
+                    run.status = RoomRunStatus.completed
                     healed += 1
 
-            # Seat running 但 Room 不 active → reset
-            if room.seat_id:
-                seat = self.seats.get(room.seat_id)
-                if seat and seat.state.value == "running" and room.state.value != "active":
-                    print(f"[store] HEAL: seat {seat.seat_id} running but room idle → unregistered")
-                    from .models import SeatState
+        # Seat running but no active run for its room → reset
+        for spec in self.room_specs.values():
+            if spec.seat_id:
+                seat = self.seats.get(spec.seat_id)
+                has_active = any(
+                    r.room_id == spec.room_id and r.status == RoomRunStatus.active
+                    for r in self.room_runs.values()
+                )
+                if seat and seat.state.value == "running" and not has_active:
+                    print(f"[store] HEAL: seat {seat.seat_id} running but no active run → unregistered")
                     seat.state = SeatState.unregistered
                     seat.agent_id = None
                     healed += 1
 
-        # Task stuck in transient states
+        # Task stuck in transient states without active run
         for task in self.tasks.values():
             if task.state.value in ("rule_checking",):
-                room = self.rooms.get(task.room_id)
-                if not room or room.state.value != "active":
+                has_active = any(
+                    r.task_id == task.task_id and r.status == RoomRunStatus.active
+                    for r in self.room_runs.values()
+                )
+                if not has_active:
                     print(f"[store] HEAL: task {task.task_id} stuck in {task.state.value} → blocked")
-                    from .models import TaskState
                     task.state = TaskState.blocked
                     healed += 1
 

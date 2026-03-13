@@ -126,15 +126,15 @@ class ReplyHumanMessageRequest(BaseModel):
 
 @router.post("/request-plugin", response_model=RequestPluginResponse)
 async def request_plugin(req: RequestPluginRequest):
-    room = store.rooms.get(req.room_id)
-    if not room:
+    spec = store.room_specs.get(req.room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
 
-    seat = store.seats.get(room.seat_id)
+    seat = store.seats.get(spec.seat_id)
     if not seat:
         raise HTTPException(500, "Seat not found for room")
 
-    plugin = store.plugins.get(room.plugin_id)
+    plugin = store.plugins.get(spec.plugin_id)
     if not plugin:
         raise HTTPException(500, "Plugin not found for room")
 
@@ -142,7 +142,7 @@ async def request_plugin(req: RequestPluginRequest):
     seat.state = SeatState.requesting
 
     # verify credentials
-    if req.credentials != room.credentials_hash:
+    if req.credentials != spec.credentials_hash:
         seat.state = SeatState.rejected
         return RequestPluginResponse(
             plugin_id="", room_id=req.room_id, work_manual={},
@@ -153,7 +153,7 @@ async def request_plugin(req: RequestPluginRequest):
     seat.state = SeatState.verified
     return RequestPluginResponse(
         plugin_id=plugin.plugin_id,
-        room_id=room.room_id,
+        room_id=spec.room_id,
         work_manual=plugin.work_manual,
     )
 
@@ -162,18 +162,23 @@ async def request_plugin(req: RequestPluginRequest):
 
 @router.post("/enter-room", response_model=EnterRoomResponse)
 async def enter_room(req: EnterRoomRequest):
-    room = store.rooms.get(req.room_id)
-    if not room:
+    spec = store.room_specs.get(req.room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
 
-    seat = store.seats.get(room.seat_id)
+    seat = store.seats.get(spec.seat_id)
     if not seat:
         raise HTTPException(500, "Seat not found")
 
     if seat.state not in (SeatState.verified, SeatState.plugin_loaded):
         raise HTTPException(400, f"Seat not ready: {seat.state.value}")
 
-    task = store.tasks.get(room.current_task_id)
+    from ..engine import get_active_run
+    active_run = get_active_run(spec.room_id, store)
+    if not active_run:
+        raise HTTPException(400, "No active run in room")
+
+    task = store.tasks.get(active_run.task_id)
     if not task:
         raise HTTPException(400, "No active task in room")
 
@@ -201,7 +206,7 @@ async def enter_room(req: EnterRoomRequest):
 
     contract = generate_task_contract(task, store)
     return EnterRoomResponse(
-        room_id=room.room_id,
+        room_id=spec.room_id,
         seat_id=seat.seat_id,
         task_contract=contract,
         node_list=node_list,
@@ -389,10 +394,10 @@ async def finish_node(req: FinishNodeRequest):
 
 @router.get("/threads")
 async def list_threads(room_id: str, type: Optional[str] = None, status: Optional[str] = None):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    threads = room.communication.threads
+    threads = spec.communication.threads
     if type:
         threads = [t for t in threads if t.type.value == type]
     if status:
@@ -402,10 +407,10 @@ async def list_threads(room_id: str, type: Optional[str] = None, status: Optiona
 
 @router.get("/threads/{thread_id}")
 async def get_thread(thread_id: str, room_id: str):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    for t in room.communication.threads:
+    for t in spec.communication.threads:
         if t.thread_id == thread_id:
             return t
     raise HTTPException(404, "Thread not found")
@@ -413,23 +418,23 @@ async def get_thread(thread_id: str, room_id: str):
 
 @router.post("/threads")
 async def post_thread(room_id: str, req: PostThreadRequest):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
     thread = Thread(
         type=req.type, title=req.title, content=req.content,
         node_id=req.node_id, created_by="agent",
     )
-    room.communication.threads.append(thread)
+    spec.communication.threads.append(thread)
     return {"thread_id": thread.thread_id}
 
 
 @router.post("/threads/{thread_id}/reply")
 async def reply_thread(thread_id: str, room_id: str, req: ReplyRequest):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    for t in room.communication.threads:
+    for t in spec.communication.threads:
         if t.thread_id == thread_id:
             reply = ThreadReply(author="agent", content=req.content)
             t.replies.append(reply)
@@ -439,10 +444,10 @@ async def reply_thread(thread_id: str, room_id: str, req: ReplyRequest):
 
 @router.post("/threads/{thread_id}/resolve")
 async def resolve_thread(thread_id: str, room_id: str):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    for t in room.communication.threads:
+    for t in spec.communication.threads:
         if t.thread_id == thread_id:
             t.status = ThreadStatus.resolved
             return {"ok": True}
@@ -451,18 +456,18 @@ async def resolve_thread(thread_id: str, room_id: str):
 
 @router.get("/human-messages")
 async def list_human_messages(room_id: str):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    return {"messages": room.communication.human_messages}
+    return {"messages": spec.communication.human_messages}
 
 
 @router.post("/human-messages/{message_id}/reply")
 async def reply_human_message(message_id: str, room_id: str, req: ReplyRequest):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    for m in room.communication.human_messages:
+    for m in spec.communication.human_messages:
         if m.message_id == message_id:
             reply = ThreadReply(author="agent", content=req.content)
             m.replies.append(reply)

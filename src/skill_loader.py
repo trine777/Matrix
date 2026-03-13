@@ -273,15 +273,15 @@ def load_seo_writer_family(skill_dir: str) -> dict:
     workflow_id = r.json()["workflow_id"]
 
     # Create room
-    from .models import Room, Plugin, Seat, Task, TaskState, RoomState
+    from .models import RoomSpec, Plugin, Seat, Task, TaskState, RoomState
 
-    room = Room(
+    spec = RoomSpec(
         name="SEO Writing Room",
         description="SEO文章写作工作间",
         credentials_hash="seo123",
         workflow_id=workflow_id,
     )
-    plugin = Plugin(room_id=room.room_id, work_manual={
+    plugin = Plugin(room_id=spec.room_id, work_manual={
         "family": "seo_article_writer",
         "workflow": "提取意图 → 关键词图谱 → 大纲(+验证) → 正文(+质检) → 交付包",
         "formula": "a1→a2→a3→a4→{pass:a5|fail:[a3→a4]×3}→a6→{pass:a7|fail:[a5→a6]×2}",
@@ -291,16 +291,16 @@ def load_seo_writer_family(skill_dir: str) -> dict:
             "所有LLM输出需符合对应nail的output schema",
         ],
     })
-    seat = Seat(room_id=room.room_id)
-    room.plugin_id = plugin.plugin_id
-    room.seat_id = seat.seat_id
+    seat = Seat(room_id=spec.room_id)
+    spec.plugin_id = plugin.plugin_id
+    spec.seat_id = seat.seat_id
 
     # Store directly (we're already on the server side, but let's use API)
     r = c.post("/api/admin/create-room", json={
-        "name": room.name,
+        "name": spec.name,
         "workflow_id": workflow_id,
         "password": "seo123",
-        "description": room.description,
+        "description": spec.description,
     })
     r.raise_for_status()
     room_data = r.json()

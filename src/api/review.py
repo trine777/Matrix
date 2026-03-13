@@ -10,7 +10,7 @@ import json as _json
 logger = logging.getLogger("matrix.review")
 
 from ..models import (
-    TaskState, SeatState, RoomState,
+    TaskState, SeatState, RoomRunStatus,
     ReviewDecision, ReviewRound, HumanReview, FinalArtifact,
 )
 from ..store import store
@@ -201,31 +201,34 @@ async def submit_score(req: SubmitScoreRequest):
     # success -> closed
     task.state = TaskState.closed
 
-    room = store.rooms.get(task.room_id)
-    if room:
-        # 积累上下文：记录本轮执行摘要
-        summary = (f"task={task.task_id} v{task.artifact_version} "
-                   f"score={req.score} agent={task.assigned_agent_id}")
-        room.context.execution_records.append(summary)
+    spec = store.room_specs.get(task.room_id)
+    if spec:
+        from ..engine import get_active_run, get_run_count
+        from datetime import datetime
 
-        # 记录历史 + 计数
-        room.task_history.append(task.task_id)
-        room.run_count += 1
+        active_run = get_active_run(task.room_id, store)
+        if active_run:
+            # 积累上下文
+            summary = (f"task={task.task_id} v{task.artifact_version} "
+                       f"score={req.score} agent={task.assigned_agent_id}")
+            active_run.execution_records.append(summary)
 
-        # room: active -> idle（回到待命，可接受下一个任务）
-        room.state = RoomState.idle
+            # run: active → completed
+            active_run.status = RoomRunStatus.completed
+            active_run.completed_at = datetime.utcnow()
 
         # seat: reset to unregistered（为下次任务准备）
-        seat = store.seats.get(room.seat_id)
+        seat = store.seats.get(spec.seat_id)
         if seat:
             seat.state = SeatState.unregistered
             seat.agent_id = None
 
         # memory hook：生成回顾 + 可选外部记忆同步
-        await on_task_closed(room, task, store)
+        await on_task_closed(spec, active_run, task, store)
 
+        run_count = get_run_count(task.room_id, store)
         logger.info("review SCORED: task=%s score=%d → closed | room %s → idle (run #%d)",
-                    task.task_id, req.score, room.room_id, room.run_count)
+                    task.task_id, req.score, spec.room_id, run_count)
     else:
         logger.info("review SCORED: task=%s score=%d → closed", task.task_id, req.score)
 
@@ -242,7 +245,7 @@ async def review_page(task_id: str):
         return HTMLResponse("<h1>Task not found</h1>", status_code=404)
 
     wf = store.workflows.get(task.workflow_id)
-    room = store.rooms.get(task.room_id)
+    spec = store.room_specs.get(task.room_id)
 
     artifacts = [
         a for a in store.artifacts.values() if a.task_id == task_id
@@ -327,7 +330,7 @@ async def review_page(task_id: str):
     else:
         actions_html = f'<div class="status-badge status-{state}">{state}</div>'
 
-    room_name = room.name if room else "Unknown"
+    room_name = spec.name if spec else "Unknown"
 
     return HTMLResponse(f"""<!DOCTYPE html>
 <html lang="zh">

@@ -1,11 +1,12 @@
 """State machines + TaskContract generation — derived from docs/matrix-spec.yaml machines section."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
 from .models import (
-    TaskState, SeatState, RoomState, InputSource, WorkflowType,
-    Task, TaskContract, TaskContractInput, TaskContractOutput,
+    TaskState, SeatState, RoomState, RoomRunStatus, InputSource, WorkflowType,
+    Task, RoomSpec, RoomRun, TaskContract, TaskContractInput, TaskContractOutput,
     TaskContractSkills, FlowControl, RuntimeState, InputRef, InputSchema,
     RejectionFeedback, RejectionItem,
 )
@@ -94,23 +95,51 @@ SEAT_MACHINE = StateMachine(
     ],
 )
 
-ROOM_MACHINE = StateMachine(
-    name="room_state",
-    initial=RoomState.idle,
-    terminal=[RoomState.archived],
+ROOM_RUN_MACHINE = StateMachine(
+    name="room_run_status",
+    initial=RoomRunStatus.active,
+    terminal=[RoomRunStatus.completed, RoomRunStatus.failed],
     transitions=[
-        # 启停循环（核心）
-        Transition(RoomState.idle, RoomState.active, "task_mounted"),
-        Transition(RoomState.active, RoomState.idle, "task_closed",
-                   None, "record_history;accumulate_context;reset_seat"),
-        # idle → active → idle → active → ... 可无限循环
-        # 暂停/恢复
-        Transition(RoomState.active, RoomState.paused, "pause"),
-        Transition(RoomState.paused, RoomState.idle, "resume"),
-        # 下线（仅 idle 态可下线）
-        Transition(RoomState.idle, RoomState.archived, "archive"),
+        Transition(RoomRunStatus.active, RoomRunStatus.paused, "pause"),
+        Transition(RoomRunStatus.active, RoomRunStatus.completed, "task_closed",
+                   None, "record_retrospective"),
+        Transition(RoomRunStatus.active, RoomRunStatus.failed, "task_failed"),
+        Transition(RoomRunStatus.paused, RoomRunStatus.active, "resume"),
+        Transition(RoomRunStatus.paused, RoomRunStatus.completed, "cancel"),
     ],
 )
+
+
+# ── Room state helpers ───────────────────────────────────────────
+
+def get_active_run(room_id: str, store) -> Optional[RoomRun]:
+    """Find the active or paused RoomRun for a given room_id."""
+    for run in store.room_runs.values():
+        if run.room_id == room_id and run.status in (RoomRunStatus.active, RoomRunStatus.paused):
+            return run
+    return None
+
+
+def derive_room_state(spec: RoomSpec, store) -> RoomState:
+    """Derive high-level room state from spec + runs."""
+    if spec.archived:
+        return RoomState.archived
+    active_run = get_active_run(spec.room_id, store)
+    if active_run is None:
+        return RoomState.idle
+    if active_run.status == RoomRunStatus.paused:
+        return RoomState.paused
+    return RoomState.active
+
+
+def get_run_count(room_id: str, store) -> int:
+    return sum(1 for r in store.room_runs.values()
+               if r.room_id == room_id and r.status == RoomRunStatus.completed)
+
+
+def get_run_history(room_id: str, store) -> list[str]:
+    return [r.task_id for r in store.room_runs.values()
+            if r.room_id == room_id]
 
 
 # ── TaskContract generation ───────────────────────────────────────

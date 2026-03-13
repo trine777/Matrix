@@ -18,7 +18,7 @@ from typing import Any, Optional
 logger = logging.getLogger("matrix.memory")
 
 
-def build_retrospective(room, task, artifacts: list, review) -> dict:
+def build_retrospective(spec, run, task, artifacts: list, review) -> dict:
     """从任务执行中构建回顾记录。"""
     # 收集本轮产出摘要
     artifact_summary = []
@@ -44,8 +44,8 @@ def build_retrospective(room, task, artifacts: list, review) -> dict:
 
     return {
         "task_id": task.task_id,
-        "room_id": room.room_id,
-        "run_number": room.run_count,
+        "room_id": spec.room_id,
+        "run_id": run.run_id if run else None,
         "workflow_id": task.workflow_id,
         "agent_id": task.assigned_agent_id,
         "artifact_version": task.artifact_version,
@@ -57,10 +57,14 @@ def build_retrospective(room, task, artifacts: list, review) -> dict:
     }
 
 
-async def on_task_closed(room, task, store) -> Optional[dict]:
+async def on_task_closed(spec, run, task, store) -> Optional[dict]:
     """任务关闭时的 memory hook。
 
-    Returns: retrospective dict, or None if nothing to do.
+    Args:
+        spec: RoomSpec (static definition)
+        run: RoomRun (current execution instance, may be None)
+        task: Task
+        store: Store
     """
     # 收集本任务的产出
     task_artifacts = [
@@ -70,22 +74,23 @@ async def on_task_closed(room, task, store) -> Optional[dict]:
     review = store.human_reviews.get(task.task_id)
 
     # 构建回顾
-    retro = build_retrospective(room, task, task_artifacts, review)
+    retro = build_retrospective(spec, run, task, task_artifacts, review)
 
-    # 1. 本地写入（始终执行）
+    # 1. 写入 RoomRun（每个 run 有自己的 retrospective）
     import json
-    room.context.retrospectives.append(json.dumps(retro, ensure_ascii=False))
-    logger.info("retrospective recorded: room=%s run=#%d score=%s",
-                room.room_id, room.run_count, retro.get("score"))
+    if run:
+        run.retrospective = json.dumps(retro, ensure_ascii=False)
+    logger.info("retrospective recorded: room=%s run=%s score=%s",
+                spec.room_id, run.run_id if run else "?", retro.get("score"))
 
     # 2. 外部记忆系统（插口，enabled 时执行）
-    if room.memory.enabled and room.memory.endpoint:
-        await _send_to_memory(room, retro)
+    if spec.memory.enabled and spec.memory.endpoint:
+        await _send_to_memory(spec, retro)
 
     return retro
 
 
-async def _send_to_memory(room, retro: dict):
+async def _send_to_memory(spec, retro: dict):
     """发送回顾到外部 MCP 记忆系统。"""
     import json
     try:
@@ -94,16 +99,16 @@ async def _send_to_memory(room, retro: dict):
         logger.warning("httpx not installed, skip memory sync")
         return
 
-    endpoint = room.memory.endpoint.rstrip("/")
+    endpoint = spec.memory.endpoint.rstrip("/")
     content = (
-        f"Room {room.name} (run #{retro['run_number']}): "
+        f"Room {spec.name} (run {retro.get('run_id', '?')}): "
         f"agent={retro['agent_id']}, score={retro['score']}, "
         f"artifacts={len(retro['artifacts'])}, "
         f"feedback={retro['feedback'] or 'none'}"
     )
-    tags = ["room-retrospective", room.room_id, retro["task_id"]]
-    if room.memory.partition:
-        tags.append(f"partition:{room.memory.partition}")
+    tags = ["room-retrospective", spec.room_id, retro["task_id"]]
+    if spec.memory.partition:
+        tags.append(f"partition:{spec.memory.partition}")
 
     payload = {
         "jsonrpc": "2.0",

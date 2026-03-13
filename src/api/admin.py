@@ -9,14 +9,17 @@ logger = logging.getLogger("matrix.admin")
 
 from ..models import (
     Skill, NodeTemplate, WorkflowDefinition, WorkflowStep,
-    Room, Seat, Task, Plugin, InputBinding,
+    RoomSpec, RoomRun, RoomRunStatus, Seat, Task, Plugin, InputBinding,
     NodeInput, NodeOutput, NodeSkills, InputSchema, InputSource,
     ValidationRule, ValidationRuleType, QualityGate, RetryPolicy,
     SkeletonProtocol, NodeType, ArtifactRole,
     TaskState, RoomState, _id,
 )
 from ..store import store
-from ..engine import TASK_MACHINE, ROOM_MACHINE
+from ..engine import (
+    TASK_MACHINE, ROOM_RUN_MACHINE,
+    get_active_run, derive_room_state, get_run_count, get_run_history,
+)
 
 router = APIRouter()
 
@@ -159,7 +162,7 @@ async def create_room(req: CreateRoomRequest):
     if req.workflow_id not in store.workflows:
         raise HTTPException(400, f"Workflow not found: {req.workflow_id}")
 
-    room = Room(
+    spec = RoomSpec(
         name=req.name,
         description=req.description,
         credentials_hash=req.password,
@@ -167,19 +170,19 @@ async def create_room(req: CreateRoomRequest):
         scripts=req.scripts,
         context_tools=req.context_tools,
     )
-    plugin = Plugin(room_id=room.room_id)
-    seat = Seat(room_id=room.room_id)
+    plugin = Plugin(room_id=spec.room_id)
+    seat = Seat(room_id=spec.room_id)
 
-    room.plugin_id = plugin.plugin_id
-    room.seat_id = seat.seat_id
+    spec.plugin_id = plugin.plugin_id
+    spec.seat_id = seat.seat_id
 
-    store.rooms[room.room_id] = room
+    store.room_specs[spec.room_id] = spec
     store.plugins[plugin.plugin_id] = plugin
     store.seats[seat.seat_id] = seat
 
-    logger.info("room created: %s (%s) workflow=%s", room.room_id, req.name, req.workflow_id)
+    logger.info("room created: %s (%s) workflow=%s", spec.room_id, req.name, req.workflow_id)
     return CreateRoomResponse(
-        room_id=room.room_id,
+        room_id=spec.room_id,
         plugin_id=plugin.plugin_id,
         seat_id=seat.seat_id,
     )
@@ -187,18 +190,19 @@ async def create_room(req: CreateRoomRequest):
 
 @router.post("/create-task", response_model=CreateTaskResponse)
 async def create_task(req: CreateTaskRequest):
-    room = store.rooms.get(req.room_id)
-    if not room:
+    spec = store.room_specs.get(req.room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
 
-    # pre: room must be idle (stopped, ready for next task)
-    if room.state != RoomState.idle:
+    # pre: room must be idle (no active run, not archived)
+    state = derive_room_state(spec, store)
+    if state != RoomState.idle:
         raise HTTPException(400,
-            f"Room must be idle to accept tasks (current: {room.state.value})")
+            f"Room must be idle to accept tasks (current: {state.value})")
 
     task = Task(
-        workflow_id=room.workflow_id,
-        room_id=room.room_id,
+        workflow_id=spec.workflow_id,
+        room_id=spec.room_id,
         assigned_agent_id=req.agent_id,
         assigned_reviewer_id=req.reviewer_id,
     )
@@ -207,9 +211,13 @@ async def create_task(req: CreateTaskRequest):
     task.state = TaskState.ready
     store.tasks[task.task_id] = task
 
-    # room: idle -> active (正式迁移 task_mounted)
-    room.current_task_id = task.task_id
-    room.state = RoomState.active
+    # Create a new RoomRun (room becomes "active")
+    run = RoomRun(
+        room_id=spec.room_id,
+        task_id=task.task_id,
+        status=RoomRunStatus.active,
+    )
+    store.room_runs[run.run_id] = run
 
     # Store external_input as an artifact so Node 1 (external source) can access it
     if req.external_input is not None:
@@ -224,9 +232,10 @@ async def create_task(req: CreateTaskRequest):
         )
         store.artifacts[ext_artifact.artifact_id] = ext_artifact
 
+    run_num = get_run_count(spec.room_id, store) + 1
     has_input = req.external_input is not None
     logger.info("task created: %s room=%s run=#%d agent=%s external_input=%s",
-                task.task_id, req.room_id, room.run_count + 1, req.agent_id, has_input)
+                task.task_id, req.room_id, run_num, req.agent_id, has_input)
     return CreateTaskResponse(task_id=task.task_id)
 
 
@@ -234,21 +243,23 @@ async def create_task(req: CreateTaskRequest):
 
 @router.get("/room-status/{room_id}", response_model=RoomStatusResponse)
 async def room_status(room_id: str):
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
+
+    state = derive_room_state(spec, store)
+    active_run = get_active_run(room_id, store)
+
     return RoomStatusResponse(
-        room_id=room.room_id,
-        name=room.name,
-        state=room.state.value,
-        run_count=room.run_count,
-        current_task_id=room.current_task_id,
-        task_history=room.task_history,
-        workflow_id=room.workflow_id,
+        room_id=spec.room_id,
+        name=spec.name,
+        state=state.value,
+        run_count=get_run_count(room_id, store),
+        current_task_id=active_run.task_id if active_run else None,
+        task_history=get_run_history(room_id, store),
+        workflow_id=spec.workflow_id,
         context_summary={
-            "execution_records": len(room.context.execution_records),
-            "retrospectives": len(room.context.retrospectives),
-            "threads": len(room.communication.threads),
+            "threads": len(spec.communication.threads),
         },
     )
 
@@ -256,52 +267,58 @@ async def room_status(room_id: str):
 @router.post("/room-pause/{room_id}", response_model=RoomActionResponse)
 async def room_pause(room_id: str):
     """暂停房间 (active → paused)。运行中的任务会被挂起。"""
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    if room.state != RoomState.active:
-        raise HTTPException(400, f"Can only pause active rooms (current: {room.state.value})")
 
-    old = room.state.value
-    room.state = RoomState.paused
+    active_run = get_active_run(room_id, store)
+    if not active_run or active_run.status != RoomRunStatus.active:
+        raise HTTPException(400, "Can only pause active rooms")
+
+    active_run.status = RoomRunStatus.paused
     # 挂起当前任务
-    if room.current_task_id:
-        task = store.tasks.get(room.current_task_id)
+    if active_run.task_id:
+        task = store.tasks.get(active_run.task_id)
         if task and task.state == TaskState.running:
             task.state = TaskState.blocked
 
     logger.info("room paused: %s", room_id)
-    return RoomActionResponse(room_id=room_id, old_state=old, new_state=room.state.value)
+    return RoomActionResponse(room_id=room_id, old_state="active", new_state="paused")
 
 
 @router.post("/room-resume/{room_id}", response_model=RoomActionResponse)
 async def room_resume(room_id: str):
-    """恢复房间 (paused → idle)。需要重新创建任务来激活。"""
-    room = store.rooms.get(room_id)
-    if not room:
+    """恢复房间 (paused → idle)。结束当前 run，需要重新创建任务来激活。"""
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    if room.state != RoomState.paused:
-        raise HTTPException(400, f"Can only resume paused rooms (current: {room.state.value})")
 
-    old = room.state.value
-    room.state = RoomState.idle
+    active_run = get_active_run(room_id, store)
+    if not active_run or active_run.status != RoomRunStatus.paused:
+        raise HTTPException(400, "Can only resume paused rooms")
+
+    from datetime import datetime
+    active_run.status = RoomRunStatus.completed
+    active_run.completed_at = datetime.utcnow()
     logger.info("room resumed: %s → idle", room_id)
-    return RoomActionResponse(room_id=room_id, old_state=old, new_state=room.state.value)
+    return RoomActionResponse(room_id=room_id, old_state="paused", new_state="idle")
 
 
 @router.post("/room-archive/{room_id}", response_model=RoomActionResponse)
 async def room_archive(room_id: str):
     """永久下线房间 (idle → archived)。不可逆。"""
-    room = store.rooms.get(room_id)
-    if not room:
+    spec = store.room_specs.get(room_id)
+    if not spec:
         raise HTTPException(404, "Room not found")
-    if room.state != RoomState.idle:
-        raise HTTPException(400, f"Can only archive idle rooms (current: {room.state.value})")
 
-    old = room.state.value
-    room.state = RoomState.archived
-    logger.info("room archived: %s (ran %d tasks)", room_id, room.run_count)
-    return RoomActionResponse(room_id=room_id, old_state=old, new_state=room.state.value)
+    state = derive_room_state(spec, store)
+    if state != RoomState.idle:
+        raise HTTPException(400, f"Can only archive idle rooms (current: {state.value})")
+
+    spec.archived = True
+    run_count = get_run_count(room_id, store)
+    logger.info("room archived: %s (ran %d tasks)", room_id, run_count)
+    return RoomActionResponse(room_id=room_id, old_state="idle", new_state="archived")
 
 
 @router.post("/setup-demo", response_model=SetupDemoResponse)
@@ -411,34 +428,35 @@ async def setup_demo():
     store.workflows[wf.workflow_id] = wf
 
     # 4. Create room
-    room = Room(name="Demo Room", credentials_hash=password, workflow_id=wf.workflow_id)
-    plugin = Plugin(room_id=room.room_id, work_manual={
+    spec = RoomSpec(name="Demo Room", credentials_hash=password, workflow_id=wf.workflow_id)
+    plugin = Plugin(room_id=spec.room_id, work_manual={
         "greeting": "Welcome to the Demo Room.",
         "workflow": "Requirements -> Tech Design -> Code Generation",
         "rules": "Submit artifacts with all required fields. Max 3 retries per node.",
     })
-    seat = Seat(room_id=room.room_id)
-    room.plugin_id = plugin.plugin_id
-    room.seat_id = seat.seat_id
+    seat = Seat(room_id=spec.room_id)
+    spec.plugin_id = plugin.plugin_id
+    spec.seat_id = seat.seat_id
 
-    store.rooms[room.room_id] = room
+    store.room_specs[spec.room_id] = spec
     store.plugins[plugin.plugin_id] = plugin
     store.seats[seat.seat_id] = seat
 
-    # 5. Create task
+    # 5. Create task + run
     task = Task(
         workflow_id=wf.workflow_id,
-        room_id=room.room_id,
+        room_id=spec.room_id,
         assigned_agent_id="demo-agent",
         assigned_reviewer_id="demo-reviewer",
         state=TaskState.ready,
     )
-    room.current_task_id = task.task_id
-    room.state = RoomState.active
     store.tasks[task.task_id] = task
 
+    run = RoomRun(room_id=spec.room_id, task_id=task.task_id)
+    store.room_runs[run.run_id] = run
+
     return SetupDemoResponse(
-        room_id=room.room_id,
+        room_id=spec.room_id,
         task_id=task.task_id,
         workflow_id=wf.workflow_id,
         password=password,
