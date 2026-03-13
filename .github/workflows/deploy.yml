@@ -1,0 +1,56 @@
+name: Build & Deploy Matrix
+
+on:
+  push:
+    branches: [main]
+
+env:
+  IMAGE_NAME: matrix
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t $IMAGE_NAME .
+
+      - name: Run smoke test
+        run: |
+          docker run -d --name matrix-test -p 8000:8000 $IMAGE_NAME
+          sleep 3
+          curl -sf http://localhost:8000/ | python3 -c "import sys,json; d=json.load(sys.stdin); assert d['name']=='Matrix'"
+          docker stop matrix-test
+
+      # ── 部署方式选一个，取消注释 ──
+
+      # --- 方式 A: 推送到 Docker Registry (GitHub Container Registry) ---
+      # - name: Login to GHCR
+      #   uses: docker/login-action@v3
+      #   with:
+      #     registry: ghcr.io
+      #     username: ${{ github.actor }}
+      #     password: ${{ secrets.GITHUB_TOKEN }}
+      # - name: Push image
+      #   run: |
+      #     docker tag $IMAGE_NAME ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:latest
+      #     docker push ghcr.io/${{ github.repository_owner }}/$IMAGE_NAME:latest
+
+      # --- 方式 B: SSH 部署到自己的服务器 ---
+      # - name: Deploy to server
+      #   uses: appleboy/ssh-action@v1
+      #   with:
+      #     host: ${{ secrets.DEPLOY_HOST }}
+      #     username: ${{ secrets.DEPLOY_USER }}
+      #     key: ${{ secrets.DEPLOY_KEY }}
+      #     script: |
+      #       cd /opt/matrix
+      #       git pull
+      #       docker compose up -d --build
+
+      # --- 方式 C: 部署到 fly.io ---
+      # - uses: superfly/flyctl-actions/setup-flyctl@master
+      # - run: flyctl deploy --remote-only
+      #   env:
+      #     FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

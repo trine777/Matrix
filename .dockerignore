@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+tmp/
+archive/
+generated/
+.git/
+.claude/
+*.md
+!matrix_client.py

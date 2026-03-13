@@ -1,0 +1,459 @@
+{
+  "requirement_spec": {
+    "entities": [
+      "Skill",
+      "AtomDef",
+      "SkeletonProtocol",
+      "ExpressionTemplate",
+      "ExpressionPlugin",
+      "SkillConstraints",
+      "NodeTemplate",
+      "InputSchema",
+      "NodeInput",
+      "NodeOutput",
+      "ValidationRule",
+      "QualityGate",
+      "RetryPolicy",
+      "NodeSkills",
+      "WorkflowStep",
+      "WorkflowDefinition",
+      "InputBinding",
+      "Room",
+      "RoomContext",
+      "Communication",
+      "Thread",
+      "ThreadReply",
+      "HumanMessage",
+      "Seat",
+      "Task",
+      "Plugin",
+      "Artifact",
+      "FinalArtifact",
+      "HumanReview",
+      "ReviewRound",
+      "LogEntry",
+      "TaskContract",
+      "TaskContractInput",
+      "TaskContractOutput",
+      "InputRef",
+      "FlowControl",
+      "RuntimeState",
+      "RejectionFeedback",
+      "RejectionItem"
+    ],
+    "rules": [
+      "openclaw never direct access room/seat/task — all via Plugin API (/api/plugin/*)",
+      "plugin:room = 1:1 — Plugin(room_id) created with Room, stored in Room.plugin_id",
+      "retry_count starts 0, max_retries=3 — 4 total attempts per node (RetryPolicy.max_retries=3)",
+      "artifact_version starts 1, max_revision_rounds=3 — reject increments version, restarts workflow from step_index=0",
+      "pending_review only when is_final=true — finish_node checks step.is_final before transitioning",
+      "reject restarts from step_index=0 with retry_count=0 — review.py sets current_step_index=0, retry_count=0",
+      "credentials_hash lives on Room, not Plugin — Room.credentials_hash verified in request_plugin",
+      "threads embedded in Room.communication.threads — not a top-level store collection",
+      "TaskContract is runtime-generated (not persisted) — merge of NodeTemplate + WorkflowStep + Task state"
+    ],
+    "data_flow": "Admin registers Skill → creates NodeTemplate(skill_ids) → creates WorkflowDefinition(steps[node_template_id]) → creates Room(workflow_id) → creates Task(workflow_id, room_id) | OpenClaw → request_plugin(room_id, credentials) → enter_room → get TaskContract → submit_artifact(node_id) → finish_node → advance/review | Reviewer → get_review_status → submit_review(approved/rejected/abandoned) → submit_score → task closed"
+  },
+  "tech_design": {
+    "architecture": "3-layer mounted in app.py:\n  Layer 1 — Admin (/api/admin): Static definitions. Registers Skills, NodeTemplates, WorkflowDefinitions, Rooms, Tasks.\n  Layer 2 — Matrix (/api/plugin): Runtime governance. Plugin bridge, state machine enforcement, TaskContract generation, structural validation.\n  Layer 3 — Review (/api/review): Human oversight. Review status, submit review (approve/reject/abandon), score and close.",
+    "api_spec": {
+      "admin_6": {
+        "POST /register-skill": "Skill → store.skills",
+        "POST /create-node-template": "NodeTemplate → store.node_templates (validates skill_ids exist)",
+        "POST /create-workflow": "WorkflowDefinition → store.workflows (validates positions contiguous, exactly 1 is_final at last)",
+        "POST /create-room": "Room + Plugin + Seat created together (1:1:1)",
+        "POST /create-task": "Task(workflow_id, room_id) → store.tasks (guards: room.state=created)",
+        "POST /setup-demo": "Convenience: clear store, create 3 skills + 3 templates + 1 workflow + room + task"
+      },
+      "plugin_15": {
+        "POST /request-plugin": "Verify credentials against Room.credentials_hash → return Plugin + work_manual. Seat: unregistered→requesting→verified|rejected",
+        "POST /enter-room": "Seat: verified→plugin_loaded→running. Task: ready→running. Returns TaskContract + node_list",
+        "GET /task-contract/{task_id}": "Generate TaskContract from current step (guards: task in running|ready)",
+        "POST /input-ref": "Fetch upstream artifact content by ref_id",
+        "POST /request-script-run": "Execute allowed script (v1: simulated). Guards: script_id in nt.allowed_scripts",
+        "POST /submit-artifact": "Create Artifact(task_id, node_id, type, content, version). Guards: node_id=current step, type=nt.output.artifact_type",
+        "POST /submit-logs": "Append LogEntry list to store.logs[task_id]",
+        "POST /finish-node": "running→rule_checking→{mid_pass|final_pass|fail_retry|fail_exhausted}. Core state machine driver.",
+        "GET /threads": "List Room.communication.threads (filter by type, status)",
+        "GET /threads/{id}": "Get single thread",
+        "POST /threads": "Create Thread in Room.communication.threads",
+        "POST /threads/{id}/reply": "Append ThreadReply to thread",
+        "POST /threads/{id}/resolve": "Set thread.status=resolved",
+        "GET /human-messages": "List Room.communication.human_messages",
+        "POST /human-messages/{id}/reply": "Append ThreadReply to human message"
+      },
+      "review_3": {
+        "GET /status/{task_id}": "Return task state, all artifacts, HumanReview record",
+        "POST /submit": "approved→success | rejected(version<max→restart, version>=max→force_select) | abandoned→failed",
+        "POST /score": "Record score 1-5, task→closed, room→completed, seat→finished"
+      }
+    },
+    "data_model": {
+      "Room": "room_id, name, description, auth_method, credentials_hash, workflow_id, current_task_id, plugin_id, seat_id, context(RoomContext), communication(Communication), context_tools[], scripts[], state(RoomState), created_by, created_at",
+      "Seat": "seat_id, room_id, agent_id, state(SeatState), created_at",
+      "Task": "task_id, workflow_id, room_id, current_step_index, state(TaskState), assigned_agent_id, assigned_reviewer_id, retry_count, artifact_version, max_revision_rounds, created_at",
+      "Plugin": "plugin_id, room_id, work_manual(dict) — NOTE: no credentials_hash, that is on Room",
+      "Artifact": "artifact_id, task_id, node_id, artifact_type, content(Any), version, created_at, created_by",
+      "FinalArtifact": "task_id, selected_artifact_id, confirmed_at, confirmed_by",
+      "HumanReview": "task_id, reviewer_id, rounds[ReviewRound], selected_artifact_id, score, comment, completed_at",
+      "Skill": "skill_id, name, skill_type(SkillType), skeleton(SkeletonProtocol), expression(ExpressionPlugin), constraints(SkillConstraints)",
+      "NodeTemplate": "node_template_id, name, description, node_type(NodeType), skills(NodeSkills), input(NodeInput), output(NodeOutput), allowed_scripts[], allowed_context_tools[], structural_validation_rules[ValidationRule], quality_gate(QualityGate), retry_policy(RetryPolicy)",
+      "WorkflowDefinition": "workflow_id, name, description, steps[WorkflowStep]",
+      "WorkflowStep": "step_id, node_template_id, position, is_final, input_binding(InputBinding), on_success, on_validation_fail, on_max_retries_exceeded, on_human_reject",
+      "Store_collections": "skills{}, node_templates{}, workflows{}, rooms{}, seats{}, tasks{}, plugins{}, artifacts{}, final_artifacts{}, human_reviews{}, logs{} — NO top-level threads dict"
+    }
+  },
+  "source_code": {
+    "main_module": {
+      "models_py": {
+        "enums": {
+          "TaskState_9": [
+            "created",
+            "ready",
+            "running",
+            "rule_checking",
+            "pending_review",
+            "blocked",
+            "failed",
+            "success",
+            "closed"
+          ],
+          "SeatState_9": [
+            "unregistered",
+            "requesting",
+            "rejected",
+            "verified",
+            "plugin_loaded",
+            "running",
+            "blocked",
+            "finished",
+            "released"
+          ],
+          "RoomState_4": [
+            "created",
+            "active",
+            "completed",
+            "archived"
+          ],
+          "NodeType_4": [
+            "alignment",
+            "production",
+            "validation",
+            "acceptance"
+          ],
+          "ArtifactRole_4": [
+            "draft",
+            "formal",
+            "validation_report",
+            "acceptance_report"
+          ],
+          "InputSource_3": [
+            "none",
+            "upstream",
+            "external"
+          ],
+          "ValidationRuleType_3": [
+            "schema_check",
+            "script_check",
+            "field_check"
+          ],
+          "ReviewDecision_3": [
+            "approved",
+            "rejected",
+            "abandoned"
+          ],
+          "LogLevel_3": [
+            "info",
+            "warn",
+            "error"
+          ],
+          "ThreadType_3": [
+            "help_request",
+            "knowledge_share",
+            "general"
+          ],
+          "ThreadStatus_2": [
+            "open",
+            "resolved"
+          ],
+          "SkillType_2": [
+            "execution",
+            "exploration"
+          ],
+          "Topology_4": [
+            "linear",
+            "parallel",
+            "loop",
+            "compound"
+          ]
+        },
+        "core_entities": [
+          "Skill",
+          "NodeTemplate",
+          "WorkflowStep",
+          "WorkflowDefinition",
+          "Room",
+          "Seat",
+          "Task",
+          "Plugin",
+          "Artifact",
+          "FinalArtifact",
+          "HumanReview"
+        ],
+        "sub_models": [
+          "AtomDef",
+          "SkeletonProtocol",
+          "ExpressionTemplate",
+          "ExpressionPlugin",
+          "SkillConstraints",
+          "InputSchema",
+          "NodeInput",
+          "NodeOutput",
+          "ValidationRule",
+          "QualityGate",
+          "RetryPolicy",
+          "NodeSkills",
+          "InputBinding",
+          "ThreadReply",
+          "Thread",
+          "HumanMessage",
+          "Communication",
+          "RoomContext",
+          "ReviewRound",
+          "LogEntry",
+          "InputRef",
+          "TaskContractInput",
+          "TaskContractOutput",
+          "FlowControl",
+          "RuntimeState",
+          "RejectionItem",
+          "RejectionFeedback",
+          "TaskContract"
+        ]
+      },
+      "engine_py": {
+        "StateMachine": "class with Transition(from_state, to_state, trigger, guard, effect), indexed by (from_state, trigger)",
+        "TASK_MACHINE_15_transitions": [
+          [
+            "created",
+            "ready",
+            "input_loaded"
+          ],
+          [
+            "ready",
+            "running",
+            "start_node"
+          ],
+          [
+            "running",
+            "rule_checking",
+            "finish_node"
+          ],
+          [
+            "running",
+            "blocked",
+            "interrupted"
+          ],
+          [
+            "blocked",
+            "ready",
+            "recovered"
+          ],
+          [
+            "rule_checking",
+            "ready",
+            "mid_pass",
+            "!is_final",
+            "advance_step;retry_count=0"
+          ],
+          [
+            "rule_checking",
+            "running",
+            "fail_retry",
+            "retry_count<max_retries",
+            "retry_count++"
+          ],
+          [
+            "rule_checking",
+            "pending_review",
+            "final_pass",
+            "is_final"
+          ],
+          [
+            "rule_checking",
+            "failed",
+            "fail_exhausted",
+            "retry_count>=max_retries",
+            "notify"
+          ],
+          [
+            "pending_review",
+            "success",
+            "approve"
+          ],
+          [
+            "pending_review",
+            "running",
+            "reject",
+            "version<max",
+            "version++;step=0;retry=0"
+          ],
+          [
+            "pending_review",
+            "success",
+            "force_select",
+            "version>=max",
+            "select_artifact"
+          ],
+          [
+            "pending_review",
+            "failed",
+            "abandon"
+          ],
+          [
+            "failed",
+            "closed",
+            "finalize",
+            null,
+            "log_report"
+          ],
+          [
+            "success",
+            "closed",
+            "finalize",
+            null,
+            "confirm_final_artifact;record_score"
+          ]
+        ],
+        "SEAT_MACHINE_10_transitions": [
+          [
+            "unregistered",
+            "requesting",
+            "request_plugin"
+          ],
+          [
+            "requesting",
+            "rejected",
+            "auth_failed"
+          ],
+          [
+            "requesting",
+            "verified",
+            "auth_passed"
+          ],
+          [
+            "verified",
+            "plugin_loaded",
+            "load_plugin"
+          ],
+          [
+            "plugin_loaded",
+            "running",
+            "enter_room"
+          ],
+          [
+            "running",
+            "blocked",
+            "execution_blocked"
+          ],
+          [
+            "blocked",
+            "running",
+            "unblocked"
+          ],
+          [
+            "running",
+            "finished",
+            "task_completed"
+          ],
+          [
+            "finished",
+            "released",
+            "release_seat"
+          ],
+          [
+            "released",
+            "unregistered",
+            "reset"
+          ]
+        ],
+        "ROOM_MACHINE_3_transitions": [
+          [
+            "created",
+            "active",
+            "task_mounted"
+          ],
+          [
+            "active",
+            "completed",
+            "task_closed"
+          ],
+          [
+            "completed",
+            "archived",
+            "archive"
+          ]
+        ],
+        "generate_task_contract": "Merges NodeTemplate + WorkflowStep + Task runtime into TaskContract. Resolves upstream refs by finding artifact at (task_id, upstream_step_id, artifact_version).",
+        "run_structural_validation": "Iterates nt.structural_validation_rules: field_check (split target by comma, check dict keys), schema_check (content not None), script_check (v1: pass)"
+      },
+      "store_py": {
+        "collections": [
+          "skills",
+          "node_templates",
+          "workflows",
+          "rooms",
+          "seats",
+          "tasks",
+          "plugins",
+          "artifacts",
+          "final_artifacts",
+          "human_reviews",
+          "logs"
+        ],
+        "note": "No threads collection. Threads embedded in Room.communication.threads"
+      },
+      "api_admin_py_6_endpoints": {
+        "register_skill": "POST /register-skill",
+        "create_node_template": "POST /create-node-template — validates main_skill_id + attached_skill_ids exist",
+        "create_workflow": "POST /create-workflow — validates positions 1..n contiguous, exactly 1 is_final at last, on_success refs valid",
+        "create_room": "POST /create-room — creates Room+Plugin+Seat triple",
+        "create_task": "POST /create-task — guards room.state=created, no active task",
+        "setup_demo": "POST /setup-demo — clear store, create 3-node workflow"
+      },
+      "api_plugin_py_15_endpoints": {
+        "request_plugin": "POST /request-plugin — verify Room.credentials_hash, Seat unregistered to requesting to verified|rejected",
+        "enter_room": "POST /enter-room — Seat verified to plugin_loaded to running, Task ready to running",
+        "get_task_contract": "GET /task-contract/{task_id} — generate_task_contract(task, store)",
+        "get_input_ref": "POST /input-ref — fetch artifact by ref_id",
+        "request_script_run": "POST /request-script-run — guard script_id in allowed_scripts",
+        "submit_artifact": "POST /submit-artifact — guard node_id=current step, type=nt.output.artifact_type",
+        "submit_logs": "POST /submit-logs — append to store.logs[task_id]",
+        "finish_node": "POST /finish-node — running to rule_checking, then mid_pass|final_pass|fail_retry|fail_exhausted",
+        "list_threads": "GET /threads — room.communication.threads filtered",
+        "get_thread": "GET /threads/{id} — single thread lookup",
+        "post_thread": "POST /threads — append Thread to room.communication.threads",
+        "reply_thread": "POST /threads/{id}/reply — append ThreadReply",
+        "resolve_thread": "POST /threads/{id}/resolve — status=resolved",
+        "list_human_messages": "GET /human-messages — room.communication.human_messages",
+        "reply_human_message": "POST /human-messages/{id}/reply — append ThreadReply"
+      },
+      "api_review_py_3_endpoints": {
+        "get_review_status": "GET /status/{task_id} — task state + all artifacts + HumanReview",
+        "submit_review": "POST /submit — approved to success, rejected (v<max: restart v++ step=0 retry=0, v>=max: force_select), abandoned to failed",
+        "submit_score": "POST /score — score 1-5, task to closed, room to completed, seat to finished"
+      },
+      "app_py": "FastAPI(title=Matrix), mount admin(/api/admin), plugin(/api/plugin), review(/api/review)",
+      "sdk_py": "MatrixSDK(httpx.Client): tracks plugin_id, room_id, seat_id, task_id, task_contract. Methods: setup_demo, request_plugin, enter_room, get_task_contract, get_input_ref, request_script_run, submit_artifact, submit_logs, finish_node, get_review_status, submit_review, submit_score, list_threads, post_thread, close"
+    },
+    "tests": {
+      "test_full_lifecycle": "setup_demo, request_plugin, enter_room, 3 nodes (submit+finish each), review(approved), score(5), assert closed",
+      "test_rejection_restart": "complete 3 nodes, reject with feedback, assert version=2 step_index=0 state=running, re-execute all 3 nodes, approve",
+      "test_retry_exhaustion": "submit artifact with missing required field, finish_node returns fail_retry, repeat 3 more times, 4th finish_node returns fail_exhausted state=failed",
+      "test_force_select": "reject 3 times (reach max_revision_rounds), 4th reject requires selected_artifact_id, force_select, state=success",
+      "test_credential_rejection": "request_plugin with wrong password, seat.state=rejected, response.rejected=true",
+      "test_wrong_node_artifact": "submit_artifact with wrong node_id, HTTP 400",
+      "test_wrong_artifact_type": "submit_artifact with wrong type, HTTP 400"
+    }
+  }
+}

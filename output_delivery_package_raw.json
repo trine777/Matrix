@@ -1,0 +1,48 @@
+{
+  "article": {
+    "title": "2026年AI Agent开发框架对比：LangChain、AutoGen、CrewAI、Semantic Kernel全面评测",
+    "meta_description": "深入对比LangChain、AutoGen、CrewAI、Semantic Kernel等主流AI Agent开发框架，从架构设计、多智能体协作、生产就绪度等维度帮助技术决策者和开发者做出明智选型。",
+    "body": "output_seo_article_raw.md",
+    "word_count": 2180
+  },
+  "seo_metadata": {
+    "primary_keyword": "AI Agent开发框架",
+    "secondary_keywords": [
+      "AI Agent开发框架对比",
+      "多智能体协作框架",
+      "LangChain vs AutoGen",
+      "CrewAI框架",
+      "Semantic Kernel",
+      "AI Agent技术选型",
+      "LangGraph工作流编排",
+      "多Agent系统架构",
+      "AI Agent生产部署",
+      "AI智能体开发"
+    ],
+    "search_intent": "informational + commercial investigation",
+    "keyword_density": {
+      "primary_keyword_occurrences": 18,
+      "natural_integration": true
+    },
+    "quality_score": {
+      "overall": 82,
+      "breakdown": {
+        "content_depth": 85,
+        "seo_optimization": 83,
+        "readability": 80,
+        "structure": 88,
+        "keyword_integration": 78,
+        "actionability": 75
+      },
+      "notes": "裸生成，未经治理流程审查。内容基于通用知识生成，未经事实核验流程。关键词密度适中但部分段落植入略显生硬。缺乏实际代码示例和性能基准数据。"
+    }
+  },
+  "delivery_info": {
+    "format": "markdown",
+    "method": "raw_generation",
+    "note": "此为裸生成版本（无系统治理），用于与Matrix系统治理生成做对比。生成过程无质量门禁、无审查循环、无结构化约束。",
+    "generated_at": "2026-03-10",
+    "generator": "claude-opus-4-6",
+    "governance": "none"
+  }
+}

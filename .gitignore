@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Data (runtime state, auto-generated)
+data/*.json
+data/*.json.bak
+data/*.json.tmp
+
+# Keep config/schema files in data/
+!data/room_dag.yaml
+
+# IDE / editor
+.idea/
+.vscode/
+*.swp
+
+# Claude Code local settings
+.claude/
+
+# Temp / experiment
+tmp/
