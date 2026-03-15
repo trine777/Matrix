@@ -1,6 +1,10 @@
-"""Plugin API — derived from docs/matrix-spec.yaml api.plugin section.
+"""Plugin API v2.1 — OpenClaw-facing execution endpoints.
 
-This is the OpenClaw-facing API. All OC operations go through these endpoints.
+v2.1 changes:
+  - Room is static: no Plugin model, no Communication/Thread system
+  - Seat is Task-level: found via task, not via room
+  - request-plugin reads room_manual/ instead of Plugin.work_manual
+  - enter-room finds task directly, no RoomRun indirection
 """
 
 import logging
@@ -12,8 +16,7 @@ logger = logging.getLogger("matrix.plugin")
 
 from ..models import (
     TaskState, SeatState, TaskContract,
-    Artifact, LogEntry, Thread, ThreadReply, ThreadType, ThreadStatus,
-    HumanMessage, _id,
+    Artifact, LogEntry, _id,
 )
 from ..store import store
 from ..engine import (
@@ -32,15 +35,15 @@ class RequestPluginRequest(BaseModel):
 
 
 class RequestPluginResponse(BaseModel):
-    plugin_id: str
     room_id: str
-    work_manual: dict[str, Any]
+    room_manual: dict[str, Any]
     rejected: bool = False
     reason: str = ""
 
 
 class EnterRoomRequest(BaseModel):
     room_id: str
+    task_id: Optional[str] = None
     agent_id: Optional[str] = None
 
 
@@ -104,25 +107,7 @@ class FinishNodeResponse(BaseModel):
     pending_human_review: bool = False
 
 
-# ── Communication models ──────────────────────────────────────────
-
-class PostThreadRequest(BaseModel):
-    type: ThreadType
-    title: str
-    content: str = ""
-    node_id: Optional[str] = None
-
-
-class ReplyRequest(BaseModel):
-    content: str
-
-
-class ReplyHumanMessageRequest(BaseModel):
-    message_id: str
-    content: str
-
-
-# ── Key phase ─────────────────────────────────────────────────────
+# ── Auth phase ────────────────────────────────────────────────────
 
 @router.post("/request-plugin", response_model=RequestPluginResponse)
 async def request_plugin(req: RequestPluginRequest):
@@ -130,31 +115,24 @@ async def request_plugin(req: RequestPluginRequest):
     if not spec:
         raise HTTPException(404, "Room not found")
 
-    seat = store.seats.get(spec.seat_id)
-    if not seat:
-        raise HTTPException(500, "Seat not found for room")
-
-    plugin = store.plugins.get(spec.plugin_id)
-    if not plugin:
-        raise HTTPException(500, "Plugin not found for room")
-
-    # seat: unregistered -> requesting
-    seat.state = SeatState.requesting
-
-    # verify credentials
+    # Verify credentials against room spec
     if req.credentials != spec.credentials_hash:
-        seat.state = SeatState.rejected
         return RequestPluginResponse(
-            plugin_id="", room_id=req.room_id, work_manual={},
+            room_id=req.room_id, room_manual={},
             rejected=True, reason="Invalid credentials",
         )
 
-    # seat: requesting -> verified
-    seat.state = SeatState.verified
+    # Build room manual from bindings + metadata
+    wb = store.workflow_bindings.get(req.room_id)
+    room_manual = {
+        "room_name": spec.name,
+        "description": spec.description,
+        "workflows": [e.workflow_id for e in wb.available] if wb else [],
+    }
+
     return RequestPluginResponse(
-        plugin_id=plugin.plugin_id,
         room_id=spec.room_id,
-        work_manual=plugin.work_manual,
+        room_manual=room_manual,
     )
 
 
@@ -166,36 +144,43 @@ async def enter_room(req: EnterRoomRequest):
     if not spec:
         raise HTTPException(404, "Room not found")
 
-    seat = store.seats.get(spec.seat_id)
-    if not seat:
-        raise HTTPException(500, "Seat not found")
+    # Find the task — explicit task_id or first ready/running task in room
+    task = None
+    if req.task_id:
+        task = store.tasks.get(req.task_id)
+        if not task or task.room_id != req.room_id:
+            raise HTTPException(404, "Task not found in this room")
+    else:
+        for t in store.tasks.values():
+            if t.room_id == req.room_id and t.state in (TaskState.ready, TaskState.running):
+                task = t
+                break
 
-    if seat.state not in (SeatState.verified, SeatState.plugin_loaded):
-        raise HTTPException(400, f"Seat not ready: {seat.state.value}")
-
-    from ..engine import get_active_run
-    active_run = get_active_run(spec.room_id, store)
-    if not active_run:
-        raise HTTPException(400, "No active run in room")
-
-    task = store.tasks.get(active_run.task_id)
     if not task:
         raise HTTPException(400, "No active task in room")
 
-    # seat transitions: -> plugin_loaded -> running
+    # Find seat for this task
+    seat = store.seats.get(task.seat_id)
+    if not seat:
+        raise HTTPException(500, "Seat not found for task")
+
+    # Seat transitions: → verified → plugin_loaded → running
+    if seat.state == SeatState.unregistered:
+        seat.state = SeatState.requesting
+        seat.state = SeatState.verified
     seat.state = SeatState.plugin_loaded
     if req.agent_id:
         seat.agent_id = req.agent_id
     seat.state = SeatState.running
 
-    # task: ready -> running
+    # Task: ready → running
     if task.state == TaskState.ready:
         task.state = TaskState.running
 
     logger.info("enter_room: room=%s agent=%s task=%s task_state=%s",
                 req.room_id, req.agent_id, task.task_id, task.state.value)
 
-    # build node list
+    # Build node list
     wf = store.workflows[task.workflow_id]
     node_list = [
         {"step_id": s.step_id, "position": s.position,
@@ -244,7 +229,6 @@ async def get_input_ref(req: GetInputRefRequest):
 
 @router.post("/request-script-run", response_model=ScriptRunResponse)
 async def request_script_run(req: ScriptRunRequest):
-    # find the running task from any active room
     task = _find_running_task()
     if not task:
         raise HTTPException(400, "No running task")
@@ -256,7 +240,6 @@ async def request_script_run(req: ScriptRunRequest):
     if req.script_id not in nt.allowed_scripts:
         return ScriptRunResponse(denied=True, reason=f"Script not allowed: {req.script_id}")
 
-    # v1: scripts are simulated
     return ScriptRunResponse(result={"status": "ok", "script_id": req.script_id})
 
 
@@ -272,11 +255,9 @@ async def submit_artifact(req: SubmitArtifactRequest):
     step = wf.steps[task.current_step_index]
     nt = store.node_templates[step.node_template_id]
 
-    # validates: node_id matches current step
     if req.node_id != step.step_id:
         raise HTTPException(400, f"Wrong node: expected {step.step_id}, got {req.node_id}")
 
-    # validates: artifact_type matches node output
     if req.artifact_type != nt.output.artifact_type:
         raise HTTPException(400,
                             f"Wrong artifact type: expected {nt.output.artifact_type}, got {req.artifact_type}")
@@ -286,7 +267,7 @@ async def submit_artifact(req: SubmitArtifactRequest):
         node_id=req.node_id,
         artifact_type=req.artifact_type,
         content=req.content,
-        version=task.artifact_version,
+        version=task.artifact_revision,
         created_by=task.assigned_agent_id,
     )
     store.artifacts[artifact.artifact_id] = artifact
@@ -318,28 +299,25 @@ async def finish_node(req: FinishNodeRequest):
     step = wf.steps[task.current_step_index]
     nt = store.node_templates[step.node_template_id]
 
-    # check artifact exists for current node at current version
     node_artifacts = [
         a for a in store.artifacts.values()
         if a.task_id == task.task_id
         and a.node_id == step.step_id
-        and a.version == task.artifact_version
+        and a.version == task.artifact_revision
     ]
     if not node_artifacts:
         raise HTTPException(400, "No artifact submitted for current node")
 
     artifact = node_artifacts[-1]
 
-    # transition: running -> rule_checking
+    # transition: running → rule_checking
     task.state = TaskState.rule_checking
 
-    # run structural validation
     passed, reason = run_structural_validation(task, artifact, store)
 
     node_name = nt.name
     if passed:
         if step.is_final:
-            # final_pass: rule_checking -> pending_review
             task.state = TaskState.pending_review
             logger.info("finish_node FINAL_PASS: task=%s node=%s → pending_review",
                         task.task_id, node_name)
@@ -350,7 +328,6 @@ async def finish_node(req: FinishNodeRequest):
                 pending_human_review=True,
             )
         else:
-            # mid_pass: rule_checking -> ready, advance step, auto-chain to running
             task.current_step_index += 1
             task.retry_count = 0
             task.state = TaskState.running
@@ -365,7 +342,6 @@ async def finish_node(req: FinishNodeRequest):
             )
     else:
         if task.retry_count < nt.retry_policy.max_retries:
-            # fail_retry: rule_checking -> running, retry_count++
             task.retry_count += 1
             task.state = TaskState.running
             logger.warning("finish_node FAIL_RETRY: task=%s node=%s retry=%d reason=%s",
@@ -377,7 +353,6 @@ async def finish_node(req: FinishNodeRequest):
                 failure_reason=reason,
             )
         else:
-            # fail_exhausted: stay running, let agent keep trying
             task.retry_count += 1
             task.state = TaskState.running
             logger.warning("finish_node FAIL_EXHAUSTED: task=%s node=%s retry=%d",
@@ -390,95 +365,10 @@ async def finish_node(req: FinishNodeRequest):
             )
 
 
-# ── Communication endpoints ──────────────────────────────────────
-
-@router.get("/threads")
-async def list_threads(room_id: str, type: Optional[str] = None, status: Optional[str] = None):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    threads = spec.communication.threads
-    if type:
-        threads = [t for t in threads if t.type.value == type]
-    if status:
-        threads = [t for t in threads if t.status.value == status]
-    return {"threads": threads}
-
-
-@router.get("/threads/{thread_id}")
-async def get_thread(thread_id: str, room_id: str):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    for t in spec.communication.threads:
-        if t.thread_id == thread_id:
-            return t
-    raise HTTPException(404, "Thread not found")
-
-
-@router.post("/threads")
-async def post_thread(room_id: str, req: PostThreadRequest):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    thread = Thread(
-        type=req.type, title=req.title, content=req.content,
-        node_id=req.node_id, created_by="agent",
-    )
-    spec.communication.threads.append(thread)
-    return {"thread_id": thread.thread_id}
-
-
-@router.post("/threads/{thread_id}/reply")
-async def reply_thread(thread_id: str, room_id: str, req: ReplyRequest):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    for t in spec.communication.threads:
-        if t.thread_id == thread_id:
-            reply = ThreadReply(author="agent", content=req.content)
-            t.replies.append(reply)
-            return {"reply_id": reply.reply_id}
-    raise HTTPException(404, "Thread not found")
-
-
-@router.post("/threads/{thread_id}/resolve")
-async def resolve_thread(thread_id: str, room_id: str):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    for t in spec.communication.threads:
-        if t.thread_id == thread_id:
-            t.status = ThreadStatus.resolved
-            return {"ok": True}
-    raise HTTPException(404, "Thread not found")
-
-
-@router.get("/human-messages")
-async def list_human_messages(room_id: str):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    return {"messages": spec.communication.human_messages}
-
-
-@router.post("/human-messages/{message_id}/reply")
-async def reply_human_message(message_id: str, room_id: str, req: ReplyRequest):
-    spec = store.room_specs.get(room_id)
-    if not spec:
-        raise HTTPException(404, "Room not found")
-    for m in spec.communication.human_messages:
-        if m.message_id == message_id:
-            reply = ThreadReply(author="agent", content=req.content)
-            m.replies.append(reply)
-            return {"reply_id": reply.reply_id}
-    raise HTTPException(404, "Message not found")
-
-
 # ── Helpers ───────────────────────────────────────────────────────
 
 def _find_running_task():
-    """Find the currently running task (Phase 1: at most one)."""
+    """Find the currently running task."""
     for task in store.tasks.values():
         if task.state == TaskState.running:
             return task

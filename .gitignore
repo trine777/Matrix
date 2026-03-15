@@ -6,6 +6,9 @@ __pycache__/
 # Data (runtime state, auto-generated)
 data/global/
 data/rooms/
+data/tasks/
+data/*.json
+data/*.json.bak
 
 # Keep config/schema files in data/
 !data/room_dag.yaml

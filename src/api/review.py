@@ -1,4 +1,10 @@
-"""Review API — derived from docs/matrix-spec.yaml api.review section."""
+"""Review API v2.1 — derived from docs/matrix-spec.yaml api.review section.
+
+v2.1 changes:
+  - No RoomRun — task closure doesn't complete a run
+  - Seat reset via task.seat_id instead of spec.seat_id
+  - artifact_version → artifact_revision
+"""
 
 import logging
 from fastapi import APIRouter, HTTPException
@@ -10,7 +16,7 @@ import json as _json
 logger = logging.getLogger("matrix.review")
 
 from ..models import (
-    TaskState, SeatState, RoomRunStatus,
+    TaskState, SeatState,
     ReviewDecision, ReviewRound, HumanReview, FinalArtifact,
 )
 from ..store import store
@@ -21,14 +27,40 @@ router = APIRouter()
 
 # ── Request/Response models ───────────────────────────────────────
 
+class NodeValidationRule(BaseModel):
+    rule_id: str
+    type: str
+    target: str
+    description: str = ""
+
+class NodeQualityGate(BaseModel):
+    structural_check_enabled: bool = True
+    machine_check_enabled: bool = False
+    human_review_required: bool = False
+
+class WorkflowNodeInfo(BaseModel):
+    step_id: str
+    name: str
+    description: str = ""
+    node_type: str
+    artifact_type: str
+    required_fields: list[str] = []
+    is_final: bool = False
+    validation_rules: list[NodeValidationRule] = []
+    quality_gate: NodeQualityGate = NodeQualityGate()
+
+
 class ReviewStatusResponse(BaseModel):
     task_id: str
+    room_id: str = ""
     state: str
     current_step_index: int
-    artifact_version: int
+    step_count: int = 0
+    artifact_revision: int
     max_revision_rounds: int
     artifacts: list[dict[str, Any]]
     review: Optional[HumanReview] = None
+    nodes: list[WorkflowNodeInfo] = []
 
 
 class SubmitReviewRequest(BaseModel):
@@ -58,7 +90,6 @@ async def get_review_status(task_id: str):
     if not task:
         raise HTTPException(404, "Task not found")
 
-    # collect all artifacts for this task
     artifacts = [
         {"artifact_id": a.artifact_id, "node_id": a.node_id,
          "artifact_type": a.artifact_type, "version": a.version,
@@ -69,14 +100,45 @@ async def get_review_status(task_id: str):
 
     review = store.human_reviews.get(task_id)
 
+    # Build workflow node info
+    nodes: list[WorkflowNodeInfo] = []
+    wf = store.workflows.get(task.workflow_id)
+    if wf:
+        for step in wf.steps:
+            nt = store.node_templates.get(step.node_template_id)
+            if nt:
+                nodes.append(WorkflowNodeInfo(
+                    step_id=step.step_id,
+                    name=nt.name,
+                    description=nt.description,
+                    node_type=nt.node_type.value,
+                    artifact_type=nt.output.artifact_type,
+                    required_fields=nt.output.required_fields,
+                    is_final=step.is_final,
+                    validation_rules=[
+                        NodeValidationRule(
+                            rule_id=vr.rule_id, type=vr.type.value,
+                            target=vr.target, description=vr.description,
+                        ) for vr in nt.structural_validation_rules
+                    ],
+                    quality_gate=NodeQualityGate(
+                        structural_check_enabled=True,
+                        machine_check_enabled=nt.quality_gate.machine_check_enabled,
+                        human_review_required=nt.quality_gate.human_review_required,
+                    ),
+                ))
+
     return ReviewStatusResponse(
         task_id=task_id,
+        room_id=task.room_id,
         state=task.state.value,
         current_step_index=task.current_step_index,
-        artifact_version=task.artifact_version,
+        step_count=len(nodes),
+        artifact_revision=task.artifact_revision,
         max_revision_rounds=task.max_revision_rounds,
         artifacts=artifacts,
         review=review,
+        nodes=nodes,
     )
 
 
@@ -86,11 +148,9 @@ async def submit_review(req: SubmitReviewRequest):
     if not task:
         raise HTTPException(404, "Task not found")
 
-    # pre: task must be in pending_review
     if task.state != TaskState.pending_review:
         raise HTTPException(400, f"Task not in pending_review: {task.state.value}")
 
-    # ensure human_review record exists
     if req.task_id not in store.human_reviews:
         store.human_reviews[req.task_id] = HumanReview(
             task_id=req.task_id,
@@ -98,28 +158,25 @@ async def submit_review(req: SubmitReviewRequest):
         )
     review = store.human_reviews[req.task_id]
 
-    # record this round
     round_num = len(review.rounds) + 1
     review.rounds.append(ReviewRound(
         round=round_num,
-        artifact_version=task.artifact_version,
+        artifact_revision=task.artifact_revision,
         decision=req.decision,
         feedback=req.feedback,
     ))
 
     if req.decision == ReviewDecision.approved:
-        # approve: pending_review -> success
         task.state = TaskState.success
-        logger.info("review APPROVED: task=%s v%d", task.task_id, task.artifact_version)
+        logger.info("review APPROVED: task=%s rev%d", task.task_id, task.artifact_revision)
 
-        # select the latest final-node artifact as final artifact
         wf = store.workflows[task.workflow_id]
         final_step = wf.steps[-1]
         final_arts = [
             a for a in store.artifacts.values()
             if a.task_id == task.task_id
             and a.node_id == final_step.step_id
-            and a.version == task.artifact_version
+            and a.version == task.artifact_revision
         ]
         if final_arts:
             selected = final_arts[-1]
@@ -137,21 +194,19 @@ async def submit_review(req: SubmitReviewRequest):
         if not req.feedback:
             raise HTTPException(400, "Feedback required when rejecting")
 
-        if task.artifact_version < task.max_revision_rounds:
-            # reject: version < max -> restart workflow
-            task.artifact_version += 1
+        if task.artifact_revision < task.max_revision_rounds:
+            task.artifact_revision += 1
             task.current_step_index = 0
             task.retry_count = 0
             task.state = TaskState.running
-            logger.info("review REJECTED: task=%s → restart v%d/%d feedback=%s",
-                        task.task_id, task.artifact_version, task.max_revision_rounds,
+            logger.info("review REJECTED: task=%s → restart rev%d/%d feedback=%s",
+                        task.task_id, task.artifact_revision, task.max_revision_rounds,
                         req.feedback[:100] if req.feedback else "")
             return SubmitReviewResponse(
                 ok=True, new_state=task.state.value,
-                message=f"Rejected. Restarting workflow (version {task.artifact_version}/{task.max_revision_rounds}).",
+                message=f"Rejected. Restarting workflow (revision {task.artifact_revision}/{task.max_revision_rounds}).",
             )
         else:
-            # force_select: version >= max -> reviewer must select
             if not req.selected_artifact_id:
                 raise HTTPException(400,
                                     f"Max revisions ({task.max_revision_rounds}) reached. "
@@ -172,7 +227,6 @@ async def submit_review(req: SubmitReviewRequest):
             )
 
     elif req.decision == ReviewDecision.abandoned:
-        # abandon: pending_review -> failed
         task.state = TaskState.failed
         return SubmitReviewResponse(ok=True, new_state=task.state.value,
                                     message="Abandoned. Task failed.")
@@ -192,46 +246,29 @@ async def submit_score(req: SubmitScoreRequest):
     if not 1 <= req.score <= 5:
         raise HTTPException(400, "Score must be 1-5")
 
-    # record score
     review = store.human_reviews.get(req.task_id)
     if review:
         review.score = req.score
         review.comment = req.comment
 
-    # success -> closed
+    # success → closed
     task.state = TaskState.closed
+    from datetime import datetime
+    task.completed_at = datetime.utcnow()
 
     spec = store.room_specs.get(task.room_id)
+
+    # Seat: reset to unregistered
+    seat = store.seats.get(task.seat_id)
+    if seat:
+        seat.state = SeatState.unregistered
+        seat.agent_id = None
+
+    # Memory hook
     if spec:
-        from ..engine import get_active_run, get_run_count
-        from datetime import datetime
+        await on_task_closed(spec, task, store)
 
-        active_run = get_active_run(task.room_id, store)
-        if active_run:
-            # 积累上下文
-            summary = (f"task={task.task_id} v{task.artifact_version} "
-                       f"score={req.score} agent={task.assigned_agent_id}")
-            active_run.execution_records.append(summary)
-
-            # run: active → completed
-            active_run.status = RoomRunStatus.completed
-            active_run.completed_at = datetime.utcnow()
-
-        # seat: reset to unregistered（为下次任务准备）
-        seat = store.seats.get(spec.seat_id)
-        if seat:
-            seat.state = SeatState.unregistered
-            seat.agent_id = None
-
-        # memory hook：生成回顾 + 可选外部记忆同步
-        await on_task_closed(spec, active_run, task, store)
-
-        run_count = get_run_count(task.room_id, store)
-        logger.info("review SCORED: task=%s score=%d → closed | room %s → idle (run #%d)",
-                    task.task_id, req.score, spec.room_id, run_count)
-    else:
-        logger.info("review SCORED: task=%s score=%d → closed", task.task_id, req.score)
-
+    logger.info("review SCORED: task=%s score=%d → closed", task.task_id, req.score)
     return {"ok": True, "state": task.state.value}
 
 
@@ -239,7 +276,6 @@ async def submit_score(req: SubmitScoreRequest):
 
 @router.get("/page/{task_id}", response_class=HTMLResponse)
 async def review_page(task_id: str):
-    """Browser-based review page: view artifacts, approve/reject."""
     task = store.tasks.get(task_id)
     if not task:
         return HTMLResponse("<h1>Task not found</h1>", status_code=404)
@@ -252,10 +288,8 @@ async def review_page(task_id: str):
     ]
     artifacts.sort(key=lambda a: a.created_at)
 
-    # Build artifact HTML
     artifact_html = ""
     for a in artifacts:
-        # Find node name
         node_name = a.node_id
         if wf:
             for step in wf.steps:
@@ -270,7 +304,6 @@ async def review_page(task_id: str):
             content_html = ""
             for k, v in content.items():
                 val = str(v)
-                # Render markdown-like content
                 val_escaped = (val.replace("&", "&amp;").replace("<", "&lt;")
                                .replace(">", "&gt;").replace("\n", "<br>"))
                 content_html += f"""
@@ -377,7 +410,7 @@ async def review_page(task_id: str):
 <body>
 <div class="container">
     <h1>{room_name}</h1>
-    <div class="meta">Task: {task_id} &middot; Version: {task.artifact_version} &middot; State: {state}</div>
+    <div class="meta">Task: {task_id} &middot; Revision: {task.artifact_revision} &middot; State: {state}</div>
 
     {artifact_html}
     {actions_html}

@@ -1,0 +1,334 @@
+# ============================================================================
+# 器官钉 → Matrix Skill 接入标准化协议
+# Organ Nail Integration Protocol (ONIP)
+# ============================================================================
+#
+# 目的：定义器官钉接入 Matrix 的准入标准、映射规则、验证检查。
+#       不满足 → 拒绝接入。无例外。
+#
+# 参考：
+#   - 器官钉 10 块结构（atomic_theory, scope, io_schema, composition,
+#     strategy, monitoring, lifecycle, runtime, origin, evolution）
+#   - Matrix Skill 模型（skeleton, expression, constraints）
+#   - docs/boundary-contracts.yaml（四层契约）
+# ============================================================================
+
+# ── 1. 准入门检 ─────────────────────────────────────────────────────
+# 缺任何一项 → 立即拒绝，不进入映射阶段
+
+gate_check:
+  description: "器官钉必须具备的最低结构，缺一不可"
+
+  required_blocks:
+    - block: atomic_theory
+      must_have: [formula, state_chain, atoms]
+      reason: "无认知骨架 = 不知道干什么"
+
+    - block: scope
+      must_have: [description, boundary]
+      sub_check:
+        boundary.includes: "非空数组"
+        boundary.excludes: "非空数组"
+      reason: "无边界 = 不知道管什么不管什么"
+
+    - block: io_schema
+      must_have: [input, output]
+      sub_check:
+        input.properties: "至少 1 个字段"
+        output.properties: "至少 1 个字段"
+        input.required: "非空数组"
+      reason: "无输入输出 = 无法生成 TaskContract"
+
+    - block: composition
+      must_have: [action_nails, call_chain]
+      sub_check:
+        action_nails: "非空数组，每项有 id + role"
+        call_chain.flow: "非空数组，每项有 step + action"
+      reason: "无组合链 = 无法构建执行序列"
+
+  optional_blocks:
+    - block: strategy
+      default_if_absent: "{ dispatch_rules: [], fallback: [] }"
+
+    - block: monitoring
+      default_if_absent: "{ self_check_hooks: [], failure_expectations: [] }"
+
+    - block: lifecycle
+      default_if_absent: "{ status: active }"
+
+    - block: runtime
+      note: "Matrix 管运行时，器官钉的 runtime 块仅供参考，不映射"
+
+    - block: origin
+      note: "溯源信息，接入时作为 metadata 保留，不影响准入"
+
+    - block: evolution
+      note: "进化信息，接入时作为 metadata 保留，不影响准入"
+
+  instant_reject:
+    - condition: "atoms 数量 < 2"
+      reason: "单原子不构成认知链，退化为简单函数调用"
+
+    - condition: "state_chain 长度 != atoms 数量 + 2"
+      reason: "状态链 = 初始态 + 每原子产出态 + 终态，长度不匹配说明链断裂"
+      note: "state_chain 含首尾两个边界态（如 无/外），atoms 只覆盖中间变迁"
+
+    - condition: "io_schema.output.properties 为空"
+      reason: "无产出定义 = 无法做 structural_validation"
+
+    - condition: "scope.boundary.includes 与 scope.boundary.excludes 有交集"
+      reason: "边界自相矛盾"
+
+    - condition: "composition.call_chain.flow 的 action 引用了不在 action_nails 中的 id"
+      reason: "执行链引用了不存在的原子"
+
+    - condition: "atomic_theory.formula 为空字符串"
+      reason: "无分子式 = 无法生成 skeleton.formula"
+
+# ── 2. 结构映射 ─────────────────────────────────────────────────────
+# 器官钉 10 块 → Matrix Skill 3 块（skeleton + expression + constraints）
+
+mapping:
+
+  # ── skeleton（认知骨架）──
+  skeleton:
+    formula:
+      from: "atomic_theory.formula"
+      transform: "直接映射"
+
+    state_chain:
+      from: "atomic_theory.state_chain"
+      transform: "提取状态名序列"
+      example:
+        nail: "无 → 生 → 构 → 构 → 变 → 判 → 成 → 外"
+        skill: ["void", "ingest", "segment", "compare", "abstract", "validate", "formalize", "output"]
+
+    topology:
+      from: "atomic_theory.structure"
+      transform: |
+        直链化合物   → linear
+        并行化合物   → parallel
+        循环化合物   → loop（或 compound，如果含嵌套结构）
+        含回退环路   → compound
+      rule: "有 atomic_theory.loops 且 loops 非空 → compound"
+
+    atoms:
+      from: "atomic_theory.atoms + composition.action_nails"
+      transform: "逐原子映射"
+      per_atom:
+        atom_id: "atomic_theory.atoms[i] 的 key（a1, a2, ...）或 composition.action_nails[i].id"
+        transform: "从原子描述提取变换类型（生→generate, 构→construct, 变→transform, 判→validate, 成→formalize, 保→preserve）"
+        method: "从原子描述提取方法名（如 'cross_compare', 'abstract_patterns'）"
+        object:
+          from: "原子描述中的 输入→输出 部分"
+          to: "原子描述中的 输出"
+        input_state: "state_chain[i]"
+        output_state: "state_chain[i+1]"
+
+  # ── expression（执行模板）──
+  expression:
+    templates:
+      from: "composition.action_nails + scope.description + atomic_theory.atoms"
+      transform: |
+        为每个 action_nail 生成一个 ExpressionTemplate：
+          atom_id = action_nail.id
+          type = "system_prompt"
+          content = 从 scope.description + atom 描述 + 上下文规则 合成 prompt
+          parameters = [{ user_template: 从 call_chain.flow[i].input_mapping 推导 }]
+      rule: "每个 atom 必须有对应的 template，1:1"
+
+    style:
+      from: "scope + io_schema.output"
+      transform: |
+        output_format: 根据 io_schema.output 的结构决定
+          - 多字段对象 → "sections"
+          - 单字段字符串 → "raw"
+          - 数组 → "list"
+
+  # ── constraints（约束）──
+  constraints:
+    input:
+      from: "io_schema.input"
+      transform: |
+        type = io_schema.input.type 或 "object"
+        required = io_schema.input.required（直接映射）
+        requires_upstream = 判断 composition.call_chain.flow[0].input_mapping 是否引用 upstream
+        requires_context = 提取 call_chain 中引用的非 upstream 非 input 的上下文源
+
+    output:
+      from: "io_schema.output"
+      transform: |
+        required_fields = io_schema.output.properties 的所有 key
+        artifact_type = 从 scope 推导（如 "pattern_catalog", "nail_blueprint"）
+
+    completion:
+      from: "monitoring.self_check_hooks + atomic_theory.loops"
+      transform: |
+        将 self_check_hooks 中 after_execution 的 check 转为完成条件
+        如有 loops，增加 max_iteration_respected 条件
+
+    allowed_tools:
+      from: "scope.applicable_contexts 或 composition 中引用的外部工具"
+      default: "[]"
+
+    allowed_scripts:
+      from: "monitoring.self_check_hooks 中 script_check 类型的检查"
+      default: "[]"
+
+# ── 3. 质量验证 ─────────────────────────────────────────────────────
+# 通过门检 + 完成映射后的质量检查
+
+quality_validation:
+
+  cognitive_checks:
+    - id: state_monotonicity
+      check: "state_chain 中的信息态只升不降"
+      rule: "void < raw < struct < eval < form"
+      mapping: |
+        无→void, 生→raw, 构→struct, 变→eval, 判→eval, 成→form, 外→form
+      reject_if: "任何相邻态 output_state < input_state"
+
+    - id: atom_granularity
+      check: "每个原子是一次不可再分的认知变换"
+      rule: "一个原子不能包含多个 transform 类型"
+      reject_if: "原子描述中混合了 构+判 或 生+变 等多种变换"
+
+    - id: formula_atom_consistency
+      check: "formula 中的步骤数与 atoms 数量一致"
+      rule: "formula 的 → 分隔的步骤数 == atoms 数量（不含分支标记）"
+      reject_if: "不一致"
+
+    - id: loop_termination
+      check: "循环必须有终止条件"
+      rule: "每个 loop 必须有 max_iterations > 0"
+      reject_if: "存在无 max_iterations 的 loop"
+
+  structural_checks:
+    - id: io_schema_completeness
+      check: "输出 schema 覆盖所有 composition 最终 action_nail 的产出"
+      reject_if: "最终 action_nail 的 output_key 在 io_schema.output 中无对应"
+
+    - id: call_chain_continuity
+      check: "call_chain 的 input_mapping 引用链无断裂"
+      rule: "每个 step 的 input_mapping 值要么是 input.xxx 要么是前序 step 的 output_key"
+      reject_if: "引用了不存在的 output_key"
+
+    - id: scope_boundary_actionable
+      check: "includes 中的每一项都有对应的 atom 覆盖"
+      reject_if: "includes 列出了能力但 atoms 中没有对应实现"
+
+    - id: action_nail_roles_non_empty
+      check: "每个 action_nail 的 role 描述非空"
+      reject_if: "存在 role 为空字符串的 action_nail"
+
+  completeness_checks:
+    - id: no_orphan_atoms
+      check: "atomic_theory.atoms 中的每个原子都被 composition.call_chain 引用"
+      reject_if: "存在定义了但未被编排的原子"
+
+    - id: no_phantom_actions
+      check: "composition.action_nails 中的每个 id 都在 atomic_theory.atoms 中有定义"
+      reject_if: "执行链引用了无定义的原子"
+
+    - id: strategy_coverage
+      check: "strategy.dispatch_rules 的 condition 覆盖边界输入场景"
+      warn_if: "无 dispatch_rules 且 io_schema.input 有可选参数"
+      note: "不拒绝，但标记为 low_robustness"
+
+# ── 4. 映射产物 ─────────────────────────────────────────────────────
+# 成功通过所有检查后，输出 Matrix 可注册的 Skill JSON
+
+output:
+  primary:
+    type: "Skill JSON（可直接 POST /api/admin/register-skill）"
+    fields:
+      skill_id: "nail.id 加前缀 skill-，或自动生成"
+      name: "nail.scope.description 的第一句话（截至句号）"
+      skill_type: "根据 scope 判断：有信息采集/搜索行为 → exploration，否则 → execution"
+      skeleton: "按 mapping.skeleton 规则生成"
+      expression: "按 mapping.expression 规则生成"
+      constraints: "按 mapping.constraints 规则生成"
+
+  metadata:
+    type: "附随信息，存入 Skill 但不影响 Matrix 执行"
+    preserved_from_nail:
+      - "origin（溯源）"
+      - "evolution.version_history（版本史）"
+      - "evolution.evolution_hints（进化方向）"
+      - "scope.applicable_contexts（适用场景）"
+      - "scope.boundary（完整边界定义）"
+    storage: "存入 Skill.constraints 的扩展字段或独立 metadata 字段"
+
+  validation_report:
+    type: "接入报告"
+    fields:
+      nail_id: "器官钉 ID"
+      gate_check: "pass/reject + 每项结果"
+      quality_score:
+        cognitive: "4 项认知检查结果"
+        structural: "4 项结构检查结果"
+        completeness: "3 项完整性检查结果"
+      mapping_summary:
+        atoms_mapped: "int"
+        templates_generated: "int"
+        constraints_extracted: "int"
+      verdict: "accepted / rejected / conditional（需人工确认的项）"
+      issues: "[{severity, check_id, message}]"
+
+# ── 5. 工作流集成 ────────────────────────────────────────────────────
+# Skill 注册后如何接入 Workflow
+
+workflow_integration:
+
+  single_skill_mode:
+    description: "器官钉作为一个 Skill 绑定到一个 NodeTemplate"
+    mapping:
+      NodeTemplate.skills.main_skill_id: "→ 映射后的 skill_id"
+      NodeTemplate.node_type: |
+        根据器官钉的主要变换类型决定：
+          大部分原子是 构/变/生 → production
+          大部分原子是 判/验 → validation
+          对齐/搜索 → alignment
+          终检/验收 → acceptance
+      NodeTemplate.output.required_fields: "→ io_schema.output.properties 的 key 列表"
+      NodeTemplate.output.artifact_type: "→ 从 scope 推导"
+      NodeTemplate.structural_validation_rules: |
+        为每个 output required_field 生成 field_check 规则：
+          rule_id: "check_{field_name}"
+          type: field_check
+          target: "content.{field_name}"
+          description: "字段 {field_name} 必须存在"
+
+  multi_step_mode:
+    description: "器官钉的 action_nails 拆分为多个独立 Skill，各绑定独立 NodeTemplate"
+    when: "action_nails 数量 > 3 且各 nail 领域差异大"
+    mapping:
+      per_action_nail:
+        Skill: "每个 action_nail 独立注册为一个 Skill"
+        NodeTemplate: "每个 Skill 绑定一个 NodeTemplate"
+        WorkflowStep: "按 call_chain.flow 的 step 顺序串联"
+    note: "拆分后每个子 Skill 仍需通过 gate_check（atoms >= 1 例外，放宽到 >= 1）"
+
+  context_passing:
+    engineering: "每节点只看自己的输入（node-isolated）"
+    creative: "上游所有 artifact 累积传递（upstream_context）"
+    rule: "器官钉默认映射为 creative workflow（upstream_context 累积），因为钉子内原子间有上下文依赖"
+
+# ── 6. 版本兼容 ─────────────────────────────────────────────────────
+
+versioning:
+  nail_version_format: "S{skeleton}.{patch}-E{expression}-A{atoms}-L{loops}"
+  skill_version: "不存储版本号，重新注册即覆盖（同 skill_id 幂等更新）"
+  upgrade_rule: |
+    器官钉版本升级时：
+      1. 新版本 MUST 通过 gate_check
+      2. io_schema.output 的 required fields 只能增加不能删除（向后兼容）
+      3. atoms 可以增删，但 formula 必须同步更新
+      4. 重新执行完整 quality_validation
+      5. 通过后 POST register-skill 覆盖旧版本
+  breaking_change: |
+    以下变更视为破坏性，需要新建 skill_id：
+      - io_schema.input.required 增加新必填字段
+      - io_schema.output.properties 删除已有字段
+      - state_chain 长度变化（原子数变更）
+      - scope.boundary.includes 缩小（能力收窄）

@@ -7,7 +7,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
-from .api import admin, plugin, review
+from .api import admin, plugin, review, pixel
 from .store import store
 
 logging.basicConfig(
@@ -62,6 +62,13 @@ app.add_middleware(_RequestLogMiddleware)
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(plugin.router, prefix="/api/plugin", tags=["plugin"])
 app.include_router(review.router, prefix="/api/review", tags=["review"])
+app.include_router(pixel.router, prefix="/api/pixel", tags=["pixel"])
+
+# Serve pixel frontend static files
+_pixel_dir = Path(__file__).parent.parent / "pixel"
+if _pixel_dir.exists():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/pixel", StaticFiles(directory=str(_pixel_dir), html=True), name="pixel")
 
 
 @app.on_event("startup")

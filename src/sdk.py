@@ -10,7 +10,6 @@ class MatrixSDK:
     def __init__(self, base_url: str = "http://localhost:8000"):
         self.base_url = base_url
         self.client = httpx.Client(base_url=base_url, timeout=30.0)
-        self.plugin_id: Optional[str] = None
         self.room_id: Optional[str] = None
         self.seat_id: Optional[str] = None
         self.task_id: Optional[str] = None
@@ -32,7 +31,6 @@ class MatrixSDK:
         r.raise_for_status()
         data = r.json()
         if not data.get("rejected"):
-            self.plugin_id = data["plugin_id"]
             self.room_id = data["room_id"]
         return data
 
@@ -131,28 +129,6 @@ class MatrixSDK:
         if comment:
             body["comment"] = comment
         r = self.client.post("/api/review/score", json=body)
-        r.raise_for_status()
-        return r.json()
-
-    # ── Communication ─────────────────────────────────────────────
-
-    def list_threads(self, type: str = None, status: str = None) -> dict:
-        params = {"room_id": self.room_id}
-        if type:
-            params["type"] = type
-        if status:
-            params["status"] = status
-        r = self.client.get("/api/plugin/threads", params=params)
-        r.raise_for_status()
-        return r.json()
-
-    def post_thread(self, type: str, title: str, content: str = "",
-                    node_id: str = None) -> dict:
-        body = {"type": type, "title": title, "content": content}
-        if node_id:
-            body["node_id"] = node_id
-        r = self.client.post("/api/plugin/threads",
-                             params={"room_id": self.room_id}, json=body)
         r.raise_for_status()
         return r.json()
 

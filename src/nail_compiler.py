@@ -134,6 +134,73 @@ class CompileError(Exception):
     pass
 
 
+# ── 格式适配 ─────────────────────────────────────────────────────
+
+_TRAD_TO_SIMP = {"構": "构", "變": "变"}
+
+
+def _normalize_cog(c: str) -> str:
+    """繁体 → 简体 归一化."""
+    return _TRAD_TO_SIMP.get(c, c)
+
+
+def _extract_cog_type(atom_desc) -> str:
+    """从 atom 描述提取认知类型首字（构/生/判/变）.
+
+    支持两种格式:
+      旧: "構(extract, ...) description"  → 首字符
+      新: {nail_id, transform: "構(extract, ...)", state} → transform 首字符
+    自动繁→简归一化。
+    """
+    raw = ""
+    if isinstance(atom_desc, str):
+        raw = atom_desc[0] if atom_desc else ""
+    elif isinstance(atom_desc, dict):
+        t = atom_desc.get("transform", "")
+        raw = t[0] if t else ""
+    return _normalize_cog(raw)
+
+
+def _extract_nail_id_from_atom(atom_desc) -> str:
+    """从 atom 描述提取 nail_id（新格式直接有，旧格式无）."""
+    if isinstance(atom_desc, dict):
+        return atom_desc.get("nail_id", "")
+    return ""
+
+
+def _normalize_prompt(nail_def: dict) -> dict:
+    """统一 action_nail 的 prompt 格式.
+
+    旧: implementation.prompt.{system, user}
+    新: implementation.{system_prompt, user_prompt}
+    """
+    impl = nail_def.get("implementation", {})
+    prompt = impl.get("prompt", {})
+    if prompt:
+        return prompt  # 旧格式
+    # 新格式: system_prompt / user_prompt 直接在 implementation 下
+    return {
+        "system": impl.get("system_prompt", ""),
+        "user": impl.get("user_prompt", ""),
+    }
+
+
+def _normalize_output_properties(nail_def: dict) -> dict:
+    """统一 action_nail 的 output properties 格式.
+
+    旧: signature.output.properties.{field}
+    新: signature.output.{field} 直接列出（每个 field 是一个 schema dict）
+    """
+    sig = nail_def.get("signature", {})
+    output = sig.get("output", {})
+    props = output.get("properties", {})
+    if props:
+        return props  # 旧格式，properties 子键
+    # 新格式: output 下直接是 field definitions
+    return {k: v for k, v in output.items()
+            if isinstance(v, dict) and k not in ("type", "description")}
+
+
 # ── 诊断工具 ─────────────────────────────────────────────────────
 
 def _diag(diagnostics: list, level: str, msg: str):
@@ -176,13 +243,18 @@ def _validate_organ_nail(organ_nail: dict, diagnostics: list) -> bool:
                       f"atom key '{key}' 格式非法: 期望 a<数字>")
                 ok = False
 
-    # 认知类型检查
+    # 认知类型检查（_extract_cog_type 已繁→简归一化）
     valid_cog = set("构生判变")
     for key, desc in atoms.items():
-        if desc and desc[0] not in valid_cog:
+        cog = _extract_cog_type(desc)
+        if cog and cog not in valid_cog:
             _diag(diagnostics, "error",
-                  f"atom {key} 首字符 '{desc[0]}' 不是有效认知类型 (构/生/判/变)")
+                  f"atom {key} 认知类型 '{cog}' 不是有效类型 (构/生/判/变)")
             ok = False
+        elif not cog:
+            _diag(diagnostics, "warn",
+                  f"atom {key} 无法提取认知类型")
+
 
     # call_chain 格式检查
     comp = organ_nail.get("composition", {})
@@ -270,23 +342,29 @@ def compile_organ(organ_dir: str) -> CompileResult:
     atom_types = {}
     atom_to_nail = {}
     for atom_key, atom_desc in ordered_atoms:
-        atom_types[atom_key] = atom_desc[0]  # 构/生/判/变
+        atom_types[atom_key] = _extract_cog_type(atom_desc)
 
-        step_idx = int(atom_key[1:]) - 1
-        if step_idx < len(call_chain_flow):
-            nail_id = call_chain_flow[step_idx].get("action", "")
+        # nail_id 优先从 atom 描述取（新格式），否则从 call_chain 取（旧格式）
+        nail_id = _extract_nail_id_from_atom(atom_desc)
+        if not nail_id:
+            step_idx = int(atom_key[1:]) - 1
+            if step_idx < len(call_chain_flow):
+                nail_id = call_chain_flow[step_idx].get("action", "")
+        if nail_id:
             atom_to_nail[atom_key] = nail_id
 
     # 4. 解析 loop 配置
+    #    path 格式: "producer → validator" 或 "a2 → a3 → a4"（多步）
+    #    多步时: 首个 = producer(回退起点), 末个 = validator(判定点)
     loop_config = {}
     loop_producers = set()
     for loop in loops:
         path = loop.get("path", "")
         max_iter = loop.get("max_iterations", 3)
         parts = [p.strip() for p in path.split("\u2192")]
-        if len(parts) == 2:
+        if len(parts) >= 2:
             producer_key = parts[0]
-            validator_key = parts[1]
+            validator_key = parts[-1]
             loop_config[validator_key] = {
                 "max_iterations": max_iter,
                 "producer": producer_key,
@@ -361,8 +439,13 @@ def compile_organ(organ_dir: str) -> CompileResult:
     output_schema = result.io_schema.get("output", {})
     if output_schema and nodes:
         output_props = output_schema.get("properties", {})
-        nodes[-1].required_fields = list(output_props.keys())
+        final_fields = list(output_props.keys())
+        nodes[-1].required_fields = final_fields
         nodes[-1].artifact_type = "delivery_package"
+        # Update field_check validation rules to match io_schema fields
+        for vr in nodes[-1].validation_rules:
+            if vr.get("type") == "field_check":
+                vr["target"] = ",".join(final_fields)
 
     result.nodes = nodes
     result.diagnostics = diagnostics
@@ -384,20 +467,21 @@ def _prev_atom(atom_key: str) -> str:
 def _new_node(nail_id: str, nail_def: dict, atom_key: str) -> CompiledNode:
     sig = nail_def.get("signature", {})
     impl = nail_def.get("implementation", {})
-    output = sig.get("output", {})
+    output_props = _normalize_output_properties(nail_def)
+    prompt = _normalize_prompt(nail_def)
 
     node = CompiledNode(name=sig.get("description", nail_id)[:40])
     node.description = sig.get("description", "")
     node.artifact_type = nail_id
-    node.required_fields = list(output.get("properties", {}).keys())
+    node.required_fields = list(output_props.keys())
 
     node.skill = CompiledSkill(nail_id)
     node.skill.nail_ids.append(nail_id)
-    if impl.get("prompt"):
+    if prompt.get("system") or prompt.get("user"):
         node.skill.prompts.append({
             "nail_id": nail_id,
-            "system": impl["prompt"].get("system", ""),
-            "user": impl["prompt"].get("user", ""),
+            "system": prompt.get("system", ""),
+            "user": prompt.get("user", ""),
         })
     node.skill.temperature = impl.get("temperature", 0.3)
     node.skill.max_tokens = impl.get("max_tokens", 4000)
@@ -417,18 +501,18 @@ def _new_node(nail_id: str, nail_def: dict, atom_key: str) -> CompiledNode:
 def _merge_into_node(node: CompiledNode, nail_id: str, nail_def: dict):
     """合并另一颗构/生钉到当前节点."""
     sig = nail_def.get("signature", {})
-    impl = nail_def.get("implementation", {})
-    output = sig.get("output", {})
+    output_props = _normalize_output_properties(nail_def)
+    prompt = _normalize_prompt(nail_def)
 
     node.skill.nail_ids.append(nail_id)
-    if impl.get("prompt"):
+    if prompt.get("system") or prompt.get("user"):
         node.skill.prompts.append({
             "nail_id": nail_id,
-            "system": impl["prompt"].get("system", ""),
-            "user": impl["prompt"].get("user", ""),
+            "system": prompt.get("system", ""),
+            "user": prompt.get("user", ""),
         })
 
-    new_fields = list(output.get("properties", {}).keys())
+    new_fields = list(output_props.keys())
     for f in new_fields:
         if f not in node.required_fields:
             node.required_fields.append(f)
@@ -444,11 +528,11 @@ def _add_validation(node: CompiledNode, nail_id: str, nail_def: dict,
                     loop_info=None):
     """将判钉转为前序节点的验证规则."""
     sig = nail_def.get("signature", {})
-    impl = nail_def.get("implementation", {})
+    output_props = _normalize_output_properties(nail_def)
+    prompt = _normalize_prompt(nail_def)
 
     node.validator_nail_ids.append(nail_id)
 
-    output_props = sig.get("output", {}).get("properties", {})
     checks = output_props.get("checks", {}).get("properties", {})
 
     if checks:
@@ -464,25 +548,25 @@ def _add_validation(node: CompiledNode, nail_id: str, nail_def: dict,
         node.max_retries = loop_info["max_iterations"]
 
     node.skill.nail_ids.append(nail_id)
-    if impl.get("prompt"):
+    if prompt.get("system") or prompt.get("user"):
         node.skill.prompts.append({
             "nail_id": nail_id,
-            "system": impl["prompt"].get("system", ""),
-            "user": impl["prompt"].get("user", ""),
+            "system": prompt.get("system", ""),
+            "user": prompt.get("user", ""),
             "role": "validator",
         })
 
 
 def _inline_format(node: CompiledNode, nail_id: str, nail_def: dict):
     """将变(format)钉内联到最后一个节点."""
-    impl = nail_def.get("implementation", {})
+    prompt = _normalize_prompt(nail_def)
 
     node.skill.nail_ids.append(nail_id)
-    if impl.get("prompt"):
+    if prompt.get("system") or prompt.get("user"):
         node.skill.prompts.append({
             "nail_id": nail_id,
-            "system": impl["prompt"].get("system", ""),
-            "user": impl["prompt"].get("user", ""),
+            "system": prompt.get("system", ""),
+            "user": prompt.get("user", ""),
             "role": "formatter",
         })
 

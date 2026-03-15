@@ -1,21 +1,35 @@
-"""Persistent store — room-directory backed, auto-saves on every mutation.
+"""Persistent store v2.1 — four-layer directory structure.
 
 Directory structure:
   data/
     global/
-      skills.json, node_templates.json, workflows.json
+      skills/{skill_id}/skill.json
+      node_templates/{template_id}/template.json
+      workflows/{workflow_id}/workflow.json
     rooms/
       {room_id}/
-        spec.json              — RoomSpec
-        plugin.json            — Plugin
-        seat.json              — Seat
-        runs/{run_id}/
-          run.json             — RoomRun
-          task.json            — Task
-          artifacts/*.json     — Artifact per file
-          review.json          — HumanReview
-          final_artifact.json  — FinalArtifact
-          logs.json            — [LogEntry, ...]
+        spec.json
+        skill_bindings.json
+        node_bindings.json
+        workflow_bindings.json
+        room_manual/
+        materials/
+        artifact_schema/
+    tasks/
+      {task_id}/
+        task.json        — TaskIdentity (immutable)
+        state.json       — TaskLifecycle (real-time updates)
+        input/           — task input
+        artifacts/*.json — Artifact per file
+        output/          — final deliverables
+        logs/            — log files
+        review.json      — HumanReview
+    sessions/
+      {session_id}/
+        session.json
+        shared_memory/
+        context/
+        cache/
 
 Crash safety:
   - _atomic_write: .tmp → .bak → os.replace (atomic rename)
@@ -34,15 +48,11 @@ from typing import Any, Optional
 
 from .models import (
     Skill, NodeTemplate, WorkflowDefinition,
-    RoomSpec, RoomRun, Seat, Task, Plugin,
+    RoomSpec, SkillBinding, NodeBinding, WorkflowBinding,
+    Task, TaskIdentity, TaskLifecycle, Seat,
+    SessionState,
     Artifact, FinalArtifact, HumanReview, LogEntry,
 )
-
-_GLOBAL_TABLES = {
-    "skills": Skill,
-    "node_templates": NodeTemplate,
-    "workflows": WorkflowDefinition,
-}
 
 _DATA_DIR = Path(os.environ.get("MATRIX_DATA_DIR", "data"))
 
@@ -61,24 +71,34 @@ def _dumps(data) -> str:
 class Store:
     def __init__(self, data_dir: Path = _DATA_DIR):
         self._data_dir = data_dir
+
+        # Layer 0: Global
         self.skills: dict[str, Skill] = {}
         self.node_templates: dict[str, NodeTemplate] = {}
         self.workflows: dict[str, WorkflowDefinition] = {}
+
+        # Layer 1: Room
         self.room_specs: dict[str, RoomSpec] = {}
-        self.room_runs: dict[str, RoomRun] = {}
-        self.seats: dict[str, Seat] = {}
+        self.skill_bindings: dict[str, SkillBinding] = {}      # key = room_id
+        self.node_bindings: dict[str, NodeBinding] = {}         # key = room_id
+        self.workflow_bindings: dict[str, WorkflowBinding] = {} # key = room_id
+
+        # Layer 2: Task
         self.tasks: dict[str, Task] = {}
-        self.plugins: dict[str, Plugin] = {}
+        self.seats: dict[str, Seat] = {}
         self.artifacts: dict[str, Artifact] = {}
         self.final_artifacts: dict[str, FinalArtifact] = {}
         self.human_reviews: dict[str, HumanReview] = {}
         self.logs: dict[str, list[LogEntry]] = {}
+
+        # Layer 3: Session
+        self.sessions: dict[str, SessionState] = {}
+
         self._load()
 
     # ── Low-level I/O ───────────────────────────────────────────
 
     def _read_json(self, path: Path):
-        """Read JSON file, fall back to .bak if primary is corrupt."""
         for p in [path, path.with_suffix(".json.bak")]:
             if not p.exists():
                 continue
@@ -92,7 +112,6 @@ class Store:
         return None
 
     def _atomic_write(self, path: Path, content: str):
-        """Write .tmp → backup .bak → atomic rename."""
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".json.tmp")
         bak = path.with_suffix(".json.bak")
@@ -107,29 +126,83 @@ class Store:
         if not self._data_dir.exists():
             return
 
-        # Clean stale .tmp files from any level
         for tmp in self._data_dir.rglob("*.json.tmp"):
             tmp.unlink()
             print(f"[store] cleaned stale tmp: {tmp}")
 
         self._load_global()
         self._load_rooms()
+        self._load_tasks()
+        self._load_sessions()
 
     def _load_global(self):
         global_dir = self._data_dir / "global"
         if not global_dir.exists():
             return
-        for table_name, model_cls in _GLOBAL_TABLES.items():
-            path = global_dir / f"{table_name}.json"
+
+        # Skills: global/skills/{skill_id}/skill.json
+        skills_dir = global_dir / "skills"
+        if skills_dir.exists():
+            for skill_dir in sorted(skills_dir.iterdir()):
+                if skill_dir.is_dir():
+                    raw = self._read_json(skill_dir / "skill.json")
+                    if raw:
+                        try:
+                            s = Skill.model_validate(raw)
+                            self.skills[s.skill_id] = s
+                        except Exception as e:
+                            print(f"[store] WARN: failed to load skill {skill_dir.name}: {e}")
+
+        # Node templates: global/node_templates/{id}/template.json
+        nt_dir = global_dir / "node_templates"
+        if nt_dir.exists():
+            for tmpl_dir in sorted(nt_dir.iterdir()):
+                if tmpl_dir.is_dir():
+                    raw = self._read_json(tmpl_dir / "template.json")
+                    if raw:
+                        try:
+                            nt = NodeTemplate.model_validate(raw)
+                            self.node_templates[nt.node_template_id] = nt
+                        except Exception as e:
+                            print(f"[store] WARN: failed to load node template {tmpl_dir.name}: {e}")
+
+        # Workflows: global/workflows/{id}/workflow.json
+        wf_dir = global_dir / "workflows"
+        if wf_dir.exists():
+            for w_dir in sorted(wf_dir.iterdir()):
+                if w_dir.is_dir():
+                    raw = self._read_json(w_dir / "workflow.json")
+                    if raw:
+                        try:
+                            wf = WorkflowDefinition.model_validate(raw)
+                            self.workflows[wf.workflow_id] = wf
+                        except Exception as e:
+                            print(f"[store] WARN: failed to load workflow {w_dir.name}: {e}")
+
+        # Backward compat: load old single-file format
+        self._load_global_legacy(global_dir)
+
+    def _load_global_legacy(self, global_dir: Path):
+        """Load old single-file global format (skills.json, etc.) for migration."""
+        legacy_map = {
+            "skills": ("skills.json", Skill, "skill_id"),
+            "node_templates": ("node_templates.json", NodeTemplate, "node_template_id"),
+            "workflows": ("workflows.json", WorkflowDefinition, "workflow_id"),
+        }
+        for table_name, (filename, model_cls, id_field) in legacy_map.items():
+            path = global_dir / filename
             raw = self._read_json(path)
             if raw is None:
                 continue
+            table = getattr(self, table_name)
+            if table:  # already loaded from per-directory format
+                continue
             try:
-                table = getattr(self, table_name)
                 for key, val in raw.items():
                     table[key] = model_cls.model_validate(val)
+                print(f"[store] loaded legacy {filename}")
             except Exception as e:
-                print(f"[store] WARN: failed to load {table_name}: {e}")
+                print(f"[store] WARN: failed to load legacy {table_name}: {e}")
 
     def _load_rooms(self):
         rooms_dir = self._data_dir / "rooms"
@@ -149,90 +222,128 @@ class Store:
             spec = RoomSpec.model_validate(raw)
             self.room_specs[spec.room_id] = spec
 
-        # plugin.json
-        raw = self._read_json(room_dir / "plugin.json")
-        if raw:
-            plugin = Plugin.model_validate(raw)
-            self.plugins[plugin.plugin_id] = plugin
+            # Bindings
+            room_id = spec.room_id
 
-        # seat.json
-        raw = self._read_json(room_dir / "seat.json")
-        if raw:
-            seat = Seat.model_validate(raw)
-            self.seats[seat.seat_id] = seat
+            raw_sb = self._read_json(room_dir / "skill_bindings.json")
+            if raw_sb:
+                self.skill_bindings[room_id] = SkillBinding.model_validate(raw_sb)
 
-        # runs/
-        runs_dir = room_dir / "runs"
-        if runs_dir.exists():
-            for run_dir in sorted(runs_dir.iterdir()):
-                if run_dir.is_dir():
-                    try:
-                        self._load_run(run_dir)
-                    except Exception as e:
-                        print(f"[store] WARN: failed to load run {run_dir.name}: {e}")
+            raw_nb = self._read_json(room_dir / "node_bindings.json")
+            if raw_nb:
+                self.node_bindings[room_id] = NodeBinding.model_validate(raw_nb)
 
-    def _load_run(self, run_dir: Path):
-        # run.json
-        raw = self._read_json(run_dir / "run.json")
-        if raw:
-            run = RoomRun.model_validate(raw)
-            self.room_runs[run.run_id] = run
+            raw_wb = self._read_json(room_dir / "workflow_bindings.json")
+            if raw_wb:
+                self.workflow_bindings[room_id] = WorkflowBinding.model_validate(raw_wb)
 
-        # task.json
-        raw = self._read_json(run_dir / "task.json")
-        if raw:
-            task = Task.model_validate(raw)
+    def _load_tasks(self):
+        tasks_dir = self._data_dir / "tasks"
+        if not tasks_dir.exists():
+            return
+        for task_dir in sorted(tasks_dir.iterdir()):
+            if task_dir.is_dir():
+                try:
+                    self._load_task(task_dir)
+                except Exception as e:
+                    print(f"[store] WARN: failed to load task {task_dir.name}: {e}")
+
+    def _load_task(self, task_dir: Path):
+        # task.json (identity) + state.json (lifecycle) → merged Task
+        identity_raw = self._read_json(task_dir / "task.json")
+        lifecycle_raw = self._read_json(task_dir / "state.json")
+
+        if identity_raw:
+            # Merge identity + lifecycle into Task
+            merged = dict(identity_raw)
+            if lifecycle_raw:
+                merged.update(lifecycle_raw)
+            task = Task.model_validate(merged)
             self.tasks[task.task_id] = task
 
-        # artifacts/
-        arts_dir = run_dir / "artifacts"
-        if arts_dir.exists():
-            for art_file in sorted(arts_dir.glob("*.json")):
-                if art_file.name.endswith((".bak", ".tmp")):
-                    continue
-                raw = self._read_json(art_file)
-                if raw:
-                    art = Artifact.model_validate(raw)
-                    self.artifacts[art.artifact_id] = art
+            # Seat (if stored alongside task)
+            seat_raw = self._read_json(task_dir / "seat.json")
+            if seat_raw:
+                seat = Seat.model_validate(seat_raw)
+                self.seats[seat.seat_id] = seat
 
-        # review.json
-        raw = self._read_json(run_dir / "review.json")
-        if raw:
-            review = HumanReview.model_validate(raw)
-            self.human_reviews[review.task_id] = review
+            # artifacts/
+            arts_dir = task_dir / "artifacts"
+            if arts_dir.exists():
+                for art_file in sorted(arts_dir.glob("*.json")):
+                    if art_file.name.endswith((".bak", ".tmp")):
+                        continue
+                    raw = self._read_json(art_file)
+                    if raw:
+                        art = Artifact.model_validate(raw)
+                        self.artifacts[art.artifact_id] = art
 
-        # final_artifact.json
-        raw = self._read_json(run_dir / "final_artifact.json")
-        if raw:
-            fa = FinalArtifact.model_validate(raw)
-            self.final_artifacts[fa.task_id] = fa
+            # review.json
+            raw = self._read_json(task_dir / "review.json")
+            if raw:
+                review = HumanReview.model_validate(raw)
+                self.human_reviews[review.task_id] = review
 
-        # logs.json
-        raw = self._read_json(run_dir / "logs.json")
-        if raw and isinstance(raw, list):
-            # logs keyed by task_id
-            task_id = None
-            task_raw = self._read_json(run_dir / "task.json")
-            if task_raw:
-                task_id = task_raw.get("task_id")
-            if task_id:
-                self.logs[task_id] = [LogEntry.model_validate(e) for e in raw]
+            # final_artifact.json (in output/)
+            raw = self._read_json(task_dir / "output" / "final_artifact.json")
+            if raw:
+                fa = FinalArtifact.model_validate(raw)
+                self.final_artifacts[fa.task_id] = fa
+
+            # logs/ (events.jsonl as json array fallback)
+            raw = self._read_json(task_dir / "logs" / "events.json")
+            if raw and isinstance(raw, list):
+                self.logs[task.task_id] = [LogEntry.model_validate(e) for e in raw]
+
+    def _load_sessions(self):
+        sessions_dir = self._data_dir / "sessions"
+        if not sessions_dir.exists():
+            return
+        for sess_dir in sorted(sessions_dir.iterdir()):
+            if sess_dir.is_dir():
+                try:
+                    raw = self._read_json(sess_dir / "session.json")
+                    if raw:
+                        sess = SessionState.model_validate(raw)
+                        self.sessions[sess.session_id] = sess
+                except Exception as e:
+                    print(f"[store] WARN: failed to load session {sess_dir.name}: {e}")
 
     # ── Save ────────────────────────────────────────────────────
 
     def save(self):
-        """Flush all data to disk."""
         self._save_global()
         for spec in self.room_specs.values():
             self._save_room(spec)
+        for task in self.tasks.values():
+            self._save_task(task)
+        for sess in self.sessions.values():
+            self._save_session(sess)
 
     def _save_global(self):
-        global_dir = self._data_dir / "global"
-        global_dir.mkdir(parents=True, exist_ok=True)
-        for table_name in _GLOBAL_TABLES:
-            table = getattr(self, table_name)
-            data = {k: v.model_dump(mode="json") for k, v in table.items()}
-            self._atomic_write(global_dir / f"{table_name}.json", _dumps(data))
+        # Skills: global/skills/{skill_id}/skill.json
+        for skill in self.skills.values():
+            skill_dir = self._data_dir / "global" / "skills" / skill.skill_id
+            self._atomic_write(
+                skill_dir / "skill.json",
+                _dumps(skill.model_dump(mode="json")),
+            )
+
+        # Node templates
+        for nt in self.node_templates.values():
+            nt_dir = self._data_dir / "global" / "node_templates" / nt.node_template_id
+            self._atomic_write(
+                nt_dir / "template.json",
+                _dumps(nt.model_dump(mode="json")),
+            )
+
+        # Workflows
+        for wf in self.workflows.values():
+            wf_dir = self._data_dir / "global" / "workflows" / wf.workflow_id
+            self._atomic_write(
+                wf_dir / "workflow.json",
+                _dumps(wf.model_dump(mode="json")),
+            )
 
     def _save_room(self, spec: RoomSpec):
         room_dir = self._data_dir / "rooms" / spec.room_id
@@ -244,136 +355,158 @@ class Store:
             _dumps(spec.model_dump(mode="json")),
         )
 
-        # plugin.json
-        plugin = self.plugins.get(spec.plugin_id)
-        if plugin:
+        # Bindings
+        sb = self.skill_bindings.get(spec.room_id)
+        if sb:
             self._atomic_write(
-                room_dir / "plugin.json",
-                _dumps(plugin.model_dump(mode="json")),
+                room_dir / "skill_bindings.json",
+                _dumps(sb.model_dump(mode="json")),
             )
 
-        # seat.json
-        if spec.seat_id:
-            seat = self.seats.get(spec.seat_id)
-            if seat:
-                self._atomic_write(
-                    room_dir / "seat.json",
-                    _dumps(seat.model_dump(mode="json")),
-                )
+        nb = self.node_bindings.get(spec.room_id)
+        if nb:
+            self._atomic_write(
+                room_dir / "node_bindings.json",
+                _dumps(nb.model_dump(mode="json")),
+            )
 
-        # runs/
-        room_runs = [r for r in self.room_runs.values() if r.room_id == spec.room_id]
-        for run in room_runs:
-            self._save_run(room_dir, run)
+        wb = self.workflow_bindings.get(spec.room_id)
+        if wb:
+            self._atomic_write(
+                room_dir / "workflow_bindings.json",
+                _dumps(wb.model_dump(mode="json")),
+            )
 
-    def _save_run(self, room_dir: Path, run: RoomRun):
-        run_dir = room_dir / "runs" / run.run_id
+        # Ensure standard directories exist
+        (room_dir / "room_manual").mkdir(exist_ok=True)
+        (room_dir / "materials").mkdir(exist_ok=True)
 
-        # run.json
+    def _save_task(self, task: Task):
+        task_dir = self._data_dir / "tasks" / task.task_id
+
+        # task.json (identity — immutable fields)
+        identity = TaskIdentity(
+            task_id=task.task_id,
+            room_id=task.room_id,
+            workflow_id=task.workflow_id,
+            seat_id=task.seat_id,
+            assigned_agent_id=task.assigned_agent_id,
+            assigned_reviewer_id=task.assigned_reviewer_id,
+            session_id=task.session_id,
+            created_at=task.created_at,
+        )
         self._atomic_write(
-            run_dir / "run.json",
-            _dumps(run.model_dump(mode="json")),
+            task_dir / "task.json",
+            _dumps(identity.model_dump(mode="json")),
         )
 
-        # task.json
-        task = self.tasks.get(run.task_id)
-        if task:
+        # state.json (lifecycle — real-time updates)
+        lifecycle = TaskLifecycle(
+            state=task.state,
+            current_step_index=task.current_step_index,
+            retry_count=task.retry_count,
+            artifact_revision=task.artifact_revision,
+            max_revision_rounds=task.max_revision_rounds,
+            started_at=task.started_at,
+            updated_at=datetime.utcnow(),
+            completed_at=task.completed_at,
+        )
+        self._atomic_write(
+            task_dir / "state.json",
+            _dumps(lifecycle.model_dump(mode="json")),
+        )
+
+        # seat.json (if seat exists for this task)
+        seat = self.seats.get(task.seat_id)
+        if seat:
             self._atomic_write(
-                run_dir / "task.json",
-                _dumps(task.model_dump(mode="json")),
+                task_dir / "seat.json",
+                _dumps(seat.model_dump(mode="json")),
             )
 
         # artifacts/
-        task_artifacts = [a for a in self.artifacts.values() if a.task_id == run.task_id]
-        if task_artifacts:
-            for art in task_artifacts:
-                self._atomic_write(
-                    run_dir / "artifacts" / f"{art.artifact_id}.json",
-                    _dumps(art.model_dump(mode="json")),
-                )
+        task_artifacts = [a for a in self.artifacts.values() if a.task_id == task.task_id]
+        for art in task_artifacts:
+            self._atomic_write(
+                task_dir / "artifacts" / f"{art.artifact_id}.json",
+                _dumps(art.model_dump(mode="json")),
+            )
 
         # review.json
-        review = self.human_reviews.get(run.task_id)
+        review = self.human_reviews.get(task.task_id)
         if review:
             self._atomic_write(
-                run_dir / "review.json",
+                task_dir / "review.json",
                 _dumps(review.model_dump(mode="json")),
             )
 
-        # final_artifact.json
-        fa = self.final_artifacts.get(run.task_id)
+        # output/final_artifact.json
+        fa = self.final_artifacts.get(task.task_id)
         if fa:
             self._atomic_write(
-                run_dir / "final_artifact.json",
+                task_dir / "output" / "final_artifact.json",
                 _dumps(fa.model_dump(mode="json")),
             )
 
-        # logs.json
-        task_logs = self.logs.get(run.task_id)
+        # logs/events.json
+        task_logs = self.logs.get(task.task_id)
         if task_logs:
             self._atomic_write(
-                run_dir / "logs.json",
+                task_dir / "logs" / "events.json",
                 _dumps([e.model_dump(mode="json") for e in task_logs]),
             )
 
+        # Ensure standard directories exist
+        (task_dir / "input").mkdir(parents=True, exist_ok=True)
+        (task_dir / "artifacts").mkdir(parents=True, exist_ok=True)
+        (task_dir / "output").mkdir(parents=True, exist_ok=True)
+        (task_dir / "logs").mkdir(parents=True, exist_ok=True)
+
+    def _save_session(self, sess: SessionState):
+        sess_dir = self._data_dir / "sessions" / sess.session_id
+        self._atomic_write(
+            sess_dir / "session.json",
+            _dumps(sess.model_dump(mode="json")),
+        )
+        # Ensure standard directories
+        (sess_dir / "shared_memory").mkdir(parents=True, exist_ok=True)
+        (sess_dir / "context").mkdir(parents=True, exist_ok=True)
+        (sess_dir / "cache").mkdir(parents=True, exist_ok=True)
+
     def save_table(self, table_name: str):
-        """Save a specific table."""
-        if table_name in _GLOBAL_TABLES:
-            global_dir = self._data_dir / "global"
-            global_dir.mkdir(parents=True, exist_ok=True)
-            table = getattr(self, table_name)
-            data = {k: v.model_dump(mode="json") for k, v in table.items()}
-            self._atomic_write(global_dir / f"{table_name}.json", _dumps(data))
+        if table_name in ("skills", "node_templates", "workflows"):
+            self._save_global()
+        elif table_name == "tasks":
+            for task in self.tasks.values():
+                self._save_task(task)
+        elif table_name == "sessions":
+            for sess in self.sessions.values():
+                self._save_session(sess)
         else:
-            # Room-scoped data — save all rooms
             for spec in self.room_specs.values():
                 self._save_room(spec)
 
     # ── Room directory helpers ──────────────────────────────────
 
     def room_dir(self, room_id: str) -> Path:
-        """Get the directory path for a room."""
         return self._data_dir / "rooms" / room_id
+
+    def task_dir(self, task_id: str) -> Path:
+        return self._data_dir / "tasks" / task_id
 
     # ── Heal ────────────────────────────────────────────────────
 
     def heal(self):
-        """启动后自检：修复崩溃导致的状态不一致。"""
-        from .models import RoomRunStatus, SeatState, TaskState
+        """Startup self-check: fix crash-caused state inconsistencies."""
+        from .models import SeatState, TaskState
 
         healed = 0
 
-        for run in self.room_runs.values():
-            if run.status == RoomRunStatus.active:
-                task = self.tasks.get(run.task_id) if run.task_id else None
-                if task is None or task.state.value == "closed":
-                    print(f"[store] HEAL: run {run.run_id} active but no running task → completed")
-                    run.status = RoomRunStatus.completed
-                    healed += 1
-
-        for spec in self.room_specs.values():
-            if spec.seat_id:
-                seat = self.seats.get(spec.seat_id)
-                has_active = any(
-                    r.room_id == spec.room_id and r.status == RoomRunStatus.active
-                    for r in self.room_runs.values()
-                )
-                if seat and seat.state.value == "running" and not has_active:
-                    print(f"[store] HEAL: seat {seat.seat_id} running but no active run → unregistered")
-                    seat.state = SeatState.unregistered
-                    seat.agent_id = None
-                    healed += 1
-
         for task in self.tasks.values():
-            if task.state.value in ("rule_checking",):
-                has_active = any(
-                    r.task_id == task.task_id and r.status == RoomRunStatus.active
-                    for r in self.room_runs.values()
-                )
-                if not has_active:
-                    print(f"[store] HEAL: task {task.task_id} stuck in {task.state.value} → blocked")
-                    task.state = TaskState.blocked
-                    healed += 1
+            if task.state == TaskState.rule_checking:
+                print(f"[store] HEAL: task {task.task_id} stuck in rule_checking → blocked")
+                task.state = TaskState.blocked
+                healed += 1
 
         if healed:
             print(f"[store] healed {healed} inconsistencies")
@@ -387,8 +520,7 @@ class Store:
             v = getattr(self, attr)
             if isinstance(v, dict):
                 v.clear()
-        # Remove global/ and rooms/ but keep data/ itself (for room_dag.yaml etc.)
-        for sub in ["global", "rooms"]:
+        for sub in ["global", "rooms", "tasks", "sessions"]:
             p = self._data_dir / sub
             if p.exists():
                 shutil.rmtree(p)

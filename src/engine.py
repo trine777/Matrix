@@ -1,12 +1,15 @@
-"""State machines + TaskContract generation — derived from docs/matrix-spec.yaml machines section."""
+"""State machines + TaskContract generation — derived from docs/matrix-spec.yaml machines section.
+
+v2.1: RoomRun machine removed. Room is static. Task is default runtime object.
+"""
 
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional
 
 from .models import (
-    TaskState, SeatState, RoomState, RoomRunStatus, InputSource, WorkflowType,
-    Task, RoomSpec, RoomRun, TaskContract, TaskContractInput, TaskContractOutput,
+    TaskState, SeatState, InputSource, WorkflowType,
+    Task, RoomSpec, TaskContract, TaskContractInput, TaskContractOutput,
     TaskContractSkills, FlowControl, RuntimeState, InputRef, InputSchema,
     RejectionFeedback, RejectionItem,
 )
@@ -95,51 +98,30 @@ SEAT_MACHINE = StateMachine(
     ],
 )
 
-ROOM_RUN_MACHINE = StateMachine(
-    name="room_run_status",
-    initial=RoomRunStatus.active,
-    terminal=[RoomRunStatus.completed, RoomRunStatus.failed],
-    transitions=[
-        Transition(RoomRunStatus.active, RoomRunStatus.paused, "pause"),
-        Transition(RoomRunStatus.active, RoomRunStatus.completed, "task_closed",
-                   None, "record_retrospective"),
-        Transition(RoomRunStatus.active, RoomRunStatus.failed, "task_failed"),
-        Transition(RoomRunStatus.paused, RoomRunStatus.active, "resume"),
-        Transition(RoomRunStatus.paused, RoomRunStatus.completed, "cancel"),
-    ],
-)
+
+# ── Room helpers (v2.1: Room is static, no RoomRun) ──────────────
+
+def find_tasks_for_room(room_id: str, store) -> list[Task]:
+    """Find all tasks belonging to a room."""
+    return [t for t in store.tasks.values() if t.room_id == room_id]
 
 
-# ── Room state helpers ───────────────────────────────────────────
-
-def get_active_run(room_id: str, store) -> Optional[RoomRun]:
-    """Find the active or paused RoomRun for a given room_id."""
-    for run in store.room_runs.values():
-        if run.room_id == room_id and run.status in (RoomRunStatus.active, RoomRunStatus.paused):
-            return run
-    return None
+def find_active_tasks(room_id: str, store) -> list[Task]:
+    """Find non-terminal tasks for a room."""
+    terminal = {TaskState.success, TaskState.closed, TaskState.failed}
+    return [t for t in store.tasks.values()
+            if t.room_id == room_id and t.state not in terminal]
 
 
-def derive_room_state(spec: RoomSpec, store) -> RoomState:
-    """Derive high-level room state from spec + runs."""
-    if spec.archived:
-        return RoomState.archived
-    active_run = get_active_run(spec.room_id, store)
-    if active_run is None:
-        return RoomState.idle
-    if active_run.status == RoomRunStatus.paused:
-        return RoomState.paused
-    return RoomState.active
+def get_completed_task_count(room_id: str, store) -> int:
+    """Count tasks that reached success or closed."""
+    return sum(1 for t in store.tasks.values()
+               if t.room_id == room_id and t.state in (TaskState.success, TaskState.closed))
 
 
-def get_run_count(room_id: str, store) -> int:
-    return sum(1 for r in store.room_runs.values()
-               if r.room_id == room_id and r.status == RoomRunStatus.completed)
-
-
-def get_run_history(room_id: str, store) -> list[str]:
-    return [r.task_id for r in store.room_runs.values()
-            if r.room_id == room_id]
+def get_task_history(room_id: str, store) -> list[str]:
+    """Get all task IDs for a room."""
+    return [t.task_id for t in store.tasks.values() if t.room_id == room_id]
 
 
 # ── TaskContract generation ───────────────────────────────────────
@@ -154,11 +136,10 @@ def generate_task_contract(task: Task, store) -> TaskContract:
     upstream_artifact_id: Optional[str] = None
 
     if step.input_binding.source == InputSource.upstream and step.input_binding.upstream_step_id:
-        # find latest artifact from upstream step at current version
         for a in store.artifacts.values():
             if (a.task_id == task.task_id
                     and a.node_id == step.input_binding.upstream_step_id
-                    and a.version == task.artifact_version):
+                    and a.version == task.artifact_revision):
                 upstream_artifact_id = a.artifact_id
                 refs.append(InputRef(
                     ref_id=a.artifact_id,
@@ -166,7 +147,6 @@ def generate_task_contract(task: Task, store) -> TaskContract:
                     name=f"upstream_{step.input_binding.upstream_step_id}",
                 ))
     elif step.input_binding.source == InputSource.external:
-        # find external_input artifact stored at task creation
         for a in store.artifacts.values():
             if (a.task_id == task.task_id
                     and a.node_id == "external-input"
@@ -178,19 +158,18 @@ def generate_task_contract(task: Task, store) -> TaskContract:
                     name="external_input",
                 ))
 
-    # ── Creative workflow: collect all upstream artifacts as context ──
+    # Creative workflow: collect all upstream artifacts as context
     upstream_context = []
     if wf.workflow_type == WorkflowType.creative:
         for prev_idx in range(task.current_step_index):
             prev_step = wf.steps[prev_idx]
             prev_nt = store.node_templates[prev_step.node_template_id]
-            # Collect all matching artifacts, take the latest one per step
             latest_artifact = None
             for a in store.artifacts.values():
                 if (a.task_id == task.task_id
                         and a.node_id == prev_step.step_id
-                        and a.version == task.artifact_version):
-                    latest_artifact = a  # dict iteration order = insertion order
+                        and a.version == task.artifact_revision):
+                    latest_artifact = a
             if latest_artifact:
                 upstream_context.append({
                     "step_name": prev_nt.name,
@@ -240,7 +219,7 @@ def generate_task_contract(task: Task, store) -> TaskContract:
         runtime=RuntimeState(
             retry_count=task.retry_count,
             max_retries=nt.retry_policy.max_retries,
-            artifact_version=task.artifact_version,
+            artifact_revision=task.artifact_revision,
             max_revision_rounds=task.max_revision_rounds,
         ),
         upstream_context=upstream_context,
@@ -268,19 +247,17 @@ def run_structural_validation(task: Task, artifact, store) -> tuple[bool, str]:
                 return False, f"Schema check failed: content is None"
 
         elif rule.type.value == "script_check":
-            # v1: script checks simulate pass (scripts not actually executed)
             pass
 
         elif rule.type.value == "content_quality":
-            # Creative workflow: check content has substantive length
-            fields = [f.strip() for f in rule.target.split(",")]
+            # Check overall content substance, not individual short fields
             if isinstance(artifact.content, dict):
-                for field in fields:
-                    val = artifact.content.get(field, "")
-                    if isinstance(val, str) and len(val) < 100:
-                        return False, f"Content quality: field '{field}' too short ({len(val)} chars, min 100)"
+                total_len = sum(
+                    len(str(v)) for v in artifact.content.values()
+                )
+                if total_len < 100:
+                    return False, f"Content quality: total content too short ({total_len} chars, min 100)"
             else:
-                # For non-dict content, check overall length
                 content_str = str(artifact.content)
                 if len(content_str) < 100:
                     return False, f"Content quality: content too short ({len(content_str)} chars, min 100)"
