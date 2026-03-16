@@ -1,17 +1,14 @@
-# Python
+# Go
+bin/
+matrix-api
+
+# Python (agent / SDK / tooling)
 __pycache__/
 *.pyc
 .venv/
 
-# Data (runtime state, auto-generated)
-data/global/
-data/rooms/
-data/tasks/
-data/*.json
-data/*.json.bak
-
-# Keep config/schema files in data/
-!data/room_dag.yaml
+# Data (runtime state)
+data/
 
 # IDE / editor
 .idea/

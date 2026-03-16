@@ -9,6 +9,7 @@
 
 ```
 v1-design/
+├── PROJECT.md             # 项目计划、里程碑、当前进度
 ├── concept/               # 概念层 (已定稿)
 │   ├── concept-model.md   # 核心: 所有对象、状态机、绑定、XingJi、编译管线
 │   ├── contracts.md       # 边界契约、不变量、进化规则
@@ -21,9 +22,15 @@ v1-design/
     ├── state-machines.md  # 三套转换表: from→trigger→guard→to→side_effect
     ├── plugin-api.md      # Plugin API 精确 schema + 错误码
     ├── review-api.md      # Review API 精确 schema + 错误码
-    ├── main-chains.md     # 主链伪代码: create-task / enter-room / finish-node / review-submit
+    ├── main-chains.md     # 主链伪代码: create-task / enter-room / finish-node / review-submit / resume-instance
     └── persistence.md     # 持久化模型: 每字段分类 + 幂等键 + 不可变标记
 ```
+
+## 开发入口
+
+- 先看 [`PROJECT.md`](./PROJECT.md) 了解当前阶段、里程碑和执行顺序
+- 规范实现以 `concept/{concept-model,contracts,api-rules,data-ownership}.md` + `engineering/*.md` 为准
+- `concept/system-engineering.md` 是历史讨论稿，不作为实现依据
 
 ## 核心决策 (concept/concept-model.md)
 
