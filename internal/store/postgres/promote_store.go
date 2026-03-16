@@ -3,6 +3,7 @@ package pgstore
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 
@@ -44,17 +45,49 @@ func (s *PromoteStore) GetActiveRelease(ctx context.Context, targetEnv, bundleKe
 	return releaseToView(r), nil
 }
 
-func (s *PromoteStore) UpdateReleaseStatus(ctx context.Context, releaseID, status, failureReason string) error {
-	_, err := New(s.pool).UpdateReleaseStatus(ctx, UpdateReleaseStatusParams{
-		ReleaseID:     releaseID,
-		Status:        ReleaseStatus(status),
-		FailureReason: optText(failureReason),
-	})
-	return err
+// PromoteRelease atomically switches staged → active and old active → superseded.
+func (s *PromoteStore) PromoteRelease(ctx context.Context, stagedReleaseID, supersededReleaseID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+
+	// Supersede old active first (if any).
+	if supersededReleaseID != "" {
+		if _, err := q.UpdateReleaseStatus(ctx, UpdateReleaseStatusParams{
+			ReleaseID: supersededReleaseID,
+			Status:    ReleaseStatusSuperseded,
+		}); err != nil {
+			return fmt.Errorf("supersede %s: %w", supersededReleaseID, err)
+		}
+	}
+
+	// Activate the staged release.
+	if _, err := q.UpdateReleaseStatus(ctx, UpdateReleaseStatusParams{
+		ReleaseID: stagedReleaseID,
+		Status:    ReleaseStatusActive,
+	}); err != nil {
+		return fmt.Errorf("activate %s: %w", stagedReleaseID, err)
+	}
+
+	return tx.Commit(ctx)
 }
 
-func (s *PromoteStore) CreateRelease(ctx context.Context, p service.CreateReleaseParams) error {
-	_, err := New(s.pool).CreateRelease(ctx, CreateReleaseParams{
+// RollbackRelease atomically creates a new rollback release and marks the old active as rolled_back.
+func (s *PromoteStore) RollbackRelease(ctx context.Context, p service.CreateReleaseParams, rolledBackReleaseID, rollbackReason string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+
+	// Create the new rollback release.
+	if _, err := q.CreateRelease(ctx, CreateReleaseParams{
 		ReleaseID:           p.ReleaseID,
 		TargetEnv:           p.TargetEnv,
 		BundleID:            p.BundleID,
@@ -65,8 +98,20 @@ func (s *PromoteStore) CreateRelease(ctx context.Context, p service.CreateReleas
 		PublishProfile:      optText(p.PublishProfile),
 		SupersedesReleaseID: optText(p.SupersedesReleaseID),
 		RollbackOfReleaseID: optText(p.RollbackOfReleaseID),
-	})
-	return err
+	}); err != nil {
+		return fmt.Errorf("create rollback release: %w", err)
+	}
+
+	// Mark old active as rolled_back.
+	if _, err := q.UpdateReleaseStatus(ctx, UpdateReleaseStatusParams{
+		ReleaseID:     rolledBackReleaseID,
+		Status:        ReleaseStatusRolledBack,
+		FailureReason: optText(rollbackReason),
+	}); err != nil {
+		return fmt.Errorf("mark %s rolled_back: %w", rolledBackReleaseID, err)
+	}
+
+	return tx.Commit(ctx)
 }
 
 func releaseToView(r Release) *service.ReleaseView {
