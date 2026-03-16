@@ -137,6 +137,14 @@ func TestIntegration_DeployRoom_ValidateAndPublish(t *testing.T) {
 		t.Logf("  step[%d]: %s passed=%v skipped=%v detail=%s", i, s.Step, s.Passed, s.Skipped, s.Detail)
 	}
 
+	// Diagnostic: count registered assets.
+	var nodeCount, cellCount, wfCount, roomCount int
+	pool.QueryRow(context.Background(), "SELECT count(*) FROM node_templates").Scan(&nodeCount)
+	pool.QueryRow(context.Background(), "SELECT count(*) FROM cell_specs").Scan(&cellCount)
+	pool.QueryRow(context.Background(), "SELECT count(*) FROM workflow_templates").Scan(&wfCount)
+	pool.QueryRow(context.Background(), "SELECT count(*) FROM room_definitions").Scan(&roomCount)
+	t.Logf("DB assets: nodes=%d cells=%d workflows=%d rooms=%d", nodeCount, cellCount, wfCount, roomCount)
+
 	// Cleanup: remove test data.
 	t.Cleanup(func() {
 		ctx := context.Background()

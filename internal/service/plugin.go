@@ -1377,13 +1377,13 @@ func (s *PluginService) buildContract(
 	// Load node template.
 	node, err := s.store.GetNodeTemplate(ctx, currentNodeID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get node %s: %w", currentNodeID, err)
 	}
 
 	// Load cell spec.
 	cell, err := s.store.GetCellSpec(ctx, node.MainCellID)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("get cell %s (from node %s): %w", node.MainCellID, currentNodeID, err)
 	}
 
 	maxRetries := parseRetryPolicy(cell.RetryPolicy)
