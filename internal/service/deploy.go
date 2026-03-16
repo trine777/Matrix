@@ -60,6 +60,16 @@ type W1Validator struct {
 	ScriptPath string
 }
 
+// NewW1Validator creates a W1Validator. Uses MATRIX_W1_SCRIPT env var if set,
+// otherwise defaults to scripts/validate_room_bundle.py (relative to working dir).
+func NewW1Validator() *W1Validator {
+	path := os.Getenv("MATRIX_W1_SCRIPT")
+	if path == "" {
+		path = "scripts/validate_room_bundle.py"
+	}
+	return &W1Validator{ScriptPath: path}
+}
+
 // Validate runs the W1 Python validator and returns the structured result.
 func (v *W1Validator) Validate(ctx context.Context, bundleDir string) (*BundleValidationResult, error) {
 	cmd := exec.CommandContext(ctx, "python3", v.ScriptPath, bundleDir)
