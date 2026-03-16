@@ -86,7 +86,16 @@ func (s *PromoteStore) RollbackRelease(ctx context.Context, p service.CreateRele
 
 	q := New(tx)
 
-	// Create the new rollback release.
+	// Demote old active first — clears the partial unique index slot.
+	if _, err := q.UpdateReleaseStatus(ctx, UpdateReleaseStatusParams{
+		ReleaseID:     rolledBackReleaseID,
+		Status:        ReleaseStatusRolledBack,
+		FailureReason: optText(rollbackReason),
+	}); err != nil {
+		return fmt.Errorf("mark %s rolled_back: %w", rolledBackReleaseID, err)
+	}
+
+	// Now create the new rollback release as active.
 	if _, err := q.CreateRelease(ctx, CreateReleaseParams{
 		ReleaseID:           p.ReleaseID,
 		TargetEnv:           p.TargetEnv,
@@ -100,15 +109,6 @@ func (s *PromoteStore) RollbackRelease(ctx context.Context, p service.CreateRele
 		RollbackOfReleaseID: optText(p.RollbackOfReleaseID),
 	}); err != nil {
 		return fmt.Errorf("create rollback release: %w", err)
-	}
-
-	// Mark old active as rolled_back.
-	if _, err := q.UpdateReleaseStatus(ctx, UpdateReleaseStatusParams{
-		ReleaseID:     rolledBackReleaseID,
-		Status:        ReleaseStatusRolledBack,
-		FailureReason: optText(rollbackReason),
-	}); err != nil {
-		return fmt.Errorf("mark %s rolled_back: %w", rolledBackReleaseID, err)
 	}
 
 	return tx.Commit(ctx)
