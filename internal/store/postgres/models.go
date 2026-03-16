@@ -186,6 +186,49 @@ func (ns NullEventEntity) Value() (driver.Value, error) {
 	return string(ns.EventEntity), nil
 }
 
+type LifecycleAction string
+
+const (
+	LifecycleActionActivate  LifecycleAction = "activate"
+	LifecycleActionSupersede LifecycleAction = "supersede"
+	LifecycleActionRollback  LifecycleAction = "rollback"
+)
+
+func (e *LifecycleAction) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = LifecycleAction(s)
+	case string:
+		*e = LifecycleAction(s)
+	default:
+		return fmt.Errorf("unsupported scan type for LifecycleAction: %T", src)
+	}
+	return nil
+}
+
+type NullLifecycleAction struct {
+	LifecycleAction LifecycleAction `json:"lifecycle_action"`
+	Valid           bool            `json:"valid"` // Valid is true if LifecycleAction is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullLifecycleAction) Scan(value interface{}) error {
+	if value == nil {
+		ns.LifecycleAction, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.LifecycleAction.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullLifecycleAction) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.LifecycleAction), nil
+}
+
 type NodeType string
 
 const (
@@ -227,6 +270,144 @@ func (ns NullNodeType) Value() (driver.Value, error) {
 		return nil, nil
 	}
 	return string(ns.NodeType), nil
+}
+
+type PublishAction string
+
+const (
+	PublishActionCreate    PublishAction = "create"
+	PublishActionReplay    PublishAction = "replay"
+	PublishActionSkip      PublishAction = "skip"
+	PublishActionReject    PublishAction = "reject"
+	PublishActionSupersede PublishAction = "supersede"
+)
+
+func (e *PublishAction) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PublishAction(s)
+	case string:
+		*e = PublishAction(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PublishAction: %T", src)
+	}
+	return nil
+}
+
+type NullPublishAction struct {
+	PublishAction PublishAction `json:"publish_action"`
+	Valid         bool          `json:"valid"` // Valid is true if PublishAction is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPublishAction) Scan(value interface{}) error {
+	if value == nil {
+		ns.PublishAction, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PublishAction.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPublishAction) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PublishAction), nil
+}
+
+type PublishResult string
+
+const (
+	PublishResultCreated  PublishResult = "created"
+	PublishResultReplayed PublishResult = "replayed"
+	PublishResultSkipped  PublishResult = "skipped"
+	PublishResultFailed   PublishResult = "failed"
+)
+
+func (e *PublishResult) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = PublishResult(s)
+	case string:
+		*e = PublishResult(s)
+	default:
+		return fmt.Errorf("unsupported scan type for PublishResult: %T", src)
+	}
+	return nil
+}
+
+type NullPublishResult struct {
+	PublishResult PublishResult `json:"publish_result"`
+	Valid         bool          `json:"valid"` // Valid is true if PublishResult is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullPublishResult) Scan(value interface{}) error {
+	if value == nil {
+		ns.PublishResult, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.PublishResult.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullPublishResult) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.PublishResult), nil
+}
+
+type ReleaseStatus string
+
+const (
+	ReleaseStatusBuilt        ReleaseStatus = "built"
+	ReleaseStatusValidated    ReleaseStatus = "validated"
+	ReleaseStatusDryRunPassed ReleaseStatus = "dry_run_passed"
+	ReleaseStatusStaged       ReleaseStatus = "staged"
+	ReleaseStatusSmokeFailed  ReleaseStatus = "smoke_failed"
+	ReleaseStatusActive       ReleaseStatus = "active"
+	ReleaseStatusSuperseded   ReleaseStatus = "superseded"
+	ReleaseStatusRolledBack   ReleaseStatus = "rolled_back"
+	ReleaseStatusFailed       ReleaseStatus = "failed"
+)
+
+func (e *ReleaseStatus) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = ReleaseStatus(s)
+	case string:
+		*e = ReleaseStatus(s)
+	default:
+		return fmt.Errorf("unsupported scan type for ReleaseStatus: %T", src)
+	}
+	return nil
+}
+
+type NullReleaseStatus struct {
+	ReleaseStatus ReleaseStatus `json:"release_status"`
+	Valid         bool          `json:"valid"` // Valid is true if ReleaseStatus is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullReleaseStatus) Scan(value interface{}) error {
+	if value == nil {
+		ns.ReleaseStatus, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.ReleaseStatus.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullReleaseStatus) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.ReleaseStatus), nil
 }
 
 type ReviewDecision string
@@ -504,6 +685,36 @@ type Petal struct {
 	CellRefs     []string           `json:"cell_refs"`
 	RegisteredAt time.Time          `json:"registered_at"`
 	ArchivedAt   pgtype.Timestamptz `json:"archived_at"`
+}
+
+type PublishLedger struct {
+	PublishResultID string        `json:"publish_result_id"`
+	ReleaseID       string        `json:"release_id"`
+	AssetType       string        `json:"asset_type"`
+	AssetID         string        `json:"asset_id"`
+	AssetKey        string        `json:"asset_key"`
+	AssetVersion    int32         `json:"asset_version"`
+	Action          PublishAction `json:"action"`
+	Result          PublishResult `json:"result"`
+	Message         pgtype.Text   `json:"message"`
+	CreatedAt       time.Time     `json:"created_at"`
+}
+
+type Release struct {
+	ReleaseID           string              `json:"release_id"`
+	TargetEnv           string              `json:"target_env"`
+	BundleID            string              `json:"bundle_id"`
+	BundleKey           string              `json:"bundle_key"`
+	BundleVersion       string              `json:"bundle_version"`
+	Status              ReleaseStatus       `json:"status"`
+	LifecycleAction     NullLifecycleAction `json:"lifecycle_action"`
+	PublishProfile      pgtype.Text         `json:"publish_profile"`
+	CreatedAt           time.Time           `json:"created_at"`
+	UpdatedAt           time.Time           `json:"updated_at"`
+	ActivatedAt         pgtype.Timestamptz  `json:"activated_at"`
+	SupersedesReleaseID pgtype.Text         `json:"supersedes_release_id"`
+	RollbackOfReleaseID pgtype.Text         `json:"rollback_of_release_id"`
+	FailureReason       pgtype.Text         `json:"failure_reason"`
 }
 
 type ReviewAcl struct {
