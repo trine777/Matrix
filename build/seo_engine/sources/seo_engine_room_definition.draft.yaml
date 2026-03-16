@@ -289,6 +289,6 @@ xingji_specs:
     priority: 1
 authorized_agents:
 - agent_id: agent-seo-writer
-  credentials: ${AGENT_SEO_WRITER_SECRET}
+  credential_hash: seo-writer-hash
 - agent_id: agent-seo-auditor
-  credentials: ${AGENT_SEO_AUDITOR_SECRET}
+  credential_hash: seo-auditor-hash

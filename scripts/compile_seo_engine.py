@@ -226,6 +226,10 @@ def main() -> None:
             "bundle_key": "seo_engine",
             "bundle_version": "1",
         },
+        "provenance": {
+            "compiler_version": "0.2.0",
+            "build_id": "compile_seo_engine",
+        },
         "assets": {
             "skills": [],
             "cells": sorted([f"cells/{p.name}" for p in cells_dir.glob("*.yaml")]),
@@ -233,8 +237,12 @@ def main() -> None:
             "workflows": sorted([f"workflows/{p.name}" for p in workflows_dir.glob("*.yaml")]),
             "room": [f"room/{room_draft['room_definition_id']}.yaml"],
         },
+        "compatibility": {
+            "min_matrix_version": "1.0",
+        },
         "publish": {
             "publish_profile": "content_room_profile",
+            "registration_order": ["skills", "cells", "nodes", "workflows", "room"],
         },
     }
     dump_yaml(out_dir / "manifest.yaml", manifest)

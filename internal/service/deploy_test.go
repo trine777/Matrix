@@ -10,6 +10,19 @@ import (
 	"testing"
 )
 
+// mockValidator implements BundleValidator for tests.
+type mockValidator struct {
+	result *BundleValidationResult
+	err    error
+}
+
+func (v *mockValidator) Validate(_ context.Context, _ string) (*BundleValidationResult, error) {
+	if v.err != nil {
+		return nil, v.err
+	}
+	return v.result, nil
+}
+
 // deployMock implements all store/plugin interfaces needed for the full deploy chain.
 type deployMock struct {
 	// Asset registry (populated by W4 AdminService.Register*)
@@ -20,16 +33,16 @@ type deployMock struct {
 	rooms     map[string]RegisterRoomReq
 
 	// Release ledger
-	releases     map[string]*deployRelease
+	releases       map[string]*deployRelease
 	publishResults []RecordPublishResultParams
 
 	// Smoke runtime state
-	smokeAgents   map[string]bool // "agentID:roomDefID"
-	smokeTasks    map[string]*TaskInfo
-	smokeInsts    map[string]*InstanceInfo
-	smokeSeats    map[string]*SeatInfo
+	smokeAgents    map[string]bool // "agentID:roomDefID"
+	smokeTasks     map[string]*TaskInfo
+	smokeInsts     map[string]*InstanceInfo
+	smokeSeats     map[string]*SeatInfo
 	smokeArtifacts map[string]*ArtifactInfo
-	smokeVerified map[string]bool
+	smokeVerified  map[string]bool
 
 	// Promote tracking
 	promoteCreated []CreateReleaseParams
@@ -530,26 +543,27 @@ func (m *deployMock) buildContract(instanceID string, task *TaskInfo, nodeID, wf
 	return tc
 }
 
-// === Helper ===
+// === Helpers ===
 
 func bundlePath() string {
 	_, thisFile, _, _ := runtime.Caller(0)
 	return filepath.Join(filepath.Dir(thisFile), "..", "..", "build", "seo_engine")
 }
 
-// === Integration Tests ===
-
-func makeDeployService(mock *deployMock) *DeployService {
+func makeDeployService(mock *deployMock, validator BundleValidator) *DeployService {
 	adminSvc := NewAdminService(mock)
 	publishSvc := NewPublishService(adminSvc, mock)
 	smokeSvc := NewSmokeTestService(mock, mock, mock)
 	promoteSvc := NewPromoteService(mock)
-	return NewDeployService(publishSvc, smokeSvc, promoteSvc)
+	return NewDeployService(validator, publishSvc, smokeSvc, promoteSvc)
 }
+
+// === Integration Tests ===
 
 func TestDeployRoom_SeoEngine(t *testing.T) {
 	mock := newDeployMock()
-	deploySvc := makeDeployService(mock)
+	validator := &mockValidator{result: &BundleValidationResult{Passed: true}}
+	deploySvc := makeDeployService(mock, validator)
 
 	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
 		BundleDir: bundlePath(),
@@ -611,11 +625,18 @@ func TestDeployRoom_SeoEngine(t *testing.T) {
 
 func TestDeployRoom_ValidateFailSkipsRest(t *testing.T) {
 	mock := newDeployMock()
-	deploySvc := makeDeployService(mock)
+	validator := &mockValidator{
+		result: &BundleValidationResult{
+			Passed: false,
+			Errors: []BundleValidationError{
+				{CheckID: "L2-10-compatibility", Detail: "section missing"},
+			},
+		},
+	}
+	deploySvc := makeDeployService(mock, validator)
 
-	// Use a non-existent bundle directory — validation will fail.
 	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
-		BundleDir: "/tmp/nonexistent-bundle-dir",
+		BundleDir: bundlePath(),
 		TargetEnv: "staging",
 		ReleaseID: "rel-fail-001",
 	})
@@ -651,17 +672,16 @@ func TestDeployRoom_ValidateFailSkipsRest(t *testing.T) {
 
 func TestDeployRoom_SmokeFailSkipsPromote(t *testing.T) {
 	mock := newDeployMock()
+	validator := &mockValidator{result: &BundleValidationResult{Passed: true}}
 
-	// Use a custom smoke store that forces smoke failure by returning non-staged status.
-	// Easiest: sabotage the release status after publish so smoke sees wrong status.
 	adminSvc := NewAdminService(mock)
 	publishSvc := NewPublishService(adminSvc, mock)
 
-	// Create a sabotaged SmokeStore that returns "failed" for release status.
+	// Create a sabotaged SmokeStore that returns "built" for release status.
 	sabotagedSmoke := &sabotagedSmokeStore{deployMock: mock}
 	smokeSvc := NewSmokeTestService(mock, mock, sabotagedSmoke)
 	promoteSvc := NewPromoteService(mock)
-	deploySvc := NewDeployService(publishSvc, smokeSvc, promoteSvc)
+	deploySvc := NewDeployService(validator, publishSvc, smokeSvc, promoteSvc)
 
 	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
 		BundleDir: bundlePath(),

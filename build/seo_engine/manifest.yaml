@@ -1,36 +1,45 @@
 bundle:
   bundle_id: seo-engine-bundle-v1
   bundle_key: seo_engine
-  bundle_version: "1"
-
+  bundle_version: '1'
+provenance:
+  compiler_version: 0.2.0
+  build_id: compile_seo_engine
 assets:
   skills: []
   cells:
-    - cells/cell-seo-keyword-researcher.yaml
-    - cells/cell-seo-article-writer.yaml
-    - cells/cell-seo-programmatic-generator.yaml
-    - cells/cell-seo-competitor-analyzer.yaml
-    - cells/cell-seo-site-auditor.yaml
-    - cells/cell-seo-content-optimizer.yaml
-    - cells/cell-seo-internal-linking.yaml
-    - cells/cell-seo-schema-markup.yaml
-    - cells/cell-seo-delivery.yaml
+  - cells/cell-seo-article-writer.yaml
+  - cells/cell-seo-competitor-analyzer.yaml
+  - cells/cell-seo-content-optimizer.yaml
+  - cells/cell-seo-delivery.yaml
+  - cells/cell-seo-internal-linking.yaml
+  - cells/cell-seo-keyword-researcher.yaml
+  - cells/cell-seo-programmatic-generator.yaml
+  - cells/cell-seo-schema-markup.yaml
+  - cells/cell-seo-site-auditor.yaml
   nodes:
-    - nodes/node-keyword-research.yaml
-    - nodes/node-article-write.yaml
-    - nodes/node-programmatic-generate.yaml
-    - nodes/node-competitor-analysis.yaml
-    - nodes/node-site-audit.yaml
-    - nodes/node-content-optimize.yaml
-    - nodes/node-internal-linking.yaml
-    - nodes/node-schema-markup.yaml
-    - nodes/node-deliver.yaml
+  - nodes/node-article-write.yaml
+  - nodes/node-competitor-analysis.yaml
+  - nodes/node-content-optimize.yaml
+  - nodes/node-deliver.yaml
+  - nodes/node-internal-linking.yaml
+  - nodes/node-keyword-research.yaml
+  - nodes/node-programmatic-generate.yaml
+  - nodes/node-schema-markup.yaml
+  - nodes/node-site-audit.yaml
   workflows:
-    - workflows/wf-seo-article-v1.yaml
-    - workflows/wf-seo-programmatic-v1.yaml
-    - workflows/wf-seo-audit-v1.yaml
+  - workflows/wf-seo-article-v1.yaml
+  - workflows/wf-seo-audit-v1.yaml
+  - workflows/wf-seo-programmatic-v1.yaml
   room:
-    - room/room-seo-engine-v1.yaml
-
+  - room/room-seo-engine-v1.yaml
+compatibility:
+  min_matrix_version: '1.0'
 publish:
   publish_profile: content_room_profile
+  registration_order:
+  - skills
+  - cells
+  - nodes
+  - workflows
+  - room

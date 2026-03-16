@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -32,26 +33,112 @@ type DeployRoomResult struct {
 	Steps     []DeployStepResult `json:"steps"`
 }
 
+// --- BundleValidator (W1 interface) ---
+
+// BundleValidator validates a bundle directory offline.
+// Production implementation calls the Python validate_room_bundle.py script.
+type BundleValidator interface {
+	Validate(ctx context.Context, bundleDir string) (*BundleValidationResult, error)
+}
+
+// BundleValidationResult is the structured output of bundle validation.
+type BundleValidationResult struct {
+	Passed   bool
+	Errors   []BundleValidationError
+	Warnings []BundleValidationError
+}
+
+// BundleValidationError describes a single validation check failure.
+type BundleValidationError struct {
+	CheckID     string
+	Description string
+	Detail      string
+}
+
+// W1Validator calls the Python validate_room_bundle.py script and parses its report.
+type W1Validator struct {
+	ScriptPath string
+}
+
+// Validate runs the W1 Python validator and returns the structured result.
+func (v *W1Validator) Validate(ctx context.Context, bundleDir string) (*BundleValidationResult, error) {
+	cmd := exec.CommandContext(ctx, "python3", v.ScriptPath, bundleDir)
+	_, runErr := cmd.CombinedOutput()
+
+	// The script writes validation/bundle-validation.yaml regardless of pass/fail
+	// (exit 0 = passed, exit 1 = failed). Only a hard execution error with no
+	// report is fatal.
+	reportPath := filepath.Join(bundleDir, "validation", "bundle-validation.yaml")
+	data, readErr := os.ReadFile(reportPath)
+	if readErr != nil {
+		if runErr != nil {
+			return nil, fmt.Errorf("W1 validator: %w", runErr)
+		}
+		return nil, fmt.Errorf("W1 report not found: %w", readErr)
+	}
+
+	var report w1Report
+	if err := yaml.Unmarshal(data, &report); err != nil {
+		return nil, fmt.Errorf("parse W1 report: %w", err)
+	}
+
+	result := &BundleValidationResult{Passed: report.Status == "passed"}
+	for _, e := range report.Errors {
+		result.Errors = append(result.Errors, BundleValidationError{
+			CheckID: e.CheckID, Description: e.Description, Detail: e.Detail,
+		})
+	}
+	for _, w := range report.Warnings {
+		result.Warnings = append(result.Warnings, BundleValidationError{
+			CheckID: w.CheckID, Description: w.Description, Detail: w.Detail,
+		})
+	}
+	return result, nil
+}
+
+type w1Report struct {
+	Status   string `yaml:"status"`
+	Errors   []struct {
+		CheckID     string `yaml:"check_id"`
+		Description string `yaml:"description"`
+		Detail      string `yaml:"detail"`
+	} `yaml:"errors"`
+	Warnings []struct {
+		CheckID     string `yaml:"check_id"`
+		Description string `yaml:"description"`
+		Detail      string `yaml:"detail"`
+	} `yaml:"warnings"`
+}
+
+// --- DeployService ---
+
 // DeployService orchestrates validate → staged publish → smoke test → promote.
 type DeployService struct {
-	publish *PublishService
-	smoke   *SmokeTestService
-	promote *PromoteService
+	validator BundleValidator
+	publish   *PublishService
+	smoke     *SmokeTestService
+	promote   *PromoteService
 }
 
 // NewDeployService creates a deploy orchestrator.
-func NewDeployService(publish *PublishService, smoke *SmokeTestService, promote *PromoteService) *DeployService {
-	return &DeployService{publish: publish, smoke: smoke, promote: promote}
+func NewDeployService(validator BundleValidator, publish *PublishService, smoke *SmokeTestService, promote *PromoteService) *DeployService {
+	return &DeployService{validator: validator, publish: publish, smoke: smoke, promote: promote}
 }
 
 // DeployRoom runs the full deployment pipeline for a room bundle.
 func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*DeployRoomResult, error) {
 	result := &DeployRoomResult{ReleaseID: req.ReleaseID}
 
-	// Step 1: Validate bundle.
-	manifest, err := validateBundle(req.BundleDir)
+	// Step 1: Validate bundle (calls existing W1 validator).
+	valResult, err := s.validator.Validate(ctx, req.BundleDir)
 	if err != nil {
 		result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: false, Detail: err.Error()})
+		skipRemaining(result, "publish", "smoke", "promote")
+		return result, nil
+	}
+	if !valResult.Passed {
+		detail := validationFailureSummary(valResult)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: false, Detail: detail})
 		skipRemaining(result, "publish", "smoke", "promote")
 		return result, nil
 	}
@@ -78,6 +165,12 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 		Detail: fmt.Sprintf("%d assets registered", len(publishResult.Results))})
 
 	// Step 3: Smoke test.
+	manifest, err := loadManifest(req.BundleDir)
+	if err != nil {
+		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
+		skipRemaining(result, "promote")
+		return result, nil
+	}
 	roomDefID, taskType, err := extractRoomInfo(req.BundleDir, manifest)
 	if err != nil {
 		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
@@ -116,149 +209,7 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 	return result, nil
 }
 
-// --- W1: Bundle validation (Go-native) ---
-
-// validateBundle performs offline bundle validation:
-// manifest structure, asset file existence, cross-reference integrity.
-func validateBundle(bundleDir string) (*BundleManifest, error) {
-	manifest, err := loadManifest(bundleDir)
-	if err != nil {
-		return nil, fmt.Errorf("manifest: %w", err)
-	}
-
-	// Required manifest fields.
-	if manifest.Bundle.BundleID == "" {
-		return nil, fmt.Errorf("manifest: bundle.bundle_id required")
-	}
-	if manifest.Bundle.BundleKey == "" {
-		return nil, fmt.Errorf("manifest: bundle.bundle_key required")
-	}
-	if manifest.Bundle.BundleVersion == "" {
-		return nil, fmt.Errorf("manifest: bundle.bundle_version required")
-	}
-	if len(manifest.Assets.Room) == 0 {
-		return nil, fmt.Errorf("manifest: at least one room asset required")
-	}
-
-	// Verify all asset files exist.
-	var allFiles []string
-	allFiles = append(allFiles, manifest.Assets.Skills...)
-	allFiles = append(allFiles, manifest.Assets.Cells...)
-	allFiles = append(allFiles, manifest.Assets.Nodes...)
-	allFiles = append(allFiles, manifest.Assets.Workflows...)
-	allFiles = append(allFiles, manifest.Assets.Room...)
-	for _, f := range allFiles {
-		path := filepath.Join(bundleDir, f)
-		if _, err := os.Stat(path); err != nil {
-			return nil, fmt.Errorf("asset file missing: %s", f)
-		}
-	}
-
-	// Cross-reference integrity: load all assets and check references.
-	if err := checkBundleReferences(bundleDir, manifest); err != nil {
-		return nil, err
-	}
-
-	return manifest, nil
-}
-
-// checkBundleReferences verifies that node→cell, workflow→node, room→workflow references
-// are resolvable within the bundle.
-func checkBundleReferences(bundleDir string, manifest *BundleManifest) error {
-	cellIDs := make(map[string]bool)
-	for _, f := range manifest.Assets.Cells {
-		id, err := extractID(bundleDir, f, "cell_spec_id")
-		if err != nil {
-			return fmt.Errorf("cell %s: %w", f, err)
-		}
-		cellIDs[id] = true
-	}
-
-	nodeIDs := make(map[string]bool)
-	for _, f := range manifest.Assets.Nodes {
-		raw, err := loadYAMLMap(bundleDir, f)
-		if err != nil {
-			return fmt.Errorf("node %s: %w", f, err)
-		}
-		id, _ := raw["node_template_id"].(string)
-		if id == "" {
-			return fmt.Errorf("node %s: node_template_id required", f)
-		}
-		mainCell, _ := raw["main_cell_id"].(string)
-		if mainCell != "" && !cellIDs[mainCell] {
-			return fmt.Errorf("node %s: main_cell_id %q not found in bundle", f, mainCell)
-		}
-		nodeIDs[id] = true
-	}
-
-	wfIDs := make(map[string]bool)
-	for _, f := range manifest.Assets.Workflows {
-		raw, err := loadYAMLMap(bundleDir, f)
-		if err != nil {
-			return fmt.Errorf("workflow %s: %w", f, err)
-		}
-		id, _ := raw["workflow_template_id"].(string)
-		if id == "" {
-			return fmt.Errorf("workflow %s: workflow_template_id required", f)
-		}
-		if steps, ok := raw["steps"].([]interface{}); ok {
-			for _, s := range steps {
-				if step, ok := s.(map[string]interface{}); ok {
-					nodeRef, _ := step["node_template_id"].(string)
-					if nodeRef != "" && !nodeIDs[nodeRef] {
-						return fmt.Errorf("workflow %s: step references node %q not found in bundle", f, nodeRef)
-					}
-				}
-			}
-		}
-		wfIDs[id] = true
-	}
-
-	for _, f := range manifest.Assets.Room {
-		raw, err := loadYAMLMap(bundleDir, f)
-		if err != nil {
-			return fmt.Errorf("room %s: %w", f, err)
-		}
-		if paths, ok := raw["workflow_paths"].([]interface{}); ok {
-			for _, p := range paths {
-				if path, ok := p.(map[string]interface{}); ok {
-					wfRef, _ := path["workflow_template_id"].(string)
-					if wfRef != "" && !wfIDs[wfRef] {
-						return fmt.Errorf("room %s: workflow_path references %q not found in bundle", f, wfRef)
-					}
-				}
-			}
-		}
-	}
-
-	return nil
-}
-
 // --- Helpers ---
-
-func extractID(bundleDir, relPath, field string) (string, error) {
-	raw, err := loadYAMLMap(bundleDir, relPath)
-	if err != nil {
-		return "", err
-	}
-	id, _ := raw[field].(string)
-	if id == "" {
-		return "", fmt.Errorf("%s required", field)
-	}
-	return id, nil
-}
-
-func loadYAMLMap(bundleDir, relPath string) (map[string]interface{}, error) {
-	data, err := os.ReadFile(filepath.Join(bundleDir, relPath))
-	if err != nil {
-		return nil, err
-	}
-	var raw map[string]interface{}
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		return nil, err
-	}
-	return raw, nil
-}
 
 func extractRoomInfo(bundleDir string, manifest *BundleManifest) (roomDefID, taskType string, err error) {
 	if len(manifest.Assets.Room) == 0 {
@@ -282,6 +233,17 @@ func extractRoomInfo(bundleDir string, manifest *BundleManifest) (roomDefID, tas
 		return "", "", fmt.Errorf("accepted_task_types is empty")
 	}
 	return raw.RoomDefinitionID, raw.AcceptedTaskTypes[0], nil
+}
+
+func validationFailureSummary(r *BundleValidationResult) string {
+	var details []string
+	for _, e := range r.Errors {
+		details = append(details, fmt.Sprintf("%s: %s", e.CheckID, e.Detail))
+	}
+	if len(details) > 0 {
+		return strings.Join(details, "; ")
+	}
+	return "bundle validation failed"
 }
 
 func skipRemaining(result *DeployRoomResult, steps ...string) {
