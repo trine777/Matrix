@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -640,8 +641,16 @@ func TestDeployRoom_ValidateFailSkipsRest(t *testing.T) {
 		TargetEnv: "staging",
 		ReleaseID: "rel-fail-001",
 	})
-	if err != nil {
-		t.Fatalf("DeployRoom returned error (should return result): %v", err)
+
+	// §6.4: step failure returns both result AND error (不吞错误).
+	if err == nil {
+		t.Fatal("DeployRoom should return error on validate failure")
+	}
+	if result == nil {
+		t.Fatal("DeployRoom should return result even on failure")
+	}
+	if !strings.Contains(err.Error(), "validate") {
+		t.Errorf("error should mention failed step, got: %v", err)
 	}
 
 	if result.Active {
@@ -688,8 +697,16 @@ func TestDeployRoom_SmokeFailSkipsPromote(t *testing.T) {
 		TargetEnv: "staging",
 		ReleaseID: "rel-smoke-fail",
 	})
-	if err != nil {
-		t.Fatalf("DeployRoom returned error: %v", err)
+
+	// §6.4: step failure returns both result AND error (不吞错误).
+	if err == nil {
+		t.Fatal("DeployRoom should return error on smoke failure")
+	}
+	if result == nil {
+		t.Fatal("DeployRoom should return result even on failure")
+	}
+	if !strings.Contains(err.Error(), "smoke") {
+		t.Errorf("error should mention failed step, got: %v", err)
 	}
 
 	if result.Active {
@@ -731,6 +748,36 @@ func (s *sabotagedSmokeStore) GetReleaseInfo(_ context.Context, releaseID string
 		Status:         "built", // sabotage: smoke expects "staged"
 		PublishProfile: r.PublishProfile,
 	}, nil
+}
+
+// TestW1Validator_SeoEngine calls the real Python W1 validator on the real
+// seo_engine bundle, proving the full chain: W1Validator → validate_room_bundle.py
+// → bundle-validation.yaml → structured result.
+func TestW1Validator_SeoEngine(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not available")
+	}
+
+	_, thisFile, _, _ := runtime.Caller(0)
+	repoRoot := filepath.Join(filepath.Dir(thisFile), "..", "..")
+	scriptPath := filepath.Join(repoRoot, "scripts", "validate_room_bundle.py")
+
+	v := &W1Validator{ScriptPath: scriptPath}
+	result, err := v.Validate(context.Background(), bundlePath())
+	if err != nil {
+		t.Fatalf("W1Validator.Validate error: %v", err)
+	}
+	if !result.Passed {
+		for _, e := range result.Errors {
+			t.Errorf("W1 error: %s: %s", e.CheckID, e.Detail)
+		}
+		t.Fatalf("W1 validation failed with %d errors", len(result.Errors))
+	}
+	if len(result.Errors) != 0 {
+		t.Errorf("expected 0 errors, got %d", len(result.Errors))
+	}
+	t.Logf("W1 real validation: passed=%v, errors=%d, warnings=%d",
+		result.Passed, len(result.Errors), len(result.Warnings))
 }
 
 func stepSummary(steps []DeployStepResult) string {

@@ -126,21 +126,17 @@ func NewDeployService(validator BundleValidator, publish *PublishService, smoke 
 }
 
 // DeployRoom runs the full deployment pipeline for a room bundle.
+// On step failure, returns both the structured result AND a non-nil error.
 func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*DeployRoomResult, error) {
 	result := &DeployRoomResult{ReleaseID: req.ReleaseID}
 
 	// Step 1: Validate bundle (calls existing W1 validator).
 	valResult, err := s.validator.Validate(ctx, req.BundleDir)
 	if err != nil {
-		result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: false, Detail: err.Error()})
-		skipRemaining(result, "publish", "smoke", "promote")
-		return result, nil
+		return failStep(result, "validate", err.Error(), "publish", "smoke", "promote")
 	}
 	if !valResult.Passed {
-		detail := validationFailureSummary(valResult)
-		result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: false, Detail: detail})
-		skipRemaining(result, "publish", "smoke", "promote")
-		return result, nil
+		return failStep(result, "validate", validationFailureSummary(valResult), "publish", "smoke", "promote")
 	}
 	result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: true})
 
@@ -151,15 +147,10 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 		ReleaseID: req.ReleaseID,
 	})
 	if err != nil {
-		result.Steps = append(result.Steps, DeployStepResult{Step: "publish", Passed: false, Detail: err.Error()})
-		skipRemaining(result, "smoke", "promote")
-		return result, nil
+		return failStep(result, "publish", err.Error(), "smoke", "promote")
 	}
 	if publishResult.Status != "staged" {
-		detail := publishFailureSummary(publishResult)
-		result.Steps = append(result.Steps, DeployStepResult{Step: "publish", Passed: false, Detail: detail})
-		skipRemaining(result, "smoke", "promote")
-		return result, nil
+		return failStep(result, "publish", publishFailureSummary(publishResult), "smoke", "promote")
 	}
 	result.Steps = append(result.Steps, DeployStepResult{Step: "publish", Passed: true,
 		Detail: fmt.Sprintf("%d assets registered", len(publishResult.Results))})
@@ -167,15 +158,11 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 	// Step 3: Smoke test.
 	manifest, err := loadManifest(req.BundleDir)
 	if err != nil {
-		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
-		skipRemaining(result, "promote")
-		return result, nil
+		return failStep(result, "smoke", err.Error(), "promote")
 	}
 	roomDefID, taskType, err := extractRoomInfo(req.BundleDir, manifest)
 	if err != nil {
-		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
-		skipRemaining(result, "promote")
-		return result, nil
+		return failStep(result, "smoke", err.Error(), "promote")
 	}
 	smokeResult, err := s.smoke.RunSmokeTest(ctx, SmokeTestReq{
 		ReleaseID:        req.ReleaseID,
@@ -184,15 +171,10 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 		PublishProfile:   manifest.Publish.PublishProfile,
 	})
 	if err != nil {
-		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
-		skipRemaining(result, "promote")
-		return result, nil
+		return failStep(result, "smoke", err.Error(), "promote")
 	}
 	if !smokeResult.Passed {
-		detail := smokeFailureSummary(smokeResult)
-		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: detail})
-		skipRemaining(result, "promote")
-		return result, nil
+		return failStep(result, "smoke", smokeFailureSummary(smokeResult), "promote")
 	}
 	result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: true,
 		Detail: fmt.Sprintf("%d steps passed", len(smokeResult.Steps))})
@@ -200,13 +182,20 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 	// Step 4: Promote.
 	_, err = s.promote.Promote(ctx, PromoteReq{ReleaseID: req.ReleaseID})
 	if err != nil {
-		result.Steps = append(result.Steps, DeployStepResult{Step: "promote", Passed: false, Detail: err.Error()})
-		return result, nil
+		return failStep(result, "promote", err.Error())
 	}
 	result.Steps = append(result.Steps, DeployStepResult{Step: "promote", Passed: true})
 	result.Active = true
 
 	return result, nil
+}
+
+// failStep records a failed step, marks remaining steps as skipped, and returns
+// both the structured result and a non-nil error (spec §6.4: 不吞错误).
+func failStep(result *DeployRoomResult, step, detail string, remaining ...string) (*DeployRoomResult, error) {
+	result.Steps = append(result.Steps, DeployStepResult{Step: step, Passed: false, Detail: detail})
+	skipRemaining(result, remaining...)
+	return result, fmt.Errorf("deploy failed at step %s: %s", step, detail)
 }
 
 // --- Helpers ---
