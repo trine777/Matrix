@@ -94,6 +94,9 @@ class Store:
         # Layer 3: Session
         self.sessions: dict[str, SessionState] = {}
 
+        # Auth state: verified agent→room pairs (from request-plugin)
+        self.verified_agents: set[tuple[str, str]] = set()  # (agent_id, room_id)
+
         self._load()
 
     # ── Low-level I/O ───────────────────────────────────────────

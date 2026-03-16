@@ -1,6 +1,7 @@
 """Matrix Client — single-file SDK for remote agents.
 
 Copy this one file to any machine on the LAN. Only dependency: httpx.
+For nail deployment, also needs: pyyaml + src/nail_compiler.py in PYTHONPATH.
 
     pip install httpx
 
@@ -9,17 +10,17 @@ Usage:
 
     m = MatrixClient("http://192.168.31.206:8000")
 
-    # As Admin
-    info = m.setup_demo()
-    # or: info = m.deploy("My Room", "pass", [
-    #     {"name": "Step1", "artifact_type": "draft", "required_fields": ["title", "body"], "input_source": "external"},
-    #     {"name": "Step2", "artifact_type": "report", "required_fields": ["summary"]},
-    # ])
-
-    # As Agent
+    # Deploy from nail (organ directory)
+    info = m.deploy_nail("/path/to/seo_article_writer")
     result = m.run(info["room_id"], info["password"], my_worker)
+    m.approve(result["task_id"])
 
-    # As Reviewer
+    # Or deploy manually
+    info = m.deploy("My Room", "pass", [
+        {"name": "Step1", "artifact_type": "draft", "required_fields": ["title", "body"], "input_source": "external"},
+        {"name": "Step2", "artifact_type": "report", "required_fields": ["summary"]},
+    ])
+    result = m.run(info["room_id"], info["password"], my_worker)
     m.approve(result["task_id"])
 """
 
@@ -162,6 +163,54 @@ class MatrixClient:
             "password": password,
         }
 
+    # ── Admin: Nail Deploy ─────────────────────────────────────────
+
+    def deploy_nail(self, organ_dir: str,
+                    password: str = "nail",
+                    external_input: Any = None,
+                    room_name: str = "") -> dict:
+        """Deploy an organ nail directory as a Matrix room.
+
+        organ_dir: path to organ dir (must contain versions/*.yaml)
+        Returns: {room_id, task_id, workflow_id, password, nodes}
+        """
+        from src.nail_compiler import compile_organ, deploy_compiled
+        cr = compile_organ(organ_dir)
+        return deploy_compiled(
+            cr, client=self.c, password=password,
+            room_name=room_name, external_input=external_input,
+        )
+
+    def deploy_forge(self, forge_dir: str,
+                     password: str = "forge",
+                     families: Optional[list[str]] = None) -> list[dict]:
+        """Deploy all organs from a forge directory.
+
+        forge_dir: root directory (scans for organ dirs containing versions/)
+        families: optional filter — only deploy organs in these family dirs
+        Returns: list of {room_id, task_id, ...} or {organ_dir, error} per organ
+        """
+        from pathlib import Path
+        from src.nail_compiler import compile_organ, deploy_compiled
+
+        results = []
+        for versions_dir in sorted(Path(forge_dir).rglob("versions")):
+            organ_dir = versions_dir.parent
+            if families:
+                if not any(f in organ_dir.parts for f in families):
+                    continue
+            try:
+                cr = compile_organ(str(organ_dir))
+                info = deploy_compiled(
+                    cr, client=self.c, password=password,
+                    room_name=organ_dir.name,
+                )
+                info["organ_dir"] = str(organ_dir)
+                results.append(info)
+            except Exception as e:
+                results.append({"organ_dir": str(organ_dir), "error": str(e)})
+        return results
+
     # ── Agent: Execute ───────────────────────────────────────────
 
     def run(self, room_id: str, password: str,
@@ -184,6 +233,7 @@ class MatrixClient:
         # Connect
         r = c.post("/api/plugin/request-plugin", json={
             "room_id": room_id, "credentials": password,
+            "agent_id": agent_id,
         })
         r.raise_for_status()
         if r.json().get("rejected"):

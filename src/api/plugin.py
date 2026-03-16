@@ -18,6 +18,7 @@ from ..models import (
     TaskState, SeatState, TaskContract,
     Artifact, LogEntry, _id,
 )
+from datetime import datetime
 from ..store import store
 from ..engine import (
     TASK_MACHINE, SEAT_MACHINE,
@@ -32,6 +33,7 @@ router = APIRouter()
 class RequestPluginRequest(BaseModel):
     room_id: str
     credentials: str
+    agent_id: Optional[str] = None
 
 
 class RequestPluginResponse(BaseModel):
@@ -107,6 +109,24 @@ class FinishNodeResponse(BaseModel):
     pending_human_review: bool = False
 
 
+class AbandonTaskRequest(BaseModel):
+    task_id: str
+    reason: str = ""
+
+
+class RetryTaskRequest(BaseModel):
+    task_id: str
+
+
+class HeartbeatSeatRequest(BaseModel):
+    seat_id: str
+
+
+class ReleaseSeatRequest(BaseModel):
+    seat_id: str
+    reason: str = ""
+
+
 # ── Auth phase ────────────────────────────────────────────────────
 
 @router.post("/request-plugin", response_model=RequestPluginResponse)
@@ -121,6 +141,18 @@ async def request_plugin(req: RequestPluginRequest):
             room_id=req.room_id, room_manual={},
             rejected=True, reason="Invalid credentials",
         )
+
+    # Record verified state — enter-room requires this
+    agent_id = req.agent_id if hasattr(req, 'agent_id') and req.agent_id else "_anonymous"
+    store.verified_agents.add((agent_id, req.room_id))
+
+    # Seat transition: unregistered → requesting → verified
+    for t in store.tasks.values():
+        if t.room_id == req.room_id and t.state in (TaskState.created, TaskState.ready):
+            seat = store.seats.get(t.seat_id)
+            if seat and seat.state == SeatState.unregistered:
+                seat.state = SeatState.requesting
+                seat.state = SeatState.verified
 
     # Build room manual from bindings + metadata
     wb = store.workflow_bindings.get(req.room_id)
@@ -144,6 +176,11 @@ async def enter_room(req: EnterRoomRequest):
     if not spec:
         raise HTTPException(404, "Room not found")
 
+    # Enforce: request-plugin must be called first (handshake prerequisite)
+    agent_id = req.agent_id or "_anonymous"
+    if (agent_id, req.room_id) not in store.verified_agents:
+        raise HTTPException(403, "Agent not verified. Call request-plugin first.")
+
     # Find the task — explicit task_id or first ready/running task in room
     task = None
     if req.task_id:
@@ -164,14 +201,15 @@ async def enter_room(req: EnterRoomRequest):
     if not seat:
         raise HTTPException(500, "Seat not found for task")
 
-    # Seat transitions: → verified → plugin_loaded → running
-    if seat.state == SeatState.unregistered:
-        seat.state = SeatState.requesting
-        seat.state = SeatState.verified
-    seat.state = SeatState.plugin_loaded
+    # Seat transitions: verified → plugin_loaded → running
+    if seat.state not in (SeatState.verified, SeatState.plugin_loaded, SeatState.running):
+        raise HTTPException(400, f"Seat not ready: {seat.state.value}. Call request-plugin first.")
+    if seat.state == SeatState.verified:
+        seat.state = SeatState.plugin_loaded
     if req.agent_id:
         seat.agent_id = req.agent_id
-    seat.state = SeatState.running
+    if seat.state == SeatState.plugin_loaded:
+        seat.state = SeatState.running
 
     # Task: ready → running
     if task.state == TaskState.ready:
@@ -210,8 +248,9 @@ async def get_task_contract(task_id: str):
     return generate_task_contract(task, store)
 
 
-@router.post("/input-ref", response_model=GetInputRefResponse)
+@router.post("/input-ref", response_model=GetInputRefResponse, deprecated=True)
 async def get_input_ref(req: GetInputRefRequest):
+    """LEGACY: single ref only. Use GET upstream-artifacts/{task_id} instead."""
     task = store.tasks.get(req.task_id)
     if not task:
         raise HTTPException(404, "Task not found")
@@ -319,7 +358,11 @@ async def finish_node(req: FinishNodeRequest):
     if passed:
         if step.is_final:
             task.state = TaskState.pending_review
-            logger.info("finish_node FINAL_PASS: task=%s node=%s → pending_review",
+            # Seat: running → finished (agent execution complete, awaiting review)
+            seat = store.seats.get(task.seat_id)
+            if seat and seat.state == SeatState.running:
+                seat.state = SeatState.finished
+            logger.info("finish_node FINAL_PASS: task=%s node=%s → pending_review, seat→finished",
                         task.task_id, node_name)
             return FinishNodeResponse(
                 rule_check_passed=True,
@@ -353,16 +396,125 @@ async def finish_node(req: FinishNodeRequest):
                 failure_reason=reason,
             )
         else:
-            task.retry_count += 1
-            task.state = TaskState.running
-            logger.warning("finish_node FAIL_EXHAUSTED: task=%s node=%s retry=%d",
+            task.state = TaskState.failed
+            task.completed_at = datetime.utcnow()
+            logger.warning("finish_node FAIL_EXHAUSTED: task=%s node=%s retry=%d → failed",
                            task.task_id, node_name, task.retry_count)
             return FinishNodeResponse(
                 rule_check_passed=False,
                 retry_count=task.retry_count,
                 max_retries=nt.retry_policy.max_retries,
-                failure_reason=f"Retry {task.retry_count}: {reason}",
+                failure_reason=f"Max retries exhausted ({task.retry_count}/{nt.retry_policy.max_retries}): {reason}",
             )
+
+
+# ── Seat lease: heartbeat + release ───────────────────────────────
+
+@router.post("/heartbeat-seat")
+async def heartbeat_seat(req: HeartbeatSeatRequest):
+    """Agent sends heartbeat to keep seat lease alive."""
+    seat = store.seats.get(req.seat_id)
+    if not seat:
+        raise HTTPException(404, "Seat not found")
+    if seat.state not in (SeatState.running, SeatState.plugin_loaded):
+        raise HTTPException(400, f"Seat not active: {seat.state.value}")
+
+    seat.created_at = datetime.utcnow()  # refresh lease timestamp
+    logger.info("heartbeat: seat=%s agent=%s", req.seat_id, seat.agent_id)
+    return {"seat_id": req.seat_id, "state": seat.state.value, "renewed": True}
+
+
+@router.post("/release-seat")
+async def release_seat(req: ReleaseSeatRequest):
+    """Agent explicitly releases seat (exit room)."""
+    seat = store.seats.get(req.seat_id)
+    if not seat:
+        raise HTTPException(404, "Seat not found")
+    if seat.state in (SeatState.released, SeatState.unregistered):
+        return {"seat_id": req.seat_id, "state": seat.state.value, "already_released": True}
+
+    seat.state = SeatState.released
+    seat.agent_id = None
+    logger.info("release-seat: seat=%s reason=%s", req.seat_id, req.reason[:50] if req.reason else "voluntary")
+    return {"seat_id": req.seat_id, "state": "released"}
+
+
+# ── Fix #4: Upstream artifacts (cleaner than input-ref) ───────────
+
+@router.get("/upstream-artifacts/{task_id}")
+async def get_upstream_artifacts(task_id: str):
+    """Get all upstream artifacts available to the current node."""
+    task = store.tasks.get(task_id)
+    if not task:
+        raise HTTPException(404, "Task not found")
+
+    wf = store.workflows[task.workflow_id]
+    step = wf.steps[task.current_step_index]
+
+    # Collect artifacts from all prior steps
+    upstream = []
+    for i in range(task.current_step_index):
+        prev_step = wf.steps[i]
+        prev_nt = store.node_templates.get(prev_step.node_template_id)
+        arts = [a for a in store.artifacts.values()
+                if a.task_id == task_id and a.node_id == prev_step.step_id]
+        arts.sort(key=lambda a: a.version, reverse=True)
+        if arts:
+            latest = arts[0]
+            upstream.append({
+                "artifact_id": latest.artifact_id,
+                "node_id": prev_step.step_id,
+                "node_name": prev_nt.name if prev_nt else prev_step.step_id,
+                "artifact_type": latest.artifact_type,
+                "version": latest.version,
+                "content": latest.content,
+            })
+
+    return {"task_id": task_id, "current_step": step.step_id, "upstream": upstream}
+
+
+# ── Fix #3: Explicit abandon / retry ─────────────────────────────
+
+@router.post("/abandon-task")
+async def abandon_task(req: AbandonTaskRequest):
+    """Explicitly abandon a task. Sets state to failed."""
+    task = store.tasks.get(req.task_id)
+    if not task:
+        raise HTTPException(404, "Task not found")
+    if task.state in (TaskState.closed, TaskState.failed):
+        raise HTTPException(400, f"Task already terminal: {task.state.value}")
+
+    task.state = TaskState.failed
+    task.completed_at = datetime.utcnow()
+
+    # Reset seat
+    seat = store.seats.get(task.seat_id)
+    if seat:
+        seat.state = SeatState.released
+        seat.agent_id = None
+
+    logger.info("task abandoned: %s reason=%s", req.task_id, req.reason[:100] if req.reason else "none")
+    return {"task_id": req.task_id, "state": "failed", "reason": req.reason}
+
+
+@router.post("/retry-task")
+async def retry_task(req: RetryTaskRequest):
+    """Manual retry: reset task to running at current step (clear retry_count)."""
+    task = store.tasks.get(req.task_id)
+    if not task:
+        raise HTTPException(404, "Task not found")
+    if task.state not in (TaskState.running, TaskState.rule_checking, TaskState.blocked):
+        raise HTTPException(400, f"Cannot retry task in state: {task.state.value}")
+
+    task.retry_count = 0
+    task.state = TaskState.running
+
+    logger.info("task manual retry: %s step=%d", req.task_id, task.current_step_index)
+
+    contract = generate_task_contract(task, store)
+    return {"task_id": req.task_id, "state": "running",
+            "current_step_index": task.current_step_index,
+            "task_contract": contract.model_dump(mode="json")}
 
 
 # ── Helpers ───────────────────────────────────────────────────────

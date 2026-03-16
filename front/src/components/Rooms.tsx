@@ -1,23 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DoorOpen, Plus, Key, FileText, ArrowRight, Activity, CheckCircle2 } from 'lucide-react';
-import { admin } from '../api/client';
-import type { CreateRoomResponse } from '../api/client';
+import { DoorOpen, Plus, Key, FileText, ArrowRight, RefreshCw } from 'lucide-react';
+import { admin, pixel } from '../api/client';
+import type { CreateRoomResponse, PixelRoom } from '../api/client';
 import { Link } from 'react-router-dom';
+import { StateBadge } from './shared/StateBadge';
 
-// Default room data
-const DEFAULT_ROOM = {
-    room_id: 'room-7e3bd20ee65a',
-    name: 'SEO 内容生产间',
-    name_en: 'SEO Production Room',
-    workflow_id: 'wf-seo-pipeline-v1',
-    status: 'active',
-    description: '3-node SEO content pipeline: Research → Writing → Review',
-    description_zh: '3节点 SEO 内容管线：调研 → 写作 → 审核',
-    created_at: '2026-03-08',
-    tasks_completed: 12,
-    tasks_running: 1,
-};
 
 const Rooms: React.FC = () => {
     const { t, i18n } = useTranslation();
@@ -29,6 +17,21 @@ const Rooms: React.FC = () => {
     const [result, setResult] = useState<CreateRoomResponse | null>(null);
     const [error, setError] = useState('');
     const [loading, setLoading] = useState(false);
+
+    // Dynamic room list from Pixel API
+    const [rooms, setRooms] = useState<PixelRoom[]>([]);
+    const [roomsLoading, setRoomsLoading] = useState(false);
+
+    const fetchRooms = useCallback(async () => {
+        setRoomsLoading(true);
+        try {
+            const items = await pixel.listRooms();
+            setRooms(items);
+        } catch { /* skip */ }
+        setRoomsLoading(false);
+    }, []);
+
+    useEffect(() => { fetchRooms(); }, [fetchRooms]);
 
     // Task creation
     const [showTaskForm, setShowTaskForm] = useState(false);
@@ -74,51 +77,56 @@ const Rooms: React.FC = () => {
                 <p className="page-subtitle">{t('rooms.subtitle')}</p>
             </div>
 
-            {/* Default Room Card */}
-            <div className="glass-panel room-card" style={{ padding: '1.75rem', marginBottom: '2rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
-                    <div style={{ flex: 1, minWidth: '280px' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
-                            <DoorOpen size={22} style={{ color: 'var(--accent-indigo)' }} />
-                            <h2 style={{ fontSize: '1.25rem', margin: 0 }}>{isZh ? DEFAULT_ROOM.name : DEFAULT_ROOM.name_en}</h2>
-                            <span className="badge" style={{ background: 'rgba(16, 185, 129, 0.15)', color: '#10b981' }}>
-                                <CheckCircle2 size={12} /> {isZh ? '运行中' : 'Active'}
-                            </span>
-                        </div>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', marginBottom: '1rem' }}>
-                            {isZh ? DEFAULT_ROOM.description_zh : DEFAULT_ROOM.description}
-                        </p>
-                        <div className="kv-grid" style={{ gap: '0.75rem' }}>
-                            <div className="kv-item">
-                                <span className="kv-label">Room ID</span>
-                                <code className="kv-value">{DEFAULT_ROOM.room_id}</code>
-                            </div>
-                            <div className="kv-item">
-                                <span className="kv-label">{isZh ? '工作流' : 'Workflow'}</span>
-                                <code className="kv-value">{DEFAULT_ROOM.workflow_id}</code>
-                            </div>
-                            <div className="kv-item">
-                                <span className="kv-label">{isZh ? '已完成' : 'Completed'}</span>
-                                <span className="kv-value" style={{ background: 'transparent', padding: 0 }}>{DEFAULT_ROOM.tasks_completed} {isZh ? '个任务' : 'tasks'}</span>
-                            </div>
-                            <div className="kv-item">
-                                <span className="kv-label">{isZh ? '进行中' : 'Running'}</span>
-                                <span className="kv-value" style={{ background: 'transparent', padding: 0, color: 'var(--accent-indigo)' }}>
-                                    <Activity size={14} style={{ verticalAlign: 'middle' }} /> {DEFAULT_ROOM.tasks_running}
-                                </span>
-                            </div>
-                        </div>
-                    </div>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-                        <Link to={`/rooms/${DEFAULT_ROOM.room_id}`} className="btn btn-primary" style={{ padding: '0.6rem 1.2rem', fontSize: '0.9rem' }}>
-                            {isZh ? '进入房间' : 'Enter Room'} <ArrowRight size={14} />
-                        </Link>
-                        <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', textAlign: 'center' }}>
-                            {isZh ? '创建于' : 'Created'} {DEFAULT_ROOM.created_at}
-                        </span>
-                    </div>
+            {/* Room Cards */}
+            {roomsLoading && rooms.length === 0 && (
+                <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', marginBottom: '2rem' }}>
+                    <RefreshCw size={24} className="spin" style={{ color: 'var(--accent-indigo)' }} />
                 </div>
-            </div>
+            )}
+
+            {rooms.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem', marginBottom: '2rem' }}>
+                    {rooms.map(room => (
+                            <div key={room.room_id} className="glass-panel room-card" style={{ padding: '1.5rem' }}>
+                                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '1rem' }}>
+                                    <div style={{ flex: 1, minWidth: '280px' }}>
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.5rem' }}>
+                                            <DoorOpen size={20} style={{ color: 'var(--accent-indigo)' }} />
+                                            <h3 style={{ fontSize: '1.1rem', margin: 0 }}>{room.name}</h3>
+                                            <StateBadge state={room.state} isZh={isZh} />
+                                        </div>
+                                        <div className="kv-grid" style={{ gap: '0.5rem' }}>
+                                            <div className="kv-item">
+                                                <span className="kv-label">Room ID</span>
+                                                <code className="kv-value">{room.room_id}</code>
+                                            </div>
+                                            <div className="kv-item">
+                                                <span className="kv-label">{isZh ? '节点数' : 'Steps'}</span>
+                                                <span className="kv-value" style={{ background: 'transparent', padding: 0 }}>{room.step_count}</span>
+                                            </div>
+                                            <div className="kv-item">
+                                                <span className="kv-label">{isZh ? '类型' : 'Type'}</span>
+                                                <span className="kv-value" style={{ background: 'transparent', padding: 0 }}>{room.workflow_type}</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <Link to={`/rooms/${room.room_id}`} className="btn btn-primary" style={{ padding: '0.5rem 1rem', fontSize: '0.85rem' }}>
+                                        {isZh ? '进入房间' : 'Enter Room'} <ArrowRight size={14} />
+                                    </Link>
+                                </div>
+                            </div>
+                    ))}
+                </div>
+            )}
+
+            {!roomsLoading && rooms.length === 0 && (
+                <div className="glass-panel" style={{ padding: '2rem', textAlign: 'center', marginBottom: '2rem' }}>
+                    <DoorOpen size={40} style={{ color: 'var(--text-muted)', marginBottom: '0.75rem' }} />
+                    <p style={{ color: 'var(--text-secondary)' }}>
+                        {isZh ? '暂无房间。使用下方表单或 Dashboard 的快速演示创建房间。' : 'No rooms yet. Create one below or use Quick Demo from the Dashboard.'}
+                    </p>
+                </div>
+            )}
 
             <div className="content-grid">
                 {/* Create Room Form */}
@@ -155,8 +163,6 @@ const Rooms: React.FC = () => {
                             <h3 style={{ color: 'var(--accent-blue)', marginBottom: '1rem' }}>✅ {t('rooms.created')}</h3>
                             <div className="kv-grid">
                                 <div className="kv-item"><span className="kv-label">Room ID</span><code className="kv-value">{result.room_id}</code></div>
-                                <div className="kv-item"><span className="kv-label">Plugin ID</span><code className="kv-value">{result.plugin_id}</code></div>
-                                <div className="kv-item"><span className="kv-label">Seat ID</span><code className="kv-value">{result.seat_id}</code></div>
                             </div>
                             <button className="btn btn-secondary" style={{ marginTop: '1rem' }} onClick={() => setShowTaskForm(true)}>
                                 <FileText size={16} /> {t('rooms.createTask')}

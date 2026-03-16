@@ -13,6 +13,7 @@ const resources = {
             sidebar: {
                 dashboard: 'Dashboard',
                 rooms: 'Rooms',
+                skills: 'Skills',
                 tasks: 'Tasks',
                 review: 'Review'
             },
@@ -133,6 +134,7 @@ const resources = {
             sidebar: {
                 dashboard: '控制面板',
                 rooms: '执行空间',
+                skills: '技能注册',
                 tasks: '任务监控',
                 review: '审核中心'
             },

@@ -1,9 +1,25 @@
 /**
- * Matrix API Client
- * Typed wrapper around fetch for all Matrix backend endpoints.
+ * Matrix API Client — typed wrappers for Pixel, Admin, Plugin, Review endpoints.
  */
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+import type {
+    SetupDemoResponse, CreateRoomRequest, CreateRoomResponse,
+    CreateTaskRequest, CreateTaskResponse,
+    EnterRoomRequest, EnterRoomResponse, TaskContract,
+    ReviewStatus, SubmitReviewRequest, SubmitScoreRequest,
+    PixelRoom, PixelRoomLayout, PixelRoomState, SkillSummary, OrganNail,
+} from './types';
+
+export type {
+    SetupDemoResponse, CreateRoomRequest, CreateRoomResponse,
+    CreateTaskRequest, CreateTaskResponse,
+    EnterRoomRequest, EnterRoomResponse, TaskContract,
+    ReviewStatus, SubmitReviewRequest, SubmitScoreRequest,
+    PixelRoom, PixelRoomLayout, PixelRoomState, SkillSummary, OrganNail,
+};
+export type { ReviewArtifact } from './types';
+
+const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8001';
 
 async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
     const res = await fetch(`${BASE_URL}${path}`, {
@@ -17,38 +33,20 @@ async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
     return res.json();
 }
 
-// ── Admin API ────────────────────────────────────────────────────
+// ── Pixel API (read-only, visual rendering) ──────────────────
 
-export interface SetupDemoResponse {
-    room_id: string;
-    task_id: string;
-    workflow_id: string;
-    password: string;
-}
+export const pixel = {
+    listRooms: () =>
+        api<{ rooms: PixelRoom[] }>('/api/pixel/rooms').then(r => r.rooms),
 
-export interface CreateRoomRequest {
-    name: string;
-    workflow_id: string;
-    password: string;
-    description?: string;
-}
+    getRoomLayout: (roomId: string) =>
+        api<PixelRoomLayout>(`/api/pixel/rooms/${roomId}`),
 
-export interface CreateRoomResponse {
-    room_id: string;
-    plugin_id: string;
-    seat_id: string;
-}
+    getRoomState: (roomId: string) =>
+        api<PixelRoomState>(`/api/pixel/rooms/${roomId}/state`),
+};
 
-export interface CreateTaskRequest {
-    room_id: string;
-    agent_id: string;
-    reviewer_id: string;
-    external_input?: unknown;
-}
-
-export interface CreateTaskResponse {
-    task_id: string;
-}
+// ── Admin API (mutations) ────────────────────────────────────
 
 export const admin = {
     setupDemo: () =>
@@ -59,30 +57,18 @@ export const admin = {
 
     createTask: (req: CreateTaskRequest) =>
         api<CreateTaskResponse>('/api/admin/create-task', { method: 'POST', body: JSON.stringify(req) }),
+
+    listRooms: () =>
+        api<Array<{ room_id: string; name: string }>>('/api/admin/list-rooms'),
+
+    listSkills: () =>
+        api<SkillSummary[]>('/api/admin/list-skills'),
+
+    listRoomNails: (roomId: string) =>
+        api<OrganNail[]>(`/api/admin/room-nails/${roomId}`),
 };
 
-// ── Plugin API ───────────────────────────────────────────────────
-
-export interface EnterRoomRequest {
-    room_id: string;
-    agent_id?: string;
-}
-
-export interface TaskContract {
-    name: string;
-    description: string;
-    output: { required_fields: string[]; artifact_type: string };
-    skills: { main: { expression: string; constraints: unknown }; attached: unknown[] };
-    runtime: { retry_count: number; max_retries: number };
-    [key: string]: unknown;
-}
-
-export interface EnterRoomResponse {
-    room_id: string;
-    seat_id: string;
-    task_contract: TaskContract;
-    node_list: Array<{ id: string; name: string; status: string }>;
-}
+// ── Plugin API ───────────────────────────────────────────────
 
 export const plugin = {
     enterRoom: (req: EnterRoomRequest) =>
@@ -92,37 +78,7 @@ export const plugin = {
         api<TaskContract>(`/api/plugin/task-contract/${taskId}`),
 };
 
-// ── Review API ───────────────────────────────────────────────────
-
-export interface ReviewArtifact {
-    artifact_id: string;
-    node_id: string;
-    artifact_type: string;
-    content: unknown;
-    version: number;
-}
-
-export interface ReviewStatus {
-    task_id: string;
-    state: string;
-    current_step_index: number;
-    artifact_version: number;
-    max_revision_rounds: number;
-    artifacts: ReviewArtifact[];
-    review: { decision: string; feedback: string } | null;
-}
-
-export interface SubmitReviewRequest {
-    task_id: string;
-    decision: 'approved' | 'rejected';
-    feedback?: string;
-}
-
-export interface SubmitScoreRequest {
-    task_id: string;
-    score: number;
-    comment?: string;
-}
+// ── Review API ───────────────────────────────────────────────
 
 export const review = {
     getStatus: (taskId: string) =>

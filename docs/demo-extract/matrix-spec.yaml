@@ -70,7 +70,7 @@ entities:
     allowed_scripts: [string]
     allowed_context_tools: [string]
     structural_validation_rules:
-      - { rule_id, type: schema_check | script_check | field_check, target, description }
+      - { rule_id, type: schema_check | script_check | field_check | content_quality, target, description }
     quality_gate:
       machine_check_enabled: bool = false         # v1: always false
       human_review_required: bool = false          # derived from workflow_step.is_final at runtime
@@ -96,36 +96,32 @@ entities:
     name: string!
     steps: [->workflow_step]!                     # ordered by position
 
-  room:
+  room:                                            # v2.1: RoomSpec (static) + RoomRun (derived)
+    # ── RoomSpec (stored as rooms/{room_id}/spec.json) ──
     room_id: string!
     name: string!
-    auth: { method: password, credentials_hash: string! }
-    workflow_id: ->workflow_definition!
-    current_task_id: ->task?
-    plugin_id: ->plugin!                          # 1:1
-    seat_id: ->seat?                              # Phase 1 single; Phase 3 -> [->seat]
-    context:
-      public_docs: [string]
-      execution_records: [string]
-      retrospectives: [string]
-      admin_custom: [string]
-      rag_enabled: bool = false
-      rag_index_id: string?
-    communication:
-      discussion_board:
-        threads: [{ thread_id, type: help_request|knowledge_share|general,
-                    title, status: open|resolved, created_by,
-                    node_id?, replies: [{ reply_id, author, content, created_at }] }]
-      human_message_board:
-        messages: [{ message_id, from, content, created_at,
-                     replies: [{ reply_id, author, content, created_at }] }]
-    context_tools: [string]
-    scripts: [string]
-    state: created | active | completed | archived
+    description: string?
+    auth_method: password                          # v1: password only
+    credentials_hash: string!
+    archived: bool = false
+    created_by: string?
+    created_at: timestamp!
+    # ── Bindings (stored as separate files in rooms/{room_id}/) ──
+    skill_bindings: [{ skill_id, role: main|validator|attached, enabled }]
+    node_bindings: [{ node_template_id, enabled }]
+    workflow_bindings: [{ workflow_id, is_default, disabled_steps }]
+    # ── Room state: derived, not stored ──
+    # derive_room_state(spec, store) → idle | active | paused | archived
+    # idle = no running task; active = has running task; archived = spec.archived=true
+    # ── v2 planned (not implemented) ──
+    # context: { public_docs, execution_records, retrospectives, rag_enabled }
+    # communication: { discussion_board, human_message_board }
+    # context_tools: [string]
+    # scripts: [string]
 
   seat:
     seat_id: string!
-    room_id: ->room!
+    task_id: ->task!                               # v2.1: seat binds to task, not room
     agent_id: string?
     state: seat_state!
 
@@ -138,13 +134,13 @@ entities:
     assigned_agent_id: string!
     assigned_reviewer_id: string!
     retry_count: int = 0                          # per-node, resets on advance/restart
-    artifact_version: int = 1                     # per-task, ++ on reviewer reject+restart
+    artifact_revision: int = 1                    # per-task, ++ on reviewer reject+restart
     max_revision_rounds: int = 3
 
-  plugin:
-    plugin_id: string!
+  plugin:                                         # v2.1: not persisted, work_manual generated on-the-fly
+    plugin_id: string!                            # = room_id (derived)
     room_id: ->room!                              # 1:1
-    work_manual: object!
+    work_manual: object!                          # generated from RoomSpec + bindings at request-plugin time
 
   artifact:
     artifact_id: string!
@@ -152,7 +148,7 @@ entities:
     node_id: string!                              # = step_id
     artifact_type: string!
     content: any!
-    version: int!                                 # = task.artifact_version at creation time
+    version: int!                                 # = task.artifact_revision at creation time
     created_at: timestamp!
     created_by: string!
 
@@ -167,7 +163,7 @@ entities:
     reviewer_id: string!
     rounds:                                       # len <= task.max_revision_rounds
       - round: int
-        artifact_version: int
+        artifact_revision: int
         decision: approved | rejected | abandoned
         feedback: string?                         # required when rejected
         decided_at: timestamp
@@ -214,7 +210,7 @@ entities:
     runtime:
       retry_count: int
       max_retries: int
-      artifact_version: int
+      artifact_revision: int
       max_revision_rounds: int
     feedback:
       rejection:                                  # present when restarted after reject
@@ -238,13 +234,13 @@ machines:
       - [running,       rule_checking,    finish_node]
       - [running,       blocked,          interrupted]
       - [blocked,       ready,            recovered]
-      - [rule_checking, ready,            mid_pass,           "!is_final",                             "advance_step; retry_count=0"]
+      - [rule_checking, running,          mid_pass,           "!is_final",                             "advance_step; retry_count=0"]
       - [rule_checking, running,          fail_retry,         "retry_count < max_retries",             "retry_count++"]
       - [rule_checking, pending_review,   final_pass,         "is_final"]
       - [rule_checking, failed,           fail_exhausted,     "retry_count >= max_retries",            "notify(requester,admin)"]
       - [pending_review, success,         approve]
-      - [pending_review, running,         reject,             "artifact_version < max_revision_rounds", "artifact_version++; step_index=0; retry_count=0"]
-      - [pending_review, success,         force_select,       "artifact_version >= max_revision_rounds", "select_best_artifact"]
+      - [pending_review, running,         reject,             "artifact_revision < max_revision_rounds", "artifact_revision++; step_index=0; retry_count=0"]
+      - [pending_review, success,         force_select,       "artifact_revision >= max_revision_rounds", "select_best_artifact"]
       - [pending_review, failed,          abandon]
       - [failed,        closed,           finalize,           ,                                        "log_report"]
       - [success,       closed,           finalize,           ,                                        "confirm_final_artifact; record_score"]
@@ -262,17 +258,18 @@ machines:
       - [running,       blocked,          execution_blocked]
       - [blocked,       running,          unblocked]
       - [running,       finished,         task_completed]
+      - [finished,      running,          reject_restart]   # reviewer reject → agent re-executes
       - [finished,      released,         release_seat]
       - [released,      unregistered,     reset]
 
-  room_state:
-    initial: created
-    terminal: [archived]
-    states: [created, active, completed, archived]
-    transitions:
-      - [created,       active,           task_mounted]
-      - [active,        completed,        task_closed]
-      - [completed,     archived,         archive]
+  room_state:                                     # v2.1: derived, not stored
+    # derive_room_state(spec, store) — no transition table, computed from task states
+    states: [idle, active, paused, archived]
+    rules:
+      idle:     "no task in running/ready/rule_checking/pending_review"
+      active:   "exists task in running/ready/rule_checking/pending_review"
+      paused:   "exists room_run with status=paused"              # v2 planned
+      archived: "spec.archived = true"
 
 # ── API ───────────────────────────────────────────────────────────
 # each endpoint -> route handler in src/api/
@@ -295,16 +292,16 @@ api:
       out: { workflow_id }
       validates: [node_template_ids exist, steps contiguous, last step is_final=true]
 
-    create_room:
-      in:  { name, workflow_id, auth, context?, scripts? }
-      out: { room_id, plugin_id, seat_id }
-      post: [room.state=created, plugin created 1:1, seat created]
+    create_room:                                   # v2.1: also setup-room (expanded form)
+      in:  { name, workflow_id, password?, description? }
+      out: { room_id }
+      post: [RoomSpec created, bindings written]
 
     create_task:
-      in:  { room_id, agent_id, reviewer_id, external_input? }
-      out: { task_id }
-      pre:  [room.state=created, no active task on room]
-      post: [task.state=created->ready, room.state->active]
+      in:  { room_id, agent_id?, reviewer_id?, workflow_id?, input?, session_id? }
+      out: { task_id, state }
+      pre:  [room exists, not archived]
+      post: [task created, seat created per task]
 
     setup_demo:
       in:  {}
@@ -334,12 +331,12 @@ api:
       out: { ref_id, ref_type, content }
       validates: [ref_id in task_contract.input.refs]
 
-    request_script_run:
+    request_script_run:                             # v2: not implemented (agent calls scripts directly)
       in:  { script_id, params }
       out: { result } | { denied, reason }
       validates: [script_id in current_node.allowed_scripts]
 
-    request_context_tool:
+    request_context_tool:                            # v2: not implemented (agent calls tools directly)
       in:  { tool_id, query }
       out: { result } | { denied, reason }
       validates: [tool_id in current_node.allowed_context_tools]
@@ -348,7 +345,7 @@ api:
       in:  { node_id, artifact_type, content, metadata? }
       out: { artifact_id, version }
       pre:  [task.state=running, node_id=current_step]
-      post: [artifact stored, version=task.artifact_version]
+      post: [artifact stored, version=task.artifact_revision]
       validates: [artifact_type matches node.output.artifact_type]
 
     submit_logs:
@@ -362,14 +359,14 @@ api:
       pre:  [task.state=running, artifact exists for current node]
       post: # see machines.task_state transitions from rule_checking
 
-    # -- communication --
-    list_threads:     { in: {type?, status?},         out: {threads[]} }
-    get_thread:       { in: {thread_id},              out: {thread} }
-    post_thread:      { in: {type, title, content, node_id?}, out: {thread_id} }
-    reply_thread:     { in: {thread_id, content},     out: {reply_id} }
-    resolve_thread:   { in: {thread_id},              out: {ok} }
-    list_human_messages: { in: {},                     out: {messages[]} }
-    reply_human_message: { in: {message_id, content},  out: {reply_id} }
+    # -- communication (v2: not implemented) --
+    # list_threads:     { in: {type?, status?},         out: {threads[]} }
+    # get_thread:       { in: {thread_id},              out: {thread} }
+    # post_thread:      { in: {type, title, content, node_id?}, out: {thread_id} }
+    # reply_thread:     { in: {thread_id, content},     out: {reply_id} }
+    # resolve_thread:   { in: {thread_id},              out: {ok} }
+    # list_human_messages: { in: {},                     out: {messages[]} }
+    # reply_human_message: { in: {message_id, content},  out: {reply_id} }
 
   review:                                         # -> src/api/review.py
     get_review_status:
@@ -401,8 +398,8 @@ constraints:
   state:
     - task.pending_review ONLY IF current_node.is_final
     - task.retry_count <= current_node.max_retries
-    - task.artifact_version <= task.max_revision_rounds
-    - artifact.version = task.artifact_version at creation
+    - task.artifact_revision <= task.max_revision_rounds
+    - artifact.version = task.artifact_revision at creation
 
   retry_semantics:
     - retry_count starts at 0, first execution is NOT a retry
@@ -411,8 +408,8 @@ constraints:
     - retry_count resets to 0 on: advance_step, restart_workflow
 
   version_semantics:
-    - artifact_version starts at 1 = first complete workflow run
-    - on reviewer reject: artifact_version++ then restart from step_index=0
+    - artifact_revision starts at 1 = first complete workflow run
+    - on reviewer reject: artifact_revision++ then restart from step_index=0
     - max_revision_rounds=3 means 3 complete runs, 2 rejections before forced select
     - after 3rd version: reviewer MUST select one, cannot reject again
 
@@ -437,21 +434,25 @@ constraints:
 # specification section -> code location
 
 codemap:
-  entities:               src/models/           # Pydantic models
-  machines:               src/engine/states.py  # state transition validation
+  entities:               src/models.py         # Pydantic models (single file)
+  machines:               src/engine.py         # TASK_MACHINE, SEAT_MACHINE dicts + transition logic
   api.admin:              src/api/admin.py
   api.plugin:             src/api/plugin.py
   api.review:             src/api/review.py
-  constraints:            src/validation/       # decorators + test assertions
-  store:                  src/store.py          # in-memory store (Phase 1)
+  api.pixel:              src/api/pixel.py      # read-only rendering layer
+  store:                  src/store.py          # persistent four-layer directory store
   app:                    src/app.py            # FastAPI entry
   sdk:                    src/sdk.py            # OpenClaw client SDK
+  runner:                 src/runner.py         # AdminRunner, AgentRunner, ReviewRunner
+  memory:                 src/memory.py         # task closure retrospective hook
+  nail_compiler:          src/nail_compiler.py  # organ nail → workflow compiler
+  skill_loader:           src/skill_loader.py   # action nail → skill + deploy helpers
 
 # ── PHASES ────────────────────────────────────────────────────────
 
 phases:
-  1: { scope: "1 room, 1 seat, 1 agent, 1-node task",    proves: "minimal execution governance loop" }
-  2: { scope: "+multi-node task",                         proves: "workflow-driven sequential execution" }
-  3: { scope: "+multi agent",                             proves: "coordination, sync, conflict control" }
-  4: { scope: "+cross-room, exchange, proposals",         proves: "full space governance" }
-  current: 1
+  1: { scope: "1 room, 1 seat, 1 agent, 1-node task",    proves: "minimal execution governance loop",    status: done }
+  2: { scope: "+multi-node workflow, nail compiler",      proves: "workflow-driven sequential execution",  status: done }
+  3: { scope: "+multi agent, communication",              proves: "coordination, sync, conflict control",  status: planned }
+  4: { scope: "+cross-room, exchange, proposals",         proves: "full space governance",                 status: planned }
+  current: 2

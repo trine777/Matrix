@@ -20,26 +20,79 @@ def load_nail_yaml(path: str) -> dict:
         return yaml.safe_load(f)
 
 
-def nail_to_skill(nail: dict) -> Skill:
-    """Convert a nail YAML definition to a Matrix Skill object."""
-    n = nail.get("nail", nail)
+def _normalize_nail_prompt(n: dict) -> dict:
+    """统一 action_nail 的 prompt 格式（旧/新两种）.
 
-    # Build atoms from the nail's atom info
+    旧: implementation.prompt.{system, user}
+    新: implementation.{system_prompt, user_prompt}
+    """
+    impl = n.get("implementation", {})
+    prompt = impl.get("prompt", {})
+    if prompt:
+        return prompt  # 旧格式
+    return {
+        "system": impl.get("system_prompt", ""),
+        "user": impl.get("user_prompt", ""),
+    }
+
+
+def _normalize_nail_atom(n: dict) -> dict:
+    """统一 action_nail 的 atom 字段（旧/新两种）.
+
+    旧: atom.{transform_type, method, object, state_transition}
+    新: atom.{facet, operation, input_state, output_state, state_transition}
+
+    Returns normalized dict with: transform, method, object, input_state, output_state
+    """
     atom = n.get("atom", {})
+
+    # 新格式: facet/operation/input_state/output_state
+    if atom.get("facet") or atom.get("operation"):
+        st = atom.get("state_transition", "")
+        return {
+            "transform": atom.get("facet", ""),
+            "method": atom.get("operation", ""),
+            "object": f"{atom.get('input_state', '')} → {atom.get('output_state', '')}",
+            "input_state": st.split("→")[0].strip() if "→" in st else "void",
+            "output_state": st.split("→")[-1].strip() if "→" in st else "void",
+        }
+
+    # 旧格式: transform_type/method/object/state_transition
+    st = atom.get("state_transition", "")
+    return {
+        "transform": atom.get("transform_type", ""),
+        "method": atom.get("method", ""),
+        "object": atom.get("object", ""),
+        "input_state": st.split("→")[0].strip() if "→" in st else "void",
+        "output_state": st.split("→")[-1].strip() if "→" in st else "void",
+    }
+
+
+def nail_to_skill(nail: dict) -> Skill:
+    """Convert a nail YAML definition to a Matrix Skill object.
+
+    Supports both old and new nail formats:
+      Old: atom.{transform_type, method, object}, implementation.prompt.{system, user}
+      New: atom.{facet, operation, input_state, output_state}, implementation.{system_prompt, user_prompt}
+    """
+    n = nail.get("nail", nail)
+    a = _normalize_nail_atom(n)
+    prompt = _normalize_nail_prompt(n)
+    impl = n.get("implementation", {})
+
     atoms = [AtomDef(
         atom_id=n["id"],
-        transform=atom.get("transform_type", ""),
-        method=atom.get("method", ""),
-        object={"transition": atom.get("object", "")},
-        input_state=atom.get("state_transition", "").split("→")[0].strip() if "→" in atom.get("state_transition", "") else "void",
-        output_state=atom.get("state_transition", "").split("→")[-1].strip() if "→" in atom.get("state_transition", "") else "void",
+        transform=a["transform"],
+        method=a["method"],
+        object={"transition": a["object"]},
+        input_state=a["input_state"],
+        output_state=a["output_state"],
     )]
 
     # Build expression templates from implementation prompts
     templates = []
-    impl = n.get("implementation", {})
-    if impl.get("type") == "llm_call" and impl.get("prompt"):
-        prompt = impl["prompt"]
+    has_prompt = prompt.get("system") or prompt.get("user")
+    if impl.get("type") == "llm_call" and has_prompt:
         templates.append(ExpressionTemplate(
             atom_id=n["id"],
             type="prompt",
@@ -60,11 +113,8 @@ def nail_to_skill(nail: dict) -> Skill:
     return Skill(
         name=n.get("id", "unknown"),
         skeleton=SkeletonProtocol(
-            formula=f"{atom.get('transform_type', '')}({atom.get('method', '')}, {atom.get('object', '')})",
-            state_chain=[
-                atom.get("state_transition", "").split("→")[0].strip(),
-                atom.get("state_transition", "").split("→")[-1].strip(),
-            ] if "→" in atom.get("state_transition", "") else [],
+            formula=f"{a['transform']}({a['method']}, {a['object']})",
+            state_chain=[a["input_state"], a["output_state"]],
             topology=Topology.linear,
             atoms=atoms,
         ),
@@ -85,6 +135,60 @@ def nail_to_skill(nail: dict) -> Skill:
             },
         ),
     )
+
+
+def deploy_backend_forge(forge_dir: str,
+                         base_url: str = "http://localhost:8000",
+                         password: str = "compiled-workflow",
+                         families: list = None) -> dict:
+    """部署 backend_forge 全部家族，各自独立 Room.
+
+    Args:
+        forge_dir: backend_forge 根目录（含各家族子目录）
+        base_url: Matrix API 地址
+        password: Room 密码
+        families: 指定部署哪些家族（默认全部）
+
+    Returns: {family_name: {room_id, task_id, workflow_id, ...}}
+    """
+    import httpx
+    from .nail_compiler import compile_organ, deploy_compiled
+
+    default_families = [
+        "model_migration_builder",
+        "route_controller_generator",
+        "service_logic_builder",
+        "api_test_generator",
+    ]
+    target_families = families or default_families
+    forge_path = Path(forge_dir)
+
+    # 1. 一次性清 store
+    c = httpx.Client(base_url=base_url, timeout=30)
+    c.post("/api/admin/setup-demo")
+
+    # 2. 逐家族编译并部署（共享 client）
+    results = {}
+    for family_name in target_families:
+        family_dir = forge_path / family_name
+        if not family_dir.exists():
+            results[family_name] = {"error": f"directory not found: {family_dir}"}
+            continue
+
+        try:
+            cr = compile_organ(str(family_dir))
+            info = deploy_compiled(
+                cr,
+                room_name=family_name,
+                password=password,
+                client=c,
+            )
+            results[family_name] = info
+        except Exception as e:
+            results[family_name] = {"error": str(e)}
+
+    c.close()
+    return results
 
 
 def load_seo_writer_family(skill_dir: str) -> dict:

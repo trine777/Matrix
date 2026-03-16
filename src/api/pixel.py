@@ -195,15 +195,17 @@ async def get_room_state(room_id: str):
                 "animation": SEAT_STATE_ANIM.get(seat.state.value, "agent_absent"),
             }
 
-        # Artifacts for this task
+        # Artifacts for this task (summary only — full content via /api/admin/artifact/{id})
         for a in store.artifacts.values():
             if a.task_id == task.task_id:
+                content_str = str(a.content) if a.content else ""
                 artifacts.append({
                     "artifact_id": a.artifact_id,
                     "node_id": a.node_id,
                     "artifact_type": a.artifact_type,
                     "version": a.version,
-                    "content": a.content,
+                    "snippet": content_str[:200] if len(content_str) > 200 else content_str,
+                    "size": len(content_str),
                 })
 
     return {

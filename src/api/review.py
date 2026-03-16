@@ -90,13 +90,18 @@ async def get_review_status(task_id: str):
     if not task:
         raise HTTPException(404, "Task not found")
 
-    artifacts = [
-        {"artifact_id": a.artifact_id, "node_id": a.node_id,
-         "artifact_type": a.artifact_type, "version": a.version,
-         "content": a.content}
-        for a in store.artifacts.values()
-        if a.task_id == task_id
-    ]
+    artifacts = []
+    for a in store.artifacts.values():
+        if a.task_id == task_id:
+            content_str = str(a.content) if a.content else ""
+            artifacts.append({
+                "artifact_id": a.artifact_id,
+                "node_id": a.node_id,
+                "artifact_type": a.artifact_type,
+                "version": a.version,
+                "content": a.content,
+                "size": len(content_str),
+            })
 
     review = store.human_reviews.get(task_id)
 
@@ -166,12 +171,18 @@ async def submit_review(req: SubmitReviewRequest):
         feedback=req.feedback,
     ))
 
-    if req.decision == ReviewDecision.approved:
-        task.state = TaskState.success
-        logger.info("review APPROVED: task=%s rev%d", task.task_id, task.artifact_revision)
+    # Close policy: is_final triggers review; quality_gate.human_review_required controls score
+    # human_review_required=true → must score (pending_review → success → closed)
+    # human_review_required=false → auto-close (pending_review → closed)
+    wf = store.workflows[task.workflow_id]
+    final_step = wf.steps[-1]
+    final_nt = store.node_templates.get(final_step.node_template_id)
+    requires_score = True
+    if final_nt and not final_nt.quality_gate.human_review_required:
+        requires_score = False
 
-        wf = store.workflows[task.workflow_id]
-        final_step = wf.steps[-1]
+    if req.decision == ReviewDecision.approved:
+
         final_arts = [
             a for a in store.artifacts.values()
             if a.task_id == task.task_id
@@ -187,8 +198,24 @@ async def submit_review(req: SubmitReviewRequest):
             )
             review.selected_artifact_id = selected.artifact_id
 
-        return SubmitReviewResponse(ok=True, new_state=task.state.value,
-                                    message="Approved. Task successful.")
+        if requires_score:
+            task.state = TaskState.success
+            logger.info("review APPROVED: task=%s rev%d → success (score required)",
+                        task.task_id, task.artifact_revision)
+            return SubmitReviewResponse(ok=True, new_state=task.state.value,
+                                        message="Approved. Score required to close.")
+        else:
+            task.state = TaskState.closed
+            from datetime import datetime
+            task.completed_at = datetime.utcnow()
+            # Seat: finished → released (task closed)
+            seat = store.seats.get(task.seat_id)
+            if seat:
+                seat.state = SeatState.released
+            logger.info("review APPROVED: task=%s rev%d → closed (score not required)",
+                        task.task_id, task.artifact_revision)
+            return SubmitReviewResponse(ok=True, new_state=task.state.value,
+                                        message="Approved. Auto-closed (score not required by policy).")
 
     elif req.decision == ReviewDecision.rejected:
         if not req.feedback:
@@ -199,6 +226,10 @@ async def submit_review(req: SubmitReviewRequest):
             task.current_step_index = 0
             task.retry_count = 0
             task.state = TaskState.running
+            # Seat: finished → running (agent re-executes after reject)
+            seat = store.seats.get(task.seat_id)
+            if seat and seat.state == SeatState.finished:
+                seat.state = SeatState.running
             logger.info("review REJECTED: task=%s → restart rev%d/%d feedback=%s",
                         task.task_id, task.artifact_revision, task.max_revision_rounds,
                         req.feedback[:100] if req.feedback else "")
@@ -214,20 +245,45 @@ async def submit_review(req: SubmitReviewRequest):
             if req.selected_artifact_id not in store.artifacts:
                 raise HTTPException(400, f"Artifact not found: {req.selected_artifact_id}")
 
-            task.state = TaskState.success
             store.final_artifacts[task.task_id] = FinalArtifact(
                 task_id=task.task_id,
                 selected_artifact_id=req.selected_artifact_id,
                 confirmed_by=task.assigned_reviewer_id,
             )
             review.selected_artifact_id = req.selected_artifact_id
-            return SubmitReviewResponse(
-                ok=True, new_state=task.state.value,
-                message=f"Max revisions reached. Selected artifact: {req.selected_artifact_id}.",
-            )
+
+            # Same close policy as approved: check quality_gate
+            if requires_score:
+                task.state = TaskState.success
+                logger.info("review MAX_REV selected: task=%s → success (score required)",
+                            task.task_id)
+                return SubmitReviewResponse(
+                    ok=True, new_state=task.state.value,
+                    message=f"Selected artifact: {req.selected_artifact_id}. Score required to close.",
+                )
+            else:
+                task.state = TaskState.closed
+                from datetime import datetime
+                task.completed_at = datetime.utcnow()
+                # Seat: finished → released (task closed)
+                seat = store.seats.get(task.seat_id)
+                if seat:
+                    seat.state = SeatState.released
+                logger.info("review MAX_REV selected: task=%s → closed (auto-close)",
+                            task.task_id)
+                return SubmitReviewResponse(
+                    ok=True, new_state=task.state.value,
+                    message=f"Selected artifact: {req.selected_artifact_id}. Auto-closed.",
+                )
 
     elif req.decision == ReviewDecision.abandoned:
         task.state = TaskState.failed
+        from datetime import datetime
+        task.completed_at = datetime.utcnow()
+        # Seat: finished → released (task failed)
+        seat = store.seats.get(task.seat_id)
+        if seat:
+            seat.state = SeatState.released
         return SubmitReviewResponse(ok=True, new_state=task.state.value,
                                     message="Abandoned. Task failed.")
 
@@ -258,11 +314,10 @@ async def submit_score(req: SubmitScoreRequest):
 
     spec = store.room_specs.get(task.room_id)
 
-    # Seat: reset to unregistered
+    # Seat: finished → released (task closed after scoring)
     seat = store.seats.get(task.seat_id)
     if seat:
-        seat.state = SeatState.unregistered
-        seat.agent_id = None
+        seat.state = SeatState.released
 
     # Memory hook
     if spec:

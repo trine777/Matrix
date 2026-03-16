@@ -1,9 +1,10 @@
 import './i18n';
-import React from 'react';
-import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { Sparkles, LayoutDashboard, DoorOpen, Activity, ClipboardCheck } from 'lucide-react';
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { Sparkles } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import LanguageSwitcher from './components/LanguageSwitcher';
+import Sidebar from './components/layout/Sidebar';
 import Login from './components/Login';
 import Register from './components/Register';
 import Pricing from './components/Pricing';
@@ -13,41 +14,25 @@ import Rooms from './components/Rooms';
 import RoomDetail from './components/RoomDetail';
 import TaskMonitor from './components/TaskMonitor';
 import ReviewDashboard from './components/ReviewDashboard';
+import Skills from './components/Skills';
 
 function AppContent() {
   const { t } = useTranslation();
   const location = useLocation();
 
-  // Pages that show the sidebar (authenticated/functional pages)
-  const appPages = ['/dashboard', '/rooms', '/workflows', '/tasks', '/review'];
+  const appPages = ['/dashboard', '/rooms', '/workflows', '/skills', '/tasks', '/review'];
   const isAppPage = appPages.some(p => location.pathname.startsWith(p));
 
   if (isAppPage) {
     return (
       <>
-        {/* Sidebar */}
-        <aside className="sidebar">
-          <Link to="/dashboard" className="sidebar-brand">
-            <Sparkles size={22} />
-            <span>Matrix<span style={{ color: 'var(--accent-blue)' }}>OS</span></span>
-          </Link>
-          <nav className="sidebar-nav">
-            <SidebarLink to="/dashboard" icon={<LayoutDashboard size={18} />} label={t('sidebar.dashboard')} active={location.pathname === '/dashboard'} />
-            <SidebarLink to="/rooms" icon={<DoorOpen size={18} />} label={t('sidebar.rooms')} active={location.pathname === '/rooms'} />
-            <SidebarLink to="/tasks" icon={<Activity size={18} />} label={t('sidebar.tasks')} active={location.pathname.startsWith('/tasks')} />
-            <SidebarLink to="/review" icon={<ClipboardCheck size={18} />} label={t('sidebar.review')} active={location.pathname.startsWith('/review')} />
-          </nav>
-          <div className="sidebar-footer">
-            <LanguageSwitcher />
-          </div>
-        </aside>
-
-        {/* Main Content */}
+        <Sidebar />
         <main className="app-main">
           <Routes>
             <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/rooms" element={<Rooms />} />
             <Route path="/rooms/:roomId" element={<RoomDetail />} />
+            <Route path="/skills" element={<Skills />} />
             <Route path="/tasks" element={<TaskMonitor />} />
             <Route path="/tasks/:taskId" element={<TaskMonitor />} />
             <Route path="/review" element={<ReviewDashboard />} />
@@ -58,7 +43,6 @@ function AppContent() {
     );
   }
 
-  // Public / marketing pages — top navbar
   return (
     <>
       <div className="app-bg"></div>
@@ -76,7 +60,6 @@ function AppContent() {
           </Link>
         </div>
       </nav>
-
       <main>
         <Routes>
           <Route path="/" element={<Home />} />
@@ -86,15 +69,6 @@ function AppContent() {
         </Routes>
       </main>
     </>
-  );
-}
-
-function SidebarLink({ to, icon, label, active }: { to: string; icon: React.ReactNode; label: string; active: boolean }) {
-  return (
-    <Link to={to} className={`sidebar-link ${active ? 'active' : ''}`}>
-      {icon}
-      <span>{label}</span>
-    </Link>
   );
 }
 

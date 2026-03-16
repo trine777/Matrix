@@ -317,7 +317,8 @@ def compile_organ(organ_dir: str) -> CompileResult:
     result = CompileResult(organ_id)
     result.io_schema = organ_nail.get("io_schema", {})
     result.metadata = {
-        "formula": organ_nail.get("atomic_theory", {}).get("formula", ""),
+        "formula": (organ_nail.get("atomic_theory", {}).get("formula", "")
+                    or organ_nail.get("atomic_theory", {}).get("molecular_formula", "")),
         "structure": organ_nail.get("atomic_theory", {}).get("structure", ""),
         "family": organ_nail.get("family", ""),
     }
@@ -577,17 +578,20 @@ def deploy_compiled(compile_result: CompileResult,
                     base_url: str = "http://localhost:8000",
                     room_name: str = "",
                     password: str = "compiled-workflow",
-                    external_input: Any = None) -> dict:
+                    external_input: Any = None,
+                    client: Any = None) -> dict:
     """将编译结果部署到 Matrix 系统.
+
+    Args:
+        client: 可选 httpx.Client，多家族部署时共享连接（不会被 close）
 
     Returns: {room_id, task_id, workflow_id, password, nodes}
     """
     import httpx
 
     cr = compile_result
-    c = httpx.Client(base_url=base_url, timeout=30)
-
-    c.post("/api/admin/setup-demo")
+    owns_client = client is None
+    c = client or httpx.Client(base_url=base_url, timeout=30)
 
     skill_ids = []
     for node in cr.nodes:
@@ -686,7 +690,8 @@ def deploy_compiled(compile_result: CompileResult,
     r.raise_for_status()
     task_id = r.json()["task_id"]
 
-    c.close()
+    if owns_client:
+        c.close()
 
     return {
         "room_id": room_id,
