@@ -1,0 +1,211 @@
+meta:
+  id: seo_engine_inventory
+  version: v1
+  purpose: 'seo_engine 源材料清单。用于把瓣式 Room、行技、器官钉、扩展能力和二期能力 先分层归档，作为后续编译到 Matrix 资产的唯一清单来源。
+
+    '
+  source_root: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine
+  owner_doc: docs/SEO-ENGINE-ROOM-MAPPING.md
+  rules:
+  - 此文件只做分层归类，不直接承载 RoomDefinition schema。
+  - 新增/删除 seo_engine 家族时，优先更新此文件，再更新映射文档。
+  - 分类优先保证可执行 MVP，而不是一次性覆盖全部 SEO 家族。
+room_scope:
+  room_key: seo_engine_room
+  primary_xingji:
+  - id: seo_production_line
+    role: primary_xingji
+    source: seo_production_line
+    status: mvp
+    notes:
+    - 首版唯一主行技
+    - 负责主干编排、extension 挂载、交付组装
+trunk_organs:
+- id: seo_keyword_researcher
+  role: trunk_organ
+  source: seo_keyword_researcher
+  target_cell: cell-seo-keyword-researcher
+  target_node: node-keyword-research
+  status: mvp
+  outputs:
+  - keyword_clusters
+  - intent_map
+  - writer_ready_input
+- id: seo_article_writer
+  role: trunk_organ
+  source: seo_article_writer
+  target_cell: cell-seo-article-writer
+  target_node: node-article-write
+  status: mvp
+  outputs:
+  - article_draft
+  - final_output
+core_organs:
+- id: seo_programmatic_generator
+  role: alternate_trunk_organ
+  source: seo_programmatic_generator
+  target_cell: cell-seo-programmatic-generator
+  target_node: node-programmatic-generate
+  status: phase_1
+  path: programmatic_path
+- id: seo_competitor_analyzer
+  role: analysis_organ
+  source: seo_competitor_analyzer
+  target_cell: cell-seo-competitor-analyzer
+  target_node: node-competitor-analysis
+  status: phase_1
+  path: audit_path
+- id: seo_site_auditor
+  role: audit_organ
+  source: seo_site_auditor
+  target_cell: cell-seo-site-auditor
+  target_node: node-site-audit
+  status: phase_1
+  path: audit_path
+upstream_organs:
+- id: seo_content_strategist
+  role: upstream_strategy
+  source: seo_content_strategist
+  status: phase_2
+  notes:
+  - 更适合作为 pre_trunk 上游能力
+  - 用于 topic cluster / editorial plan
+- id: seo_audience_researcher
+  role: upstream_research
+  source: seo_audience_researcher
+  status: phase_2
+  notes:
+  - 为 writer / strategist 提供 persona 与 journey
+- id: seo_trend_scout
+  role: upstream_research
+  source: seo_trend_scout
+  status: phase_2
+  notes:
+  - 提供趋势主题与季节性输入
+extensions:
+- id: ext_competitor_analysis
+  role: extension
+  source_family: seo_production_line
+  source_registry: seo_production_line/extension_registry.yaml
+  mount_point: post_research
+  target_cell: cell-seo-competitor-analyzer
+  status: mvp
+- id: ext_content_optimizer
+  role: extension
+  source_family: seo_production_line
+  source_registry: seo_production_line/extension_registry.yaml
+  mount_point: post_write
+  target_cell: cell-seo-content-optimizer
+  status: mvp
+- id: ext_geo_optimizer
+  role: extension
+  source_family: seo_production_line
+  source_registry: seo_production_line/extension_registry.yaml
+  mount_point: post_write
+  target_cell: cell-seo-content-optimizer
+  status: phase_2
+  notes:
+  - 首版可先并入 content optimizer，不单独拆 cell
+- id: ext_internal_linking
+  role: extension
+  source_family: seo_production_line
+  source_registry: seo_production_line/extension_registry.yaml
+  mount_point: post_write
+  target_cell: cell-seo-internal-linking
+  status: phase_1
+- id: ext_schema_markup
+  role: extension
+  source_family: seo_production_line
+  source_registry: seo_production_line/extension_registry.yaml
+  mount_point: post_write
+  target_cell: cell-seo-schema-markup
+  status: phase_1
+- id: ext_technical_audit
+  role: extension
+  source_family: seo_production_line
+  source_registry: seo_production_line/extension_registry.yaml
+  mount_point: pre_deliver
+  target_cell: cell-seo-site-auditor
+  status: phase_1
+delivery_and_ops:
+- id: seo_cms_publisher
+  role: downstream_publish
+  source: seo_cms_publisher
+  status: phase_2
+  notes:
+  - 更适合发布链，不纳入首版主 Room workflow
+- id: seo_content_refresher
+  role: downstream_refresh
+  source: seo_content_refresher
+  status: phase_2
+  notes:
+  - 建议单独做 refresh_path 或 refresh_xingji
+- id: seo_performance_tracker
+  role: downstream_measurement
+  source: seo_performance_tracker
+  status: phase_2
+  notes:
+  - 偏效果追踪闭环，不是首版生产链核心
+specialized_organs:
+- id: seo_multilingual
+  role: specialized
+  source: seo_multilingual
+  status: phase_2
+  notes:
+  - 建议作为 multilingual_path 或独立 Room 扩展
+- id: seo_local_optimizer
+  role: specialized
+  source: seo_local_optimizer
+  status: phase_2
+  notes:
+  - 适合 local_path，不建议首版并入主干
+- id: seo_video_optimizer
+  role: specialized
+  source: seo_video_optimizer
+  status: phase_2
+  notes:
+  - 适合视频 SEO 场景，不纳入首版 MVP
+- id: seo_link_builder
+  role: specialized
+  source: seo_link_builder
+  status: phase_2
+  notes:
+  - 与 internal_linking 相关，但更偏外链建设
+validation_sources:
+  quality_checks:
+  - family: seo_keyword_researcher
+    file: seo_keyword_researcher/quality_check.py
+  - family: seo_cms_publisher
+    file: seo_cms_publisher/quality_check.py
+  - family: seo_content_refresher
+    file: seo_content_refresher/quality_check.py
+  - family: seo_link_builder
+    file: seo_link_builder/quality_check.py
+  - family: seo_local_optimizer
+    file: seo_local_optimizer/quality_check.py
+  - family: seo_multilingual
+    file: seo_multilingual/quality_check.py
+  - family: seo_performance_tracker
+    file: seo_performance_tracker/quality_check.py
+  - family: seo_video_optimizer
+    file: seo_video_optimizer/quality_check.py
+  verification_scripts:
+  - family: seo_keyword_researcher
+    file: seo_keyword_researcher/run_verification.py
+mvp_build_order:
+- seo_keyword_researcher
+- seo_article_writer
+- seo_production_line
+- ext_content_optimizer
+- ext_competitor_analysis
+deferred:
+- seo_content_strategist
+- seo_audience_researcher
+- seo_trend_scout
+- seo_cms_publisher
+- seo_content_refresher
+- seo_performance_tracker
+- seo_multilingual
+- seo_local_optimizer
+- seo_video_optimizer
+- seo_link_builder

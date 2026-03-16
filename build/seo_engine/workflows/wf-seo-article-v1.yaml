@@ -1,0 +1,17 @@
+workflow_template_id: wf-seo-article-v1
+workflow_key: article_path
+version: 1
+name: Article Path
+steps:
+- position: 0
+  node_template_id: node-keyword-research
+  is_final: false
+- position: 1
+  node_template_id: node-article-write
+  is_final: false
+- position: 2
+  node_template_id: node-content-optimize
+  is_final: false
+- position: 3
+  node_template_id: node-deliver
+  is_final: true

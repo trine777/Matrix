@@ -1,0 +1,21 @@
+cell_spec_id: cell-seo-internal-linking
+cell_key: cell-seo-internal-linking
+version: 1
+name: SEO 全流程生产线
+goal: extension
+input_schema:
+  type: object
+output_schema:
+  type: object
+skill_refs: []
+plan:
+  compile_mode: temporary_workshop_bridge
+  source_family: seo_production_line
+  source_dir: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine/seo_production_line
+  role: extension
+  notes: []
+retry_policy:
+  max_retries: 3
+exit_conditions:
+  mode: artifact_emitted
+quality_checks: []

@@ -1,0 +1,10 @@
+node_template_id: node-article-write
+node_key: node-article-write
+version: 1
+name: Article Write
+node_type: production
+main_cell_id: cell-seo-article-writer
+output_required_fields:
+- article_draft
+- final_output
+compile_role: trunk_organ

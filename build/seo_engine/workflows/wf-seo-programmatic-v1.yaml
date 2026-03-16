@@ -1,0 +1,14 @@
+workflow_template_id: wf-seo-programmatic-v1
+workflow_key: programmatic_path
+version: 1
+name: Programmatic Path
+steps:
+- position: 0
+  node_template_id: node-keyword-research
+  is_final: false
+- position: 1
+  node_template_id: node-programmatic-generate
+  is_final: false
+- position: 2
+  node_template_id: node-deliver
+  is_final: true

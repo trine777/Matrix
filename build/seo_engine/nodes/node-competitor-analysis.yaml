@@ -1,0 +1,10 @@
+node_template_id: node-competitor-analysis
+node_key: node-competitor-analysis
+version: 1
+name: Competitor Analysis
+node_type: production
+main_cell_id: cell-seo-competitor-analyzer
+output_required_fields:
+- competitor_insights
+- content_gap_report
+compile_role: analysis_organ

@@ -1,0 +1,11 @@
+node_template_id: node-keyword-research
+node_key: node-keyword-research
+version: 1
+name: Keyword Research
+node_type: production
+main_cell_id: cell-seo-keyword-researcher
+output_required_fields:
+- keyword_clusters
+- intent_map
+- writer_ready_input
+compile_role: trunk_organ

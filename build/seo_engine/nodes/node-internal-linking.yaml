@@ -1,0 +1,10 @@
+node_template_id: node-internal-linking
+node_key: node-internal-linking
+version: 1
+name: Internal Linking
+node_type: production
+main_cell_id: cell-seo-internal-linking
+output_required_fields:
+- internal_link_plan
+- optimized_output
+compile_role: extension

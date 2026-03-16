@@ -1,0 +1,9 @@
+node_template_id: node-content-optimize
+node_key: node-content-optimize
+version: 1
+name: Content Optimize
+node_type: production
+main_cell_id: cell-seo-content-optimizer
+output_required_fields:
+- optimized_output
+compile_role: extension
