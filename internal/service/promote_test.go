@@ -295,3 +295,51 @@ func TestRollback_TargetNotFound(t *testing.T) {
 		t.Fatal("expected error when rollback target does not exist")
 	}
 }
+
+func TestRollback_RejectsCrossBundleTarget(t *testing.T) {
+	store := newMockPromoteStore()
+	store.addRelease(ReleaseView{
+		ReleaseID: "rel-active", TargetEnv: "prod", BundleKey: "seo",
+		Status: "active", BundleID: "bundle-seo-2", BundleVersion: "2.0.0",
+	})
+	// Target belongs to a different bundle line.
+	store.addRelease(ReleaseView{
+		ReleaseID: "rel-other", TargetEnv: "prod", BundleKey: "chat",
+		Status: "superseded", BundleID: "bundle-chat-1", BundleVersion: "1.0.0",
+	})
+
+	svc := NewPromoteService(store)
+	_, err := svc.Rollback(context.Background(), RollbackReq{
+		TargetEnv:           "prod",
+		BundleKey:           "seo",
+		RollbackToReleaseID: "rel-other",
+		NewReleaseID:        "rel-rollback",
+	})
+	if err == nil {
+		t.Fatal("expected error when rollback target has different bundle_key")
+	}
+}
+
+func TestRollback_RejectsCrossEnvTarget(t *testing.T) {
+	store := newMockPromoteStore()
+	store.addRelease(ReleaseView{
+		ReleaseID: "rel-active", TargetEnv: "prod", BundleKey: "seo",
+		Status: "active", BundleID: "bundle-seo-2", BundleVersion: "2.0.0",
+	})
+	// Target belongs to staging, not prod.
+	store.addRelease(ReleaseView{
+		ReleaseID: "rel-staging-v1", TargetEnv: "staging", BundleKey: "seo",
+		Status: "superseded", BundleID: "bundle-seo-1", BundleVersion: "1.0.0",
+	})
+
+	svc := NewPromoteService(store)
+	_, err := svc.Rollback(context.Background(), RollbackReq{
+		TargetEnv:           "prod",
+		BundleKey:           "seo",
+		RollbackToReleaseID: "rel-staging-v1",
+		NewReleaseID:        "rel-rollback",
+	})
+	if err == nil {
+		t.Fatal("expected error when rollback target has different target_env")
+	}
+}

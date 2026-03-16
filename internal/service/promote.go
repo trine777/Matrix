@@ -118,6 +118,16 @@ func (s *PromoteService) Rollback(ctx context.Context, req RollbackReq) (*Rollba
 		return nil, fmt.Errorf("get rollback target: %w", err)
 	}
 
+	// Validate rollback target belongs to the same bundle line and environment.
+	if target.BundleKey != req.BundleKey {
+		return nil, fmt.Errorf("rollback target %s has bundle_key %q, expected %q",
+			req.RollbackToReleaseID, target.BundleKey, req.BundleKey)
+	}
+	if target.TargetEnv != req.TargetEnv {
+		return nil, fmt.Errorf("rollback target %s has target_env %q, expected %q",
+			req.RollbackToReleaseID, target.TargetEnv, req.TargetEnv)
+	}
+
 	// Find the current active release.
 	active, err := s.store.GetActiveRelease(ctx, req.TargetEnv, req.BundleKey)
 	if err != nil {

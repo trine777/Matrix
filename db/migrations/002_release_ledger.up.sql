@@ -55,6 +55,12 @@ CREATE TABLE releases (
 CREATE INDEX idx_releases_env_status ON releases (target_env, status);
 CREATE INDEX idx_releases_bundle_key ON releases (bundle_key);
 
+-- At most one active release per (target_env, bundle_key).
+-- Enforced at DB level to prevent concurrent promote/rollback races.
+CREATE UNIQUE INDEX uq_releases_one_active_per_env_bundle
+    ON releases (target_env, bundle_key)
+    WHERE status = 'active';
+
 CREATE TABLE publish_results (
     publish_result_id   TEXT            PRIMARY KEY,
     release_id          TEXT            NOT NULL REFERENCES releases(release_id),
