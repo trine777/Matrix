@@ -1,0 +1,1431 @@
+package service
+
+import (
+	"context"
+	crand "crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+
+	"github.com/windborneos/matrix/internal/engine"
+)
+
+// Domain errors specific to Plugin API.
+var (
+	ErrUnauthorized    = errors.New("unauthorized")
+	ErrForbidden       = errors.New("forbidden")
+	ErrGone            = errors.New("gone")
+	ErrConflict        = errors.New("conflict")
+	ErrIdempotencyHit  = errors.New("idempotency hit")
+	ErrIdempotencyMiss = errors.New("idempotency conflict")
+)
+
+// ContextFetchResult represents the outcome of a context fetch operation.
+type ContextFetchResult struct {
+	Status string // "success", "soft_failure", "hard_failure"
+	Reason string // empty on success
+}
+
+// ResumeFailedError is returned when resume-instance fails due to context fetch.
+// The HTTP handler maps this to 409 with a structured body.
+type ResumeFailedError struct {
+	InstanceStatus string // "blocked" (soft) or "failed" (hard)
+	Reason         string
+}
+
+func (e *ResumeFailedError) Error() string {
+	return fmt.Sprintf("resume %s: %s", e.InstanceStatus, e.Reason)
+}
+
+// PluginStore abstracts persistence for the Plugin API service layer.
+type PluginStore interface {
+	// Auth — static credential check.
+	VerifyAgent(ctx context.Context, agentID, roomDefID, credentials string) error
+	// Auth — two-stage closure: request-plugin registers, enter-room/resume checks.
+	RegisterVerifiedAgent(ctx context.Context, agentID, roomDefID string) error
+	IsAgentVerified(ctx context.Context, agentID, roomDefID string) (bool, error)
+
+	// Context fetch — returns success/soft_failure/hard_failure.
+	FetchNodeContext(ctx context.Context, instanceID, nodeID string) (*ContextFetchResult, error)
+
+	// Lookups — return ErrNotFound when missing.
+	GetRoomDefinition(ctx context.Context, id string) (*RoomDefInfo, error)
+	GetTask(ctx context.Context, taskID string) (*TaskInfo, error)
+	GetInstance(ctx context.Context, instanceID string) (*InstanceInfo, error)
+	GetActiveSeat(ctx context.Context, instanceID string) (*SeatInfo, error)
+	GetSeat(ctx context.Context, seatID string) (*SeatInfo, error)
+	GetWorkflowSteps(ctx context.Context, workflowTemplateID string) ([]WorkflowStep, error)
+	GetNodeTemplate(ctx context.Context, nodeTemplateID string) (*NodeInfo, error)
+	GetCellSpec(ctx context.Context, cellID string) (*CellInfo, error)
+	GetLatestArtifact(ctx context.Context, instanceID, nodeID string) (*ArtifactInfo, error)
+	HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error)
+	MaxRevision(ctx context.Context, taskID string) (int, error)
+
+	// Idempotency
+	CheckIdempotency(ctx context.Context, key, bodyHash string) (*IdempotencyHit, error)
+	RecordIdempotency(ctx context.Context, key, endpoint, bodyHash string, response json.RawMessage, statusCode int) error
+
+	// Transactional writes
+	EnterRoom(ctx context.Context, p EnterRoomParams) (*EnterRoomResult, error)
+	CreateArtifact(ctx context.Context, p CreateArtifactParams) (*ArtifactResult, error)
+	PersistFinishNode(ctx context.Context, p FinishNodePersist) error
+	ResumeInstance(ctx context.Context, p ResumeParams) (*ResumeResult, error)
+	ForceReleaseSeat(ctx context.Context, p ForceReleaseParams) error
+	RenewHeartbeat(ctx context.Context, seatID, agentID string, leaseGen int) (*HeartbeatResult, error)
+	RecoverHeartbeat(ctx context.Context, seatID, agentID string, leaseGen int) (*HeartbeatResult, error)
+}
+
+// --- Info types (service-layer DTOs, decoupled from pgstore) ---
+
+type RoomDefInfo struct {
+	RoomDefinitionID  string
+	RoomKey           string
+	Status            string
+	AcceptedTaskTypes []string
+	WorkflowPaths     json.RawMessage
+	SeatPolicy        json.RawMessage
+	InstancePolicy    json.RawMessage
+	ReviewPolicy      json.RawMessage
+	DispatchRules     json.RawMessage
+	InputSchema       json.RawMessage
+	OutputSchema      json.RawMessage
+}
+
+type TaskInfo struct {
+	TaskID                  string
+	TaskType                string
+	RequesterID             string
+	Status                  string
+	MatchedRoomDefinitionID string
+	InputPayload            json.RawMessage
+	CurrentRevision         int
+	IntentHint              string
+}
+
+type InstanceInfo struct {
+	InstanceID       string
+	RoomDefinitionID string
+	TaskID           string
+	Revision         int
+	WorkflowPath     string
+	CurrentNode      string
+	CompletedNodes   []string
+	RetryCount       int
+	Status           string
+	Resumable        bool
+}
+
+type SeatInfo struct {
+	SeatID          string
+	InstanceID      string
+	AgentID         string
+	Status          string
+	LeaseGeneration int
+	TTL             int
+	GracePeriod     int
+}
+
+type NodeInfo struct {
+	NodeTemplateID       string
+	Name                 string
+	NodeType             string
+	MainCellID           string
+	FallbackCellID       string
+	OutputRequiredFields []string
+}
+
+type CellInfo struct {
+	CellSpecID     string
+	Goal           string
+	InputSchema    json.RawMessage
+	OutputSchema   json.RawMessage
+	SkillRefs      []string
+	Plan           json.RawMessage
+	RetryPolicy    json.RawMessage
+	ExitConditions json.RawMessage
+	QualityChecks  json.RawMessage
+}
+
+type ArtifactInfo struct {
+	ArtifactID       string
+	InstanceID       string
+	NodeID           string
+	ArtifactType     string
+	ArtifactRevision int
+	Content          json.RawMessage
+	ContentHash      string
+}
+
+type WorkflowStep struct {
+	Position       int
+	NodeTemplateID string
+	IsFinal        bool
+}
+
+type IdempotencyHit struct {
+	Response   json.RawMessage
+	StatusCode int
+}
+
+// --- Params / Results ---
+
+type EnterRoomParams struct {
+	InstanceID       string
+	RoomDefinitionID string
+	TaskID           string
+	RequesterID      string
+	AgentID          string
+	Revision         int
+	WorkflowPath     string
+	FirstNode        string
+	PathResolution   json.RawMessage
+	SeatID           string
+	SeatTTL          int
+	SeatGracePeriod  int
+}
+
+type EnterRoomResult struct {
+	InstanceID      string
+	SeatID          string
+	LeaseGeneration int
+}
+
+type CreateArtifactParams struct {
+	ArtifactID       string
+	InstanceID       string
+	NodeID           string
+	ArtifactType     string
+	ArtifactRevision int
+	Content          json.RawMessage
+	ContentHash      string
+	AgentID          string
+	TaskID           string
+}
+
+type ArtifactResult struct {
+	ArtifactID       string
+	ArtifactRevision int
+	ContentHash      string
+}
+
+type FinishNodePersist struct {
+	Branch     string // "advance", "complete_review", "complete_auto", "retry", "retry_blocked", "retry_failed", "fail"
+	InstanceID string
+	TaskID     string
+	SeatID     string
+
+	// advance
+	NextNode       string
+	CompletedNodes []string
+
+	// complete_review / complete_auto
+	HumanReviewRequired bool
+	ReviewRecordID      string // for auto-approve
+
+	// retry / retry_blocked / retry_failed
+	RetryCount    int
+	BlockedReason string // retry_blocked: reason for context fetch soft failure
+
+	// fail / retry_failed
+	FailureReasons []string
+
+	// common
+	GateResult json.RawMessage
+}
+
+type ResumeParams struct {
+	Branch      string // "success", "soft_failure", "hard_failure"
+	InstanceID  string
+	AgentID     string
+	SeatID      string
+	SeatTTL     int
+	GracePeriod int
+	TaskID      string
+	FailureReason string // for soft/hard failure
+}
+
+type ResumeResult struct {
+	SeatID          string
+	LeaseGeneration int
+}
+
+type ForceReleaseParams struct {
+	InstanceID    string
+	SeatID        string
+	AdminOverride bool
+}
+
+type HeartbeatResult struct {
+	TTLRemaining    int
+	LeaseGeneration int
+}
+
+// --- Request / Response types for HTTP layer ---
+
+type RequestPluginReq struct {
+	RoomDefinitionID string `json:"room_definition_id"`
+	AgentID          string `json:"agent_id"`
+	Credentials      string `json:"credentials"`
+}
+
+type RequestPluginResp struct {
+	Verified         bool            `json:"verified"`
+	AgentID          string          `json:"agent_id"`
+	RoomDefinitionID string          `json:"room_definition_id"`
+	RoomManual       json.RawMessage `json:"room_manual,omitempty"`
+}
+
+type EnterRoomReq struct {
+	RoomDefinitionID    string `json:"room_definition_id"`
+	TaskID              string `json:"task_id"`
+	AgentID             string `json:"agent_id"`
+	EnterRoomRequestID  string `json:"enter_room_request_id"`
+	IntentHint          string `json:"intent_hint,omitempty"`
+	PathHint            string `json:"path_hint,omitempty"`
+}
+
+type EnterRoomResp struct {
+	InstanceID       string          `json:"instance_id"`
+	TaskID           string          `json:"task_id"`
+	RoomDefinitionID string          `json:"room_definition_id"`
+	WorkflowPath     string          `json:"workflow_path"`
+	SeatID           string          `json:"seat_id"`
+	LeaseGeneration  int             `json:"lease_generation"`
+	PathResolution   json.RawMessage `json:"path_resolution"`
+	Contract         *TaskContract   `json:"contract"`
+}
+
+type SubmitArtifactReq struct {
+	InstanceID      string          `json:"instance_id"`
+	NodeID          string          `json:"node_id"`
+	ArtifactType    string          `json:"artifact_type"`
+	Content         json.RawMessage `json:"content"`
+	SubmitRequestID string          `json:"submit_request_id"`
+}
+
+type SubmitArtifactResp struct {
+	ArtifactID       string `json:"artifact_id"`
+	ArtifactRevision int    `json:"artifact_revision"`
+	ContentHash      string `json:"content_hash"`
+	InstanceID       string `json:"instance_id"`
+	TaskID           string `json:"task_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+}
+
+type FinishNodeReq struct {
+	InstanceID      string `json:"instance_id"`
+	FinishRequestID string `json:"finish_request_id"`
+}
+
+type FinishNodeResp struct {
+	Result           string          `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
+	InstanceID       string          `json:"instance_id"`
+	TaskID           string          `json:"task_id"`
+	RoomDefinitionID string          `json:"room_definition_id"`
+	NextContract     *TaskContract   `json:"next_contract,omitempty"`
+	RetryCount       int             `json:"retry_count,omitempty"`
+	MaxRetries       int             `json:"max_retries,omitempty"`
+	FailureReasons   []string        `json:"failure_reasons,omitempty"`
+	ReviewInfo       json.RawMessage `json:"review_info,omitempty"`
+	BlockedReason    string          `json:"blocked_reason,omitempty"`
+}
+
+type HeartbeatReq struct {
+	InstanceID      string `json:"instance_id"`
+	SeatID          string `json:"seat_id"`
+	LeaseGeneration int    `json:"lease_generation"`
+}
+
+type HeartbeatResp struct {
+	Renewed         bool   `json:"renewed"`
+	TTLRemaining    int    `json:"ttl_remaining"`
+	LeaseGeneration int    `json:"lease_generation"`
+	InstanceID      string `json:"instance_id"`
+}
+
+type ResumeInstanceReq struct {
+	InstanceID      string `json:"instance_id"`
+	AgentID         string `json:"agent_id"`
+	ResumeRequestID string `json:"resume_request_id"`
+}
+
+type ResumeInstanceResp struct {
+	InstanceID       string        `json:"instance_id"`
+	TaskID           string        `json:"task_id"`
+	RoomDefinitionID string        `json:"room_definition_id"`
+	SeatID           string        `json:"seat_id"`
+	LeaseGeneration  int           `json:"lease_generation"`
+	Contract         *TaskContract `json:"contract"`
+}
+
+type ForceReleaseSeatReq struct {
+	InstanceID    string `json:"instance_id"`
+	SeatID        string `json:"seat_id"`
+	AdminOverride bool   `json:"admin_override"`
+}
+
+type ForceReleaseSeatResp struct {
+	Released         bool   `json:"released"`
+	InstanceID       string `json:"instance_id"`
+	TaskID           string `json:"task_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+}
+
+// TaskContract is the runtime contract given to an agent for a node.
+type TaskContract struct {
+	TaskID           string              `json:"task_id"`
+	InstanceID       string              `json:"instance_id"`
+	RoomDefinitionID string              `json:"room_definition_id"`
+	CurrentNode      TaskContractNode    `json:"current_node"`
+	Cell             TaskContractCell    `json:"cell"`
+	Input            TaskContractInput   `json:"input"`
+	Constraints      TaskContractConstr  `json:"constraints"`
+	Runtime          TaskContractRuntime `json:"runtime"`
+}
+
+type TaskContractNode struct {
+	NodeID   string `json:"node_id"`
+	NodeType string `json:"node_type"`
+	Position int    `json:"position"`
+	IsFinal  bool   `json:"is_final"`
+}
+
+type TaskContractCell struct {
+	CellID         string          `json:"cell_id"`
+	Goal           string          `json:"goal"`
+	InputSchema    json.RawMessage `json:"input_schema"`
+	OutputSchema   json.RawMessage `json:"output_schema"`
+	SkillRefs      []string        `json:"skill_refs"`
+	Plan           json.RawMessage `json:"plan"`
+	RetryPolicy    json.RawMessage `json:"retry_policy"`
+	ExitConditions json.RawMessage `json:"exit_conditions"`
+	QualityChecks  json.RawMessage `json:"quality_checks,omitempty"`
+}
+
+type TaskContractInput struct {
+	TaskInput         json.RawMessage `json:"task_input"`
+	UpstreamArtifacts json.RawMessage `json:"upstream_artifacts,omitempty"`
+}
+
+type TaskContractConstr struct {
+	OutputRequiredFields []string `json:"output_required_fields"`
+	MaxRetries           int      `json:"max_retries"`
+}
+
+type TaskContractRuntime struct {
+	CurrentRetry     int    `json:"current_retry"`
+	ArtifactRevision int    `json:"artifact_revision"`
+	WorkflowPath     string `json:"workflow_path"`
+}
+
+// --- PluginService ---
+
+type PluginService struct {
+	store           PluginStore
+	defaultSeatTTL  int
+	defaultSeatGrace int
+}
+
+func NewPluginService(store PluginStore) *PluginService {
+	return &PluginService{store: store, defaultSeatTTL: 300, defaultSeatGrace: 30}
+}
+
+// SetSeatDefaults overrides the system-wide fallback values used when a
+// Room's seat_policy does not specify ttl or grace_period.
+func (s *PluginService) SetSeatDefaults(ttl, gracePeriod int) {
+	if ttl > 0 {
+		s.defaultSeatTTL = ttl
+	}
+	if gracePeriod > 0 {
+		s.defaultSeatGrace = gracePeriod
+	}
+}
+
+// --- Helpers ---
+
+func hashBody(data []byte) string {
+	h := sha256.Sum256(data)
+	return hex.EncodeToString(h[:])
+}
+
+func generateID(prefix string) string {
+	b := make([]byte, 12)
+	_, _ = crand.Read(b)
+	return prefix + hex.EncodeToString(b)
+}
+
+func parseRetryPolicy(raw json.RawMessage) int {
+	var rp struct {
+		MaxRetries int `json:"max_retries"`
+	}
+	if json.Unmarshal(raw, &rp) == nil && rp.MaxRetries > 0 {
+		return rp.MaxRetries
+	}
+	return 3 // default
+}
+
+func (s *PluginService) parseSeatPolicy(raw json.RawMessage) (ttl, gracePeriod int) {
+	var sp struct {
+		TTL         int `json:"ttl"`
+		GracePeriod int `json:"grace_period"`
+	}
+	_ = json.Unmarshal(raw, &sp)
+	ttl = sp.TTL
+	if ttl <= 0 {
+		ttl = s.defaultSeatTTL
+	}
+	gracePeriod = sp.GracePeriod
+	if gracePeriod <= 0 {
+		gracePeriod = s.defaultSeatGrace
+	}
+	return
+}
+
+func parseInstancePolicy(raw json.RawMessage) bool {
+	var ip struct {
+		HumanReviewRequired bool `json:"human_review_required"`
+	}
+	_ = json.Unmarshal(raw, &ip)
+	return ip.HumanReviewRequired
+}
+
+// runQualityGate performs structural validation (field_check on output_required_fields).
+func runQualityGate(artifact *ArtifactInfo, requiredFields []string) (passed bool, reasons []string) {
+	if artifact == nil {
+		return false, []string{"no artifact submitted"}
+	}
+	if len(requiredFields) == 0 {
+		return true, nil
+	}
+
+	var content map[string]json.RawMessage
+	if err := json.Unmarshal(artifact.Content, &content); err != nil {
+		return false, []string{"artifact content is not a JSON object"}
+	}
+
+	for _, field := range requiredFields {
+		if _, ok := content[field]; !ok {
+			reasons = append(reasons, fmt.Sprintf("missing required field: %s", field))
+		}
+	}
+
+	return len(reasons) == 0, reasons
+}
+
+// --- 1. request-plugin ---
+
+func (s *PluginService) RequestPlugin(ctx context.Context, req RequestPluginReq) (*RequestPluginResp, error) {
+	if req.RoomDefinitionID == "" {
+		return nil, validationErr("room_definition_id", "required")
+	}
+	if req.AgentID == "" {
+		return nil, validationErr("agent_id", "required")
+	}
+	if req.Credentials == "" {
+		return nil, validationErr("credentials", "required")
+	}
+
+	// Check room exists.
+	room, err := s.store.GetRoomDefinition(ctx, req.RoomDefinitionID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if room.Status == "archived" || room.Status == "deprecated" {
+		return nil, ErrGone
+	}
+
+	// Verify credentials against static auth registry.
+	if err := s.store.VerifyAgent(ctx, req.AgentID, req.RoomDefinitionID, req.Credentials); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrUnauthorized
+		}
+		return nil, err
+	}
+
+	// Register in verified_agents cache (two-stage closure).
+	if err := s.store.RegisterVerifiedAgent(ctx, req.AgentID, req.RoomDefinitionID); err != nil {
+		return nil, err
+	}
+
+	return &RequestPluginResp{
+		Verified:         true,
+		AgentID:          req.AgentID,
+		RoomDefinitionID: req.RoomDefinitionID,
+	}, nil
+}
+
+// --- 2. enter-room ---
+
+func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*EnterRoomResp, error) {
+	if req.RoomDefinitionID == "" {
+		return nil, validationErr("room_definition_id", "required")
+	}
+	if req.TaskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	if req.AgentID == "" {
+		return nil, validationErr("agent_id", "required")
+	}
+	if req.EnterRoomRequestID == "" {
+		return nil, validationErr("enter_room_request_id", "required")
+	}
+
+	// Idempotency check.
+	bodyBytes, _ := json.Marshal(req)
+	bh := hashBody(bodyBytes)
+	if hit, err := s.store.CheckIdempotency(ctx, req.EnterRoomRequestID, bh); err != nil {
+		if errors.Is(err, ErrIdempotencyMiss) {
+			return nil, &ValidationError{Field: "enter_room_request_id", Message: "idempotency conflict: same key, different body"}
+		}
+		return nil, err
+	} else if hit != nil {
+		var resp EnterRoomResp
+		_ = json.Unmarshal(hit.Response, &resp)
+		return &resp, nil
+	}
+
+	// Step 1: Auth check — agent must have called request-plugin first.
+	verified, err := s.store.IsAgentVerified(ctx, req.AgentID, req.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	if !verified {
+		return nil, ErrForbidden
+	}
+
+	// Step 2: Task state guard.
+	task, err := s.store.GetTask(ctx, req.TaskID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if task.Status != "accepted" && task.Status != "assigned" {
+		return nil, ErrConflict
+	}
+	if task.MatchedRoomDefinitionID != "" && task.MatchedRoomDefinitionID != req.RoomDefinitionID {
+		return nil, &ValidationError{Field: "room_definition_id", Message: "does not match task's matched_room_definition_id"}
+	}
+
+	// Room check.
+	room, err := s.store.GetRoomDefinition(ctx, req.RoomDefinitionID)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if room.Status == "archived" || room.Status == "deprecated" {
+		return nil, ErrGone
+	}
+
+	// Step 3: Determine revision.
+	maxRev, err := s.store.MaxRevision(ctx, req.TaskID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	revision := maxRev + 1
+
+	// Step 6: Path dispatch (v1 simplified: first workflow path).
+	var pathRefs []struct {
+		WorkflowTemplateID string `json:"workflow_template_id"`
+	}
+	if err := json.Unmarshal(room.WorkflowPaths, &pathRefs); err != nil || len(pathRefs) == 0 {
+		return nil, &ValidationError{Field: "workflow_paths", Message: "no workflow paths configured"}
+	}
+
+	selectedPath := pathRefs[0].WorkflowTemplateID
+	if req.PathHint != "" {
+		for _, p := range pathRefs {
+			if p.WorkflowTemplateID == req.PathHint {
+				selectedPath = p.WorkflowTemplateID
+				break
+			}
+		}
+	}
+
+	candidatePaths := make([]string, len(pathRefs))
+	for i, p := range pathRefs {
+		candidatePaths[i] = p.WorkflowTemplateID
+	}
+
+	pathResolution, _ := json.Marshal(map[string]any{
+		"selected_path":    selectedPath,
+		"candidate_paths":  candidatePaths,
+		"selection_reason": "first_match",
+		"hint_used":        req.PathHint != "" && selectedPath == req.PathHint,
+	})
+
+	// Resolve first node from workflow steps.
+	steps, err := s.store.GetWorkflowSteps(ctx, selectedPath)
+	if err != nil {
+		return nil, fmt.Errorf("get workflow steps: %w", err)
+	}
+	if len(steps) == 0 {
+		return nil, &ValidationError{Field: "workflow_paths", Message: "workflow has no steps"}
+	}
+	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
+	firstNode := steps[0].NodeTemplateID
+
+	// Seat policy.
+	seatTTL, seatGrace := s.parseSeatPolicy(room.SeatPolicy)
+
+	instanceID := generateID("inst-")
+	seatID := generateID("seat-")
+
+	// Transactional: create instance + seat + transition task.
+	result, err := s.store.EnterRoom(ctx, EnterRoomParams{
+		InstanceID:       instanceID,
+		RoomDefinitionID: req.RoomDefinitionID,
+		TaskID:           req.TaskID,
+		RequesterID:      task.RequesterID,
+		AgentID:          req.AgentID,
+		Revision:         revision,
+		WorkflowPath:     selectedPath,
+		FirstNode:        firstNode,
+		PathResolution:   pathResolution,
+		SeatID:           seatID,
+		SeatTTL:          seatTTL,
+		SeatGracePeriod:  seatGrace,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Generate TaskContract for first node.
+	contract, err := s.buildContract(ctx, result.InstanceID, req.TaskID, req.RoomDefinitionID,
+		firstNode, selectedPath, steps, 0, task.InputPayload)
+	if err != nil {
+		return nil, fmt.Errorf("build contract: %w", err)
+	}
+
+	resp := &EnterRoomResp{
+		InstanceID:       result.InstanceID,
+		TaskID:           req.TaskID,
+		RoomDefinitionID: req.RoomDefinitionID,
+		WorkflowPath:     selectedPath,
+		SeatID:           result.SeatID,
+		LeaseGeneration:  result.LeaseGeneration,
+		PathResolution:   pathResolution,
+		Contract:         contract,
+	}
+
+	// Record idempotency.
+	respJSON, _ := json.Marshal(resp)
+	_ = s.store.RecordIdempotency(ctx, req.EnterRoomRequestID, "enter-room", bh, respJSON, 200)
+
+	return resp, nil
+}
+
+// --- 3. get-contract ---
+
+func (s *PluginService) GetContract(ctx context.Context, instanceID string) (*TaskContract, error) {
+	if instanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+
+	inst, err := s.store.GetInstance(ctx, instanceID)
+	if err != nil {
+		return nil, err
+	}
+
+	if inst.Status != "running" && inst.Status != "retrying" {
+		return nil, ErrConflict
+	}
+
+	// Resolve workflow steps.
+	steps, err := s.store.GetWorkflowSteps(ctx, inst.WorkflowPath)
+	if err != nil {
+		return nil, err
+	}
+
+	task, err := s.store.GetTask(ctx, inst.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	return s.buildContract(ctx, instanceID, inst.TaskID, inst.RoomDefinitionID,
+		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload)
+}
+
+// --- 4. submit-artifact ---
+
+func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactReq) (*SubmitArtifactResp, error) {
+	if req.InstanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+	if req.NodeID == "" {
+		return nil, validationErr("node_id", "required")
+	}
+	if req.ArtifactType == "" {
+		return nil, validationErr("artifact_type", "required")
+	}
+	if len(req.Content) == 0 {
+		return nil, validationErr("content", "required")
+	}
+	if req.SubmitRequestID == "" {
+		return nil, validationErr("submit_request_id", "required")
+	}
+
+	// Idempotency check.
+	bodyBytes, _ := json.Marshal(req)
+	bh := hashBody(bodyBytes)
+	if hit, err := s.store.CheckIdempotency(ctx, req.SubmitRequestID, bh); err != nil {
+		if errors.Is(err, ErrIdempotencyMiss) {
+			return nil, &ValidationError{Field: "submit_request_id", Message: "idempotency conflict: same key, different body"}
+		}
+		return nil, err
+	} else if hit != nil {
+		var resp SubmitArtifactResp
+		_ = json.Unmarshal(hit.Response, &resp)
+		return &resp, nil
+	}
+
+	// Preconditions.
+	inst, err := s.store.GetInstance(ctx, req.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Status != "running" {
+		return nil, ErrConflict
+	}
+	if inst.CurrentNode != req.NodeID {
+		return nil, &ValidationError{Field: "node_id", Message: fmt.Sprintf("expected %s, got %s", inst.CurrentNode, req.NodeID)}
+	}
+
+	// Compute content hash and artifact revision.
+	contentHash := hashBody(req.Content)
+
+	// Get current max revision for this node.
+	latestArt, _ := s.store.GetLatestArtifact(ctx, req.InstanceID, req.NodeID)
+	nextRev := 1
+	if latestArt != nil {
+		nextRev = latestArt.ArtifactRevision + 1
+	}
+
+	artifactID := generateID("art-")
+	task, err := s.store.GetTask(ctx, inst.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	result, err := s.store.CreateArtifact(ctx, CreateArtifactParams{
+		ArtifactID:       artifactID,
+		InstanceID:       req.InstanceID,
+		NodeID:           req.NodeID,
+		ArtifactType:     req.ArtifactType,
+		ArtifactRevision: nextRev,
+		Content:          req.Content,
+		ContentHash:      contentHash,
+		AgentID:          "", // TODO: from auth context
+		TaskID:           inst.TaskID,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	resp := &SubmitArtifactResp{
+		ArtifactID:       result.ArtifactID,
+		ArtifactRevision: result.ArtifactRevision,
+		ContentHash:      result.ContentHash,
+		InstanceID:       req.InstanceID,
+		TaskID:           inst.TaskID,
+		RoomDefinitionID: task.MatchedRoomDefinitionID,
+	}
+
+	// Record idempotency.
+	respJSON, _ := json.Marshal(resp)
+	_ = s.store.RecordIdempotency(ctx, req.SubmitRequestID, "submit-artifact", bh, respJSON, 200)
+
+	return resp, nil
+}
+
+// --- 5. finish-node ---
+
+func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*FinishNodeResp, error) {
+	if req.InstanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+	if req.FinishRequestID == "" {
+		return nil, validationErr("finish_request_id", "required")
+	}
+
+	// Idempotency.
+	bodyBytes, _ := json.Marshal(req)
+	bh := hashBody(bodyBytes)
+	if hit, err := s.store.CheckIdempotency(ctx, req.FinishRequestID, bh); err != nil {
+		if errors.Is(err, ErrIdempotencyMiss) {
+			return nil, &ValidationError{Field: "finish_request_id", Message: "idempotency conflict: same key, different body"}
+		}
+		return nil, err
+	} else if hit != nil {
+		var resp FinishNodeResp
+		_ = json.Unmarshal(hit.Response, &resp)
+		return &resp, nil
+	}
+
+	// Preconditions.
+	inst, err := s.store.GetInstance(ctx, req.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Status != "running" {
+		return nil, ErrConflict
+	}
+
+	// Must have an artifact.
+	hasArt, err := s.store.HasArtifact(ctx, req.InstanceID, inst.CurrentNode)
+	if err != nil {
+		return nil, err
+	}
+	if !hasArt {
+		return nil, &ValidationError{Field: "artifact", Message: "no artifact submitted for current node"}
+	}
+
+	task, err := s.store.GetTask(ctx, inst.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	room, err := s.store.GetRoomDefinition(ctx, inst.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Get node template for quality gate.
+	node, err := s.store.GetNodeTemplate(ctx, inst.CurrentNode)
+	if err != nil {
+		return nil, err
+	}
+
+	// Get cell for retry policy.
+	cell, err := s.store.GetCellSpec(ctx, node.MainCellID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Quality gate: structural validation.
+	artifact, err := s.store.GetLatestArtifact(ctx, req.InstanceID, inst.CurrentNode)
+	if err != nil {
+		return nil, err
+	}
+	gatePassed, gateReasons := runQualityGate(artifact, node.OutputRequiredFields)
+
+	// Resolve workflow steps for is_final check.
+	steps, err := s.store.GetWorkflowSteps(ctx, inst.WorkflowPath)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
+
+	var currentStep *WorkflowStep
+	var nextStep *WorkflowStep
+	for i := range steps {
+		if steps[i].NodeTemplateID == inst.CurrentNode {
+			currentStep = &steps[i]
+			if i+1 < len(steps) {
+				nextStep = &steps[i+1]
+			}
+			break
+		}
+	}
+	if currentStep == nil {
+		return nil, fmt.Errorf("current node %s not found in workflow steps", inst.CurrentNode)
+	}
+
+	maxRetries := parseRetryPolicy(cell.RetryPolicy)
+	humanReview := parseInstancePolicy(room.InstancePolicy)
+
+	// Get active seat for cascades.
+	seat, _ := s.store.GetActiveSeat(ctx, req.InstanceID)
+	seatID := ""
+	if seat != nil {
+		seatID = seat.SeatID
+	}
+
+	var resp *FinishNodeResp
+	gateResultJSON, _ := json.Marshal(map[string]any{
+		"passed":  gatePassed,
+		"reasons": gateReasons,
+	})
+
+	if gatePassed && !currentStep.IsFinal {
+		// BRANCH 4a: gate_passed + !is_final → advance to next node.
+		completedNodes := append(inst.CompletedNodes, inst.CurrentNode)
+		if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+			Branch:         "advance",
+			InstanceID:     req.InstanceID,
+			TaskID:         inst.TaskID,
+			SeatID:         seatID,
+			NextNode:       nextStep.NodeTemplateID,
+			CompletedNodes: completedNodes,
+			GateResult:     gateResultJSON,
+		}); err != nil {
+			return nil, err
+		}
+
+		contract, err := s.buildContract(ctx, req.InstanceID, inst.TaskID, inst.RoomDefinitionID,
+			nextStep.NodeTemplateID, inst.WorkflowPath, steps, 0, task.InputPayload)
+		if err != nil {
+			return nil, err
+		}
+
+		resp = &FinishNodeResp{
+			Result:           "next_node",
+			InstanceID:       req.InstanceID,
+			TaskID:           inst.TaskID,
+			RoomDefinitionID: inst.RoomDefinitionID,
+			NextContract:     contract,
+		}
+
+	} else if gatePassed && currentStep.IsFinal {
+		// BRANCH 4b: gate_passed + is_final → complete.
+		branch := "complete_review"
+		if !humanReview {
+			branch = "complete_auto"
+		}
+		reviewRecordID := ""
+		if !humanReview {
+			reviewRecordID = generateID("rev-")
+		}
+
+		if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+			Branch:              branch,
+			InstanceID:          req.InstanceID,
+			TaskID:              inst.TaskID,
+			SeatID:              seatID,
+			HumanReviewRequired: humanReview,
+			ReviewRecordID:      reviewRecordID,
+			GateResult:          gateResultJSON,
+		}); err != nil {
+			return nil, err
+		}
+
+		result := "approved"
+		if humanReview {
+			result = "pending_review"
+		}
+		resp = &FinishNodeResp{
+			Result:           result,
+			InstanceID:       req.InstanceID,
+			TaskID:           inst.TaskID,
+			RoomDefinitionID: inst.RoomDefinitionID,
+		}
+
+	} else if !gatePassed && inst.RetryCount < maxRetries {
+		// BRANCH 4c: gate_failed + retry available.
+		// R4 (running→retrying), then context_fetch determines sub-branch.
+		newRetryCount := inst.RetryCount + 1
+
+		cfResult, err := s.store.FetchNodeContext(ctx, req.InstanceID, inst.CurrentNode)
+		if err != nil {
+			return nil, err
+		}
+
+		switch cfResult.Status {
+		case "success":
+			// R4 + R10: retrying → running. Agent retries with new context.
+			if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+				Branch:         "retry",
+				InstanceID:     req.InstanceID,
+				TaskID:         inst.TaskID,
+				SeatID:         seatID,
+				RetryCount:     newRetryCount,
+				FailureReasons: gateReasons,
+				GateResult:     gateResultJSON,
+			}); err != nil {
+				return nil, err
+			}
+			resp = &FinishNodeResp{
+				Result:           "retry",
+				InstanceID:       req.InstanceID,
+				TaskID:           inst.TaskID,
+				RoomDefinitionID: inst.RoomDefinitionID,
+				RetryCount:       newRetryCount,
+				MaxRetries:       maxRetries,
+				FailureReasons:   gateReasons,
+			}
+
+		case "soft_failure":
+			// R4 + R14: retrying → blocked. Instance is resumable.
+			if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+				Branch:         "retry_blocked",
+				InstanceID:     req.InstanceID,
+				TaskID:         inst.TaskID,
+				SeatID:         seatID,
+				RetryCount:     newRetryCount,
+				FailureReasons: gateReasons,
+				BlockedReason:  cfResult.Reason,
+				GateResult:     gateResultJSON,
+			}); err != nil {
+				return nil, err
+			}
+			resp = &FinishNodeResp{
+				Result:           "blocked",
+				InstanceID:       req.InstanceID,
+				TaskID:           inst.TaskID,
+				RoomDefinitionID: inst.RoomDefinitionID,
+				RetryCount:       newRetryCount,
+				MaxRetries:       maxRetries,
+				FailureReasons:   gateReasons,
+				BlockedReason:    cfResult.Reason,
+			}
+
+		case "hard_failure":
+			// R4 + R15: retrying → failed. T6 + S9.
+			if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+				Branch:         "retry_failed",
+				InstanceID:     req.InstanceID,
+				TaskID:         inst.TaskID,
+				SeatID:         seatID,
+				FailureReasons: append(gateReasons, cfResult.Reason),
+				GateResult:     gateResultJSON,
+			}); err != nil {
+				return nil, err
+			}
+			resp = &FinishNodeResp{
+				Result:           "failed",
+				InstanceID:       req.InstanceID,
+				TaskID:           inst.TaskID,
+				RoomDefinitionID: inst.RoomDefinitionID,
+				FailureReasons:   append(gateReasons, cfResult.Reason),
+			}
+		}
+
+	} else {
+		// BRANCH 4d: gate_failed + no retries left → fail.
+		if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+			Branch:         "fail",
+			InstanceID:     req.InstanceID,
+			TaskID:         inst.TaskID,
+			SeatID:         seatID,
+			FailureReasons: gateReasons,
+			GateResult:     gateResultJSON,
+		}); err != nil {
+			return nil, err
+		}
+
+		resp = &FinishNodeResp{
+			Result:           "failed",
+			InstanceID:       req.InstanceID,
+			TaskID:           inst.TaskID,
+			RoomDefinitionID: inst.RoomDefinitionID,
+			FailureReasons:   gateReasons,
+		}
+	}
+
+	// Record idempotency.
+	respJSON, _ := json.Marshal(resp)
+	_ = s.store.RecordIdempotency(ctx, req.FinishRequestID, "finish-node", bh, respJSON, 200)
+
+	return resp, nil
+}
+
+// --- 6. heartbeat ---
+
+func (s *PluginService) Heartbeat(ctx context.Context, req HeartbeatReq) (*HeartbeatResp, error) {
+	if req.InstanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+	if req.SeatID == "" {
+		return nil, validationErr("seat_id", "required")
+	}
+
+	seat, err := s.store.GetSeat(ctx, req.SeatID)
+	if err != nil {
+		return nil, err
+	}
+
+	if seat.Status == "released" || seat.Status == "recycled" {
+		return nil, ErrConflict
+	}
+
+	if seat.LeaseGeneration != req.LeaseGeneration {
+		return nil, &ValidationError{Field: "lease_generation", Message: "stale lease_generation"}
+	}
+
+	var result *HeartbeatResult
+	if seat.Status == "occupied" {
+		result, err = s.store.RenewHeartbeat(ctx, req.SeatID, seat.AgentID, req.LeaseGeneration)
+	} else if seat.Status == "heartbeat_lost" {
+		result, err = s.store.RecoverHeartbeat(ctx, req.SeatID, seat.AgentID, req.LeaseGeneration)
+	} else {
+		return nil, ErrConflict
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	return &HeartbeatResp{
+		Renewed:         true,
+		TTLRemaining:    result.TTLRemaining,
+		LeaseGeneration: result.LeaseGeneration,
+		InstanceID:      req.InstanceID,
+	}, nil
+}
+
+// --- 7. resume-instance ---
+
+func (s *PluginService) ResumeInstance(ctx context.Context, req ResumeInstanceReq) (*ResumeInstanceResp, error) {
+	if req.InstanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+	if req.AgentID == "" {
+		return nil, validationErr("agent_id", "required")
+	}
+	if req.ResumeRequestID == "" {
+		return nil, validationErr("resume_request_id", "required")
+	}
+
+	// Idempotency.
+	bodyBytes, _ := json.Marshal(req)
+	bh := hashBody(bodyBytes)
+	if hit, err := s.store.CheckIdempotency(ctx, req.ResumeRequestID, bh); err != nil {
+		if errors.Is(err, ErrIdempotencyMiss) {
+			return nil, &ValidationError{Field: "resume_request_id", Message: "idempotency conflict: same key, different body"}
+		}
+		return nil, err
+	} else if hit != nil {
+		var resp ResumeInstanceResp
+		_ = json.Unmarshal(hit.Response, &resp)
+		return &resp, nil
+	}
+
+	// Preconditions.
+	inst, err := s.store.GetInstance(ctx, req.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Status != "blocked" {
+		return nil, ErrConflict
+	}
+	if !inst.Resumable {
+		return nil, ErrConflict
+	}
+
+	// Auth check — agent must have called request-plugin first.
+	verified, err := s.store.IsAgentVerified(ctx, req.AgentID, inst.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	if !verified {
+		return nil, ErrForbidden
+	}
+
+	room, err := s.store.GetRoomDefinition(ctx, inst.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	seatTTL, seatGrace := s.parseSeatPolicy(room.SeatPolicy)
+
+	seatID := generateID("seat-")
+
+	// Context fetch determines resume path.
+	cfResult, err := s.store.FetchNodeContext(ctx, req.InstanceID, inst.CurrentNode)
+	if err != nil {
+		return nil, err
+	}
+
+	params := ResumeParams{
+		Branch:      cfResult.Status,
+		InstanceID:  req.InstanceID,
+		AgentID:     req.AgentID,
+		SeatID:      seatID,
+		SeatTTL:     seatTTL,
+		GracePeriod: seatGrace,
+		TaskID:      inst.TaskID,
+		FailureReason: cfResult.Reason,
+	}
+
+	result, err := s.store.ResumeInstance(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+
+	switch cfResult.Status {
+	case "soft_failure":
+		// Seat created and released (S8). Instance stays blocked.
+		return nil, &ResumeFailedError{InstanceStatus: "blocked", Reason: cfResult.Reason}
+
+	case "hard_failure":
+		// R20 + T6 + S9. Instance and task failed.
+		return nil, &ResumeFailedError{InstanceStatus: "failed", Reason: cfResult.Reason}
+	}
+
+	// Success path: build contract.
+	steps, err := s.store.GetWorkflowSteps(ctx, inst.WorkflowPath)
+	if err != nil {
+		return nil, err
+	}
+	task, err := s.store.GetTask(ctx, inst.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	contract, err := s.buildContract(ctx, req.InstanceID, inst.TaskID, inst.RoomDefinitionID,
+		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload)
+	if err != nil {
+		return nil, err
+	}
+
+	resp := &ResumeInstanceResp{
+		InstanceID:       req.InstanceID,
+		TaskID:           inst.TaskID,
+		RoomDefinitionID: inst.RoomDefinitionID,
+		SeatID:           result.SeatID,
+		LeaseGeneration:  result.LeaseGeneration,
+		Contract:         contract,
+	}
+
+	respJSON, _ := json.Marshal(resp)
+	_ = s.store.RecordIdempotency(ctx, req.ResumeRequestID, "resume-instance", bh, respJSON, 200)
+
+	return resp, nil
+}
+
+// --- 8. force-release-seat ---
+
+func (s *PluginService) ForceReleaseSeat(ctx context.Context, req ForceReleaseSeatReq) (*ForceReleaseSeatResp, error) {
+	if req.InstanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+	if req.SeatID == "" {
+		return nil, validationErr("seat_id", "required")
+	}
+
+	seat, err := s.store.GetSeat(ctx, req.SeatID)
+	if err != nil {
+		return nil, err
+	}
+
+	if seat.Status == "released" || seat.Status == "recycled" {
+		return nil, ErrConflict
+	}
+
+	inst, err := s.store.GetInstance(ctx, req.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Guard: instance must be in terminal-ish state or admin_override.
+	if !req.AdminOverride {
+		allowed := map[string]bool{
+			"completed": true, "failed": true, "blocked": true, "archived": true,
+		}
+		if !allowed[inst.Status] {
+			return nil, ErrConflict
+		}
+	}
+
+	// Validate transition.
+	_, applyErr := engine.Apply(engine.SeatTransitions, seat.Status, engine.TriggerForceRelease, engine.GuardInput{
+		IsAdminOverride: req.AdminOverride,
+		InstanceStatus:  inst.Status,
+	})
+	if applyErr != nil {
+		return nil, ErrConflict
+	}
+
+	if err := s.store.ForceReleaseSeat(ctx, ForceReleaseParams{
+		InstanceID:    req.InstanceID,
+		SeatID:        req.SeatID,
+		AdminOverride: req.AdminOverride,
+	}); err != nil {
+		return nil, err
+	}
+
+	task, err := s.store.GetTask(ctx, inst.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &ForceReleaseSeatResp{
+		Released:         true,
+		InstanceID:       req.InstanceID,
+		TaskID:           inst.TaskID,
+		RoomDefinitionID: task.MatchedRoomDefinitionID,
+	}, nil
+}
+
+// --- TaskContract builder ---
+
+func (s *PluginService) buildContract(
+	ctx context.Context,
+	instanceID, taskID, roomDefID, currentNodeID, workflowPath string,
+	steps []WorkflowStep, retryCount int, taskInput json.RawMessage,
+) (*TaskContract, error) {
+	// Find current step.
+	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
+	var currentStep *WorkflowStep
+	for i := range steps {
+		if steps[i].NodeTemplateID == currentNodeID {
+			currentStep = &steps[i]
+			break
+		}
+	}
+	if currentStep == nil {
+		return nil, fmt.Errorf("node %s not in workflow", currentNodeID)
+	}
+
+	// Load node template.
+	node, err := s.store.GetNodeTemplate(ctx, currentNodeID)
+	if err != nil {
+		return nil, err
+	}
+
+	// Load cell spec.
+	cell, err := s.store.GetCellSpec(ctx, node.MainCellID)
+	if err != nil {
+		return nil, err
+	}
+
+	maxRetries := parseRetryPolicy(cell.RetryPolicy)
+
+	// Get artifact revision for current node.
+	artRev := 0
+	if art, _ := s.store.GetLatestArtifact(ctx, instanceID, currentNodeID); art != nil {
+		artRev = art.ArtifactRevision
+	}
+
+	return &TaskContract{
+		TaskID:           taskID,
+		InstanceID:       instanceID,
+		RoomDefinitionID: roomDefID,
+		CurrentNode: TaskContractNode{
+			NodeID:   currentNodeID,
+			NodeType: node.NodeType,
+			Position: currentStep.Position,
+			IsFinal:  currentStep.IsFinal,
+		},
+		Cell: TaskContractCell{
+			CellID:         cell.CellSpecID,
+			Goal:           cell.Goal,
+			InputSchema:    cell.InputSchema,
+			OutputSchema:   cell.OutputSchema,
+			SkillRefs:      cell.SkillRefs,
+			Plan:           cell.Plan,
+			RetryPolicy:    cell.RetryPolicy,
+			ExitConditions: cell.ExitConditions,
+			QualityChecks:  cell.QualityChecks,
+		},
+		Input: TaskContractInput{
+			TaskInput: taskInput,
+		},
+		Constraints: TaskContractConstr{
+			OutputRequiredFields: node.OutputRequiredFields,
+			MaxRetries:           maxRetries,
+		},
+		Runtime: TaskContractRuntime{
+			CurrentRetry:     retryCount,
+			ArtifactRevision: artRev,
+			WorkflowPath:     workflowPath,
+		},
+	}, nil
+}

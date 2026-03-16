@@ -1,16 +1,12 @@
-FROM python:3.11-slim
+FROM golang:1.25-alpine AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o /matrix-api ./cmd/matrix-api
 
-WORKDIR /app
-
-COPY pyproject.toml uv.lock ./
-RUN pip install uv && uv sync --frozen --no-dev
-
-COPY src/ src/
-COPY matrix_client.py .
-
-# data/ mounted as persistent volume in production
-ENV MATRIX_DATA_DIR=/data
-
-EXPOSE 8002
-
-CMD ["uv", "run", "uvicorn", "src.app:app", "--host", "0.0.0.0", "--port", "8002"]
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata
+COPY --from=build /matrix-api /usr/local/bin/matrix-api
+EXPOSE 8000
+ENTRYPOINT ["matrix-api"]

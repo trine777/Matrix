@@ -1,0 +1,214 @@
+package http
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/windborneos/matrix/internal/service"
+)
+
+type pluginHandler struct {
+	svc *service.PluginService
+}
+
+// RegisterPluginRoutes registers the 8 Plugin API endpoints.
+// If svc is nil, all endpoints return 501 Not Implemented.
+func RegisterPluginRoutes(mux *http.ServeMux, svc *service.PluginService) {
+	h := &pluginHandler{svc: svc}
+	mux.HandleFunc("POST /api/plugin/request-plugin", h.requestPlugin)
+	mux.HandleFunc("POST /api/plugin/enter-room", h.enterRoom)
+	mux.HandleFunc("GET /api/plugin/contract/{instance_id}", h.getContract)
+	mux.HandleFunc("POST /api/plugin/submit-artifact", h.submitArtifact)
+	mux.HandleFunc("POST /api/plugin/finish-node", h.finishNode)
+	mux.HandleFunc("POST /api/plugin/heartbeat", h.heartbeat)
+	mux.HandleFunc("POST /api/plugin/resume-instance", h.resumeInstance)
+	mux.HandleFunc("POST /api/plugin/force-release-seat", h.forceReleaseSeat)
+}
+
+func (h *pluginHandler) requestPlugin(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.RequestPluginReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.RequestPlugin(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) enterRoom(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.EnterRoomReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.EnterRoom(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) getContract(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	instanceID := r.PathValue("instance_id")
+	if instanceID == "" {
+		writeError(w, http.StatusBadRequest, "instance_id required")
+		return
+	}
+	resp, err := h.svc.GetContract(r.Context(), instanceID)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) submitArtifact(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.SubmitArtifactReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.SubmitArtifact(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) finishNode(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.FinishNodeReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.FinishNode(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) heartbeat(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.HeartbeatReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.Heartbeat(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) resumeInstance(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.ResumeInstanceReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.ResumeInstance(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) forceReleaseSeat(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.ForceReleaseSeatReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.ForceReleaseSeat(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func writePluginError(w http.ResponseWriter, err error) {
+	var ve *service.ValidationError
+	if errors.As(err, &ve) {
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+		return
+	}
+	var rfe *service.ResumeFailedError
+	if errors.As(err, &rfe) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]string{
+			"status": rfe.InstanceStatus,
+			"reason": rfe.Reason,
+		})
+		return
+	}
+	if errors.Is(err, service.ErrAlreadyExists) {
+		writeError(w, http.StatusConflict, "already exists")
+		return
+	}
+	if errors.Is(err, service.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if errors.Is(err, service.ErrUnauthorized) {
+		writeError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	if errors.Is(err, service.ErrForbidden) {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if errors.Is(err, service.ErrGone) {
+		writeError(w, http.StatusGone, "resource archived or deprecated")
+		return
+	}
+	if errors.Is(err, service.ErrConflict) {
+		writeError(w, http.StatusConflict, "state conflict")
+		return
+	}
+	writeError(w, http.StatusInternalServerError, "internal error")
+}

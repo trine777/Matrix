@@ -1,0 +1,458 @@
+# ================================================================
+# Matrix System Specification
+# Single source of truth. Code, directory, logic derive from this.
+# ================================================================
+# notation:
+#   type!  = required
+#   type?  = optional
+#   [type] = array
+#   ->ent  = foreign key reference
+#   A | B  = enum
+# ================================================================
+
+# ── META ──────────────────────────────────────────────────────────
+
+meta:
+  axioms:
+    spiral:    absorb -> reduce -> generate | output_entropy < input_entropy
+    bootstrap: system = instance | product = tool | room_0.produces = room_definition
+    roles:     agent = all_roles within constraint_boundary
+
+  info_states: [void, raw, struct, eval, form]   # ordered, each node ascends
+
+  node_pattern:
+    absorb:   { from: context | upstream | external }
+    reduce:   { method: summarize | structure | formalize | verify | implement }
+    generate: { artifact: string, state_out: info_state }
+    invariant: state_out > state_in
+
+# ── ENTITIES ──────────────────────────────────────────────────────
+# each entity -> one data model class in src/models/
+
+entities:
+
+  skill:
+    skill_id: string!
+    name: string!
+    skill_type: execution | exploration           # v1: execution only
+    skeleton:
+      formula: string!                            # human-readable action chain
+      state_chain: [info_state]!
+      topology: linear | parallel | loop | compound
+      atoms: [{ atom_id, transform, method, object, input_state, output_state }]
+    expression:
+      templates: [{ atom_id, type: prompt|code|script|hybrid, content, parameters }]
+      style: { tone, format, language }
+    constraints:
+      input:  { required_facets, schema, from_upstream: bool }
+      output: { expected_facets, schema, artifact_type }
+      completion: { expected_final_state: info_state, rules: [{ type, target }] }
+      allowed_tools: [string]
+      allowed_scripts: [string]
+
+  node_template:
+    node_template_id: string!
+    name: string!
+    description: string!
+    node_type: alignment | production | validation | acceptance
+    skills:
+      main_skill_id: ->skill!
+      attached_skill_ids: [->skill]
+    input:
+      source: none | upstream | external
+      schema: { type, format, required_fields: [string], description }
+    output:
+      artifact_type: string!
+      artifact_role: draft | formal | validation_report | acceptance_report
+      format: string!
+      required_fields: [string]!
+      description: string!
+    allowed_scripts: [string]
+    allowed_context_tools: [string]
+    structural_validation_rules:
+      - { rule_id, type: schema_check | script_check | field_check | content_quality, target, description }
+    quality_gate:
+      machine_check_enabled: bool = false         # v1: always false
+      human_review_required: bool = false          # derived from workflow_step.is_final at runtime
+    retry_policy:
+      max_retries: int = 3
+      retry_on_validation_fail: bool = true
+
+  workflow_step:
+    step_id: string!
+    node_template_id: ->node_template!
+    position: int!                                # 1-based
+    is_final: bool!
+    input_binding:
+      source: none | external | upstream
+      upstream_step_id: ->workflow_step?
+    on_success: string!                           # next step_id | "complete"
+    on_validation_fail: "retry_current"
+    on_max_retries_exceeded: "abort"
+    on_human_reject: restart_workflow | abort      # only when is_final
+
+  workflow_definition:
+    workflow_id: string!
+    name: string!
+    steps: [->workflow_step]!                     # ordered by position
+
+  room:                                            # v2.1: RoomSpec (static) + RoomRun (derived)
+    # ── RoomSpec (stored as rooms/{room_id}/spec.json) ──
+    room_id: string!
+    name: string!
+    description: string?
+    auth_method: password                          # v1: password only
+    credentials_hash: string!
+    archived: bool = false
+    created_by: string?
+    created_at: timestamp!
+    # ── Bindings (stored as separate files in rooms/{room_id}/) ──
+    skill_bindings: [{ skill_id, role: main|validator|attached, enabled }]
+    node_bindings: [{ node_template_id, enabled }]
+    workflow_bindings: [{ workflow_id, is_default, disabled_steps }]
+    # ── Room state: derived, not stored ──
+    # derive_room_state(spec, store) → idle | active | paused | archived
+    # idle = no running task; active = has running task; archived = spec.archived=true
+    # ── v2 planned (not implemented) ──
+    # context: { public_docs, execution_records, retrospectives, rag_enabled }
+    # communication: { discussion_board, human_message_board }
+    # context_tools: [string]
+    # scripts: [string]
+
+  seat:
+    seat_id: string!
+    task_id: ->task!                               # v2.1: seat binds to task, not room
+    agent_id: string?
+    state: seat_state!
+
+  task:
+    task_id: string!
+    workflow_id: ->workflow_definition!
+    room_id: ->room!
+    current_step_index: int = 0                   # 0-based
+    state: task_state!
+    assigned_agent_id: string!
+    assigned_reviewer_id: string!
+    retry_count: int = 0                          # per-node, resets on advance/restart
+    artifact_revision: int = 1                    # per-task, ++ on reviewer reject+restart
+    max_revision_rounds: int = 3
+
+  plugin:                                         # v2.1: not persisted, work_manual generated on-the-fly
+    plugin_id: string!                            # = room_id (derived)
+    room_id: ->room!                              # 1:1
+    work_manual: object!                          # generated from RoomSpec + bindings at request-plugin time
+
+  artifact:
+    artifact_id: string!
+    task_id: ->task!
+    node_id: string!                              # = step_id
+    artifact_type: string!
+    content: any!
+    version: int!                                 # = task.artifact_revision at creation time
+    created_at: timestamp!
+    created_by: string!
+
+  final_artifact:
+    task_id: ->task!
+    selected_artifact_id: ->artifact!
+    confirmed_at: timestamp!
+    confirmed_by: string!
+
+  human_review:
+    task_id: ->task!
+    reviewer_id: string!
+    rounds:                                       # len <= task.max_revision_rounds
+      - round: int
+        artifact_revision: int
+        decision: approved | rejected | abandoned
+        feedback: string?                         # required when rejected
+        decided_at: timestamp
+    selected_artifact_id: ->artifact?
+    score: int?                                   # 1-5
+    comment: string?
+
+  log_entry:
+    timestamp: timestamp!
+    level: info | warn | error
+    node_id: string!
+    message: string!
+    data: any?
+
+  # runtime-generated, not persisted
+  task_contract:
+    # = merge(node_template, workflow_step, task_runtime)
+    task_id: string!
+    step_id: string!
+    node_template_id: string!
+    name: string!
+    description: string!
+    node_type: alignment | production | validation | acceptance
+    input:
+      source: none | external | upstream
+      schema: { type, format, required_fields, description }
+      refs: [{ ref_id, ref_type: submission_field|attachment|artifact|context_bundle, name }]
+      upstream_artifact_id: string?
+    output: { artifact_type, artifact_role, format, required_fields, description }
+    skills:                                        # resolved from node_template.skills IDs
+      main: skill?                                   # full skill object, not just ID
+      attached: [skill]
+    allowed_scripts: [string]
+    allowed_context_tools: [string]
+    structural_validation_rules: [{ rule_id, type, target, description }]
+    quality_gate:
+      structural_check_enabled: bool = true
+      machine_check_enabled: bool = false
+      human_review_required: bool                 # = workflow_step.is_final
+    flow_control:
+      on_success: string
+      on_validation_fail: string
+      on_reject: string?
+    runtime:
+      retry_count: int
+      max_retries: int
+      artifact_revision: int
+      max_revision_rounds: int
+    feedback:
+      rejection:                                  # present when restarted after reject
+        source: human | machine
+        summary: string
+        items: [{ code, message, severity: low|medium|high }]
+
+# ── STATE MACHINES ────────────────────────────────────────────────
+# each machine -> transition validation logic in src/engine/
+
+machines:
+
+  task_state:
+    initial: created
+    terminal: [closed]
+    states: [created, ready, running, rule_checking, pending_review, blocked, failed, success, closed]
+    transitions:
+      # from          -> to               on                  guard                                    effect
+      - [created,       ready,            input_loaded]
+      - [ready,         running,          start_node]
+      - [running,       rule_checking,    finish_node]
+      - [running,       blocked,          interrupted]
+      - [blocked,       ready,            recovered]
+      - [rule_checking, running,          mid_pass,           "!is_final",                             "advance_step; retry_count=0"]
+      - [rule_checking, running,          fail_retry,         "retry_count < max_retries",             "retry_count++"]
+      - [rule_checking, pending_review,   final_pass,         "is_final"]
+      - [rule_checking, failed,           fail_exhausted,     "retry_count >= max_retries",            "notify(requester,admin)"]
+      - [pending_review, success,         approve]
+      - [pending_review, running,         reject,             "artifact_revision < max_revision_rounds", "artifact_revision++; step_index=0; retry_count=0"]
+      - [pending_review, success,         force_select,       "artifact_revision >= max_revision_rounds", "select_best_artifact"]
+      - [pending_review, failed,          abandon]
+      - [failed,        closed,           finalize,           ,                                        "log_report"]
+      - [success,       closed,           finalize,           ,                                        "confirm_final_artifact; record_score"]
+
+  seat_state:
+    initial: unregistered
+    terminal: [rejected]
+    states: [unregistered, requesting, rejected, verified, plugin_loaded, running, blocked, finished, released]
+    transitions:
+      - [unregistered,  requesting,       request_plugin]
+      - [requesting,    rejected,         auth_failed]
+      - [requesting,    verified,         auth_passed]
+      - [verified,      plugin_loaded,    load_plugin]
+      - [plugin_loaded, running,          enter_room]
+      - [running,       blocked,          execution_blocked]
+      - [blocked,       running,          unblocked]
+      - [running,       finished,         task_completed]
+      - [finished,      running,          reject_restart]   # reviewer reject → agent re-executes
+      - [finished,      released,         release_seat]
+      - [released,      unregistered,     reset]
+
+  room_state:                                     # v2.1: derived, not stored
+    # derive_room_state(spec, store) — no transition table, computed from task states
+    states: [idle, active, paused, archived]
+    rules:
+      idle:     "no task in running/ready/rule_checking/pending_review"
+      active:   "exists task in running/ready/rule_checking/pending_review"
+      paused:   "exists room_run with status=paused"              # v2 planned
+      archived: "spec.archived = true"
+
+# ── API ───────────────────────────────────────────────────────────
+# each endpoint -> route handler in src/api/
+# format: [input] -> [output] | pre: | post: | validates:
+
+api:
+
+  admin:                                          # -> src/api/admin.py
+    register_skill:
+      in:  { skill }
+      out: { skill_id }
+
+    create_node_template:
+      in:  { node_template }
+      out: { node_template_id }
+      validates: [skill_ids exist in registry]
+
+    create_workflow:
+      in:  { workflow_definition }
+      out: { workflow_id }
+      validates: [node_template_ids exist, steps contiguous, last step is_final=true]
+
+    create_room:                                   # v2.1: also setup-room (expanded form)
+      in:  { name, workflow_id, password?, description? }
+      out: { room_id }
+      post: [RoomSpec created, bindings written]
+
+    create_task:
+      in:  { room_id, agent_id?, reviewer_id?, workflow_id?, input?, session_id? }
+      out: { task_id, state }
+      pre:  [room exists, not archived]
+      post: [task created, seat created per task]
+
+    setup_demo:
+      in:  {}
+      out: { room_id, task_id, workflow_id }
+
+  plugin:                                         # -> src/api/plugin.py
+    request_plugin:
+      in:  { room_id, credentials }
+      out: { plugin_id, work_manual } | { rejected, reason }
+      pre:  [room exists]
+      post_pass: [seat: unregistered->requesting->verified]
+      post_fail: [seat: unregistered->requesting->rejected]
+
+    enter_room:
+      in:  { room_id, agent_id? }
+      out: { room_id, seat_id, task_contract, node_list }
+      pre:  [seat.state in {verified, plugin_loaded}]
+      post: [seat: ->plugin_loaded->running, task: ready->running]
+
+    get_task_contract:
+      in:  { task_id }
+      out: { task_contract }
+      pre:  [task.state in {running, ready}]
+
+    get_input_ref:
+      in:  { task_id, ref_id }
+      out: { ref_id, ref_type, content }
+      validates: [ref_id in task_contract.input.refs]
+
+    request_script_run:                             # v2: not implemented (agent calls scripts directly)
+      in:  { script_id, params }
+      out: { result } | { denied, reason }
+      validates: [script_id in current_node.allowed_scripts]
+
+    request_context_tool:                            # v2: not implemented (agent calls tools directly)
+      in:  { tool_id, query }
+      out: { result } | { denied, reason }
+      validates: [tool_id in current_node.allowed_context_tools]
+
+    submit_artifact:
+      in:  { node_id, artifact_type, content, metadata? }
+      out: { artifact_id, version }
+      pre:  [task.state=running, node_id=current_step]
+      post: [artifact stored, version=task.artifact_revision]
+      validates: [artifact_type matches node.output.artifact_type]
+
+    submit_logs:
+      in:  { node_id, entries: [log_entry] }
+      out: { ok }
+
+    finish_node:
+      in:  { task_id }
+      out: { rule_check_passed, retry_count, max_retries,
+             next_task_contract?, failure_reason?, pending_human_review? }
+      pre:  [task.state=running, artifact exists for current node]
+      post: # see machines.task_state transitions from rule_checking
+
+    # -- communication (v2: not implemented) --
+    # list_threads:     { in: {type?, status?},         out: {threads[]} }
+    # get_thread:       { in: {thread_id},              out: {thread} }
+    # post_thread:      { in: {type, title, content, node_id?}, out: {thread_id} }
+    # reply_thread:     { in: {thread_id, content},     out: {reply_id} }
+    # resolve_thread:   { in: {thread_id},              out: {ok} }
+    # list_human_messages: { in: {},                     out: {messages[]} }
+    # reply_human_message: { in: {message_id, content},  out: {reply_id} }
+
+  review:                                         # -> src/api/review.py
+    get_review_status:
+      in:  { task_id }
+      out: { state, artifacts[], current_round }
+      pre:  [task.state in {pending_review, success, closed}]
+
+    submit_review:
+      in:  { task_id, decision: approved|rejected|abandoned, feedback?, selected_artifact_id? }
+      out: { ok, new_state }
+      pre:  [task.state=pending_review]
+      post: # see machines.task_state transitions from pending_review
+
+    submit_score:
+      in:  { task_id, score: 1..5, comment? }
+      out: { ok }
+      pre:  [task.state=success]
+      post: [task.state->closed, human_review.score set]
+
+# ── CONSTRAINTS ───────────────────────────────────────────────────
+# each line -> a validation check or test case
+
+constraints:
+  access:
+    - openclaw NEVER directly accesses room | seat | task
+    - plugin does NOT reason, only bridge
+    - plugin : room = 1 : 1
+
+  state:
+    - task.pending_review ONLY IF current_node.is_final
+    - task.retry_count <= current_node.max_retries
+    - task.artifact_revision <= task.max_revision_rounds
+    - artifact.version = task.artifact_revision at creation
+
+  retry_semantics:
+    - retry_count starts at 0, first execution is NOT a retry
+    - on validation fail: if retry_count < max_retries then retry_count++ and rerun
+    - max_retries=3 means 3 retries + 1 first attempt = 4 total executions per node
+    - retry_count resets to 0 on: advance_step, restart_workflow
+
+  version_semantics:
+    - artifact_revision starts at 1 = first complete workflow run
+    - on reviewer reject: artifact_revision++ then restart from step_index=0
+    - max_revision_rounds=3 means 3 complete runs, 2 rejections before forced select
+    - after 3rd version: reviewer MUST select one, cannot reject again
+
+  flow:
+    - node execution strictly sequential by position
+    - step_index increments by 1, no skip
+    - reviewer reject always restarts from step_index=0
+    - only is_final=true triggers human_review
+    - human_review_required is derived from is_final, not stored on node_template
+
+  structural:
+    - workflow has exactly 1 step with is_final=true, must be last
+    - step positions contiguous starting from 1
+    - step.on_success references valid next step_id or "complete"
+    - task_contract = merge(node_template, workflow_step, runtime_state)
+
+  spiral:
+    - node.output_state >= node.input_state (never descend in info_states)
+    - room_0.produces = room_definition (self-referential closure)
+
+# ── CODEMAP ───────────────────────────────────────────────────────
+# specification section -> code location
+
+codemap:
+  entities:               src/models.py         # Pydantic models (single file)
+  machines:               src/engine.py         # TASK_MACHINE, SEAT_MACHINE dicts + transition logic
+  api.admin:              src/api/admin.py
+  api.plugin:             src/api/plugin.py
+  api.review:             src/api/review.py
+  api.pixel:              src/api/pixel.py      # read-only rendering layer
+  store:                  src/store.py          # persistent four-layer directory store
+  app:                    src/app.py            # FastAPI entry
+  sdk:                    src/sdk.py            # OpenClaw client SDK
+  runner:                 src/runner.py         # AdminRunner, AgentRunner, ReviewRunner
+  memory:                 src/memory.py         # task closure retrospective hook
+  nail_compiler:          src/nail_compiler.py  # organ nail → workflow compiler
+  skill_loader:           src/skill_loader.py   # action nail → skill + deploy helpers
+
+# ── PHASES ────────────────────────────────────────────────────────
+
+phases:
+  1: { scope: "1 room, 1 seat, 1 agent, 1-node task",    proves: "minimal execution governance loop",    status: done }
+  2: { scope: "+multi-node workflow, nail compiler",      proves: "workflow-driven sequential execution",  status: done }
+  3: { scope: "+multi agent, communication",              proves: "coordination, sync, conflict control",  status: planned }
+  4: { scope: "+cross-room, exchange, proposals",         proves: "full space governance",                 status: planned }
+  current: 2

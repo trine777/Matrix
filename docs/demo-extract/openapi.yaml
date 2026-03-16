@@ -1,0 +1,3161 @@
+openapi: 3.1.0
+info:
+  title: Matrix API
+  description: 'Room-Seat-OpenClaw Execution Governance Layer.
+
+
+    API Protocol v0.4 — 47 endpoints across 4 layers.
+
+
+    **Layers:**
+
+    - Pixel (3): read-only rendering
+
+    - Admin (25): definition + management
+
+    - Plugin (13): agent execution
+
+    - Review (4): human review
+
+
+    **Protocol Rules:** See docs/api-rules.yaml
+
+    **Flow Diagrams:** See docs/流程图.md'
+  version: 0.4.0
+  contact:
+    name: Matrix
+    url: https://github.com/trine777/Matrix
+paths:
+  /api/admin/register-skill:
+    post:
+      tags:
+      - admin
+      summary: Register Skill
+      operationId: register_skill_api_admin_register_skill_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Skill-Input'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RegisterSkillResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/create-node-template:
+    post:
+      tags:
+      - admin
+      summary: Create Node Template
+      operationId: create_node_template_api_admin_create_node_template_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NodeTemplate'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateNodeTemplateResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/create-workflow:
+    post:
+      tags:
+      - admin
+      summary: Create Workflow
+      operationId: create_workflow_api_admin_create_workflow_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/WorkflowDefinition'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateWorkflowResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/setup-room:
+    post:
+      tags:
+      - admin
+      summary: Setup Room
+      description: 'Generate Room scaffold (spec_to_scaffold pattern).
+
+        Creates spec.json + bindings + room_manual/ + materials/.'
+      operationId: setup_room_api_admin_setup_room_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupRoomRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupRoomResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/create-room:
+    post:
+      tags:
+      - admin
+      summary: Create Room
+      description: DEPRECATED (remove in v1.0). Use setup-room.
+      operationId: create_room_api_admin_create_room_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRoomRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateRoomResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      deprecated: true
+  /api/admin/create-task:
+    post:
+      tags:
+      - admin
+      summary: Create Task
+      operationId: create_task_api_admin_create_task_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateTaskResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/create-session:
+    post:
+      tags:
+      - admin
+      summary: Create Session
+      description: Create shared context session (session_provision pattern).
+      operationId: create_session_api_admin_create_session_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateSessionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/list-tasks:
+    get:
+      tags:
+      - admin
+      summary: List Tasks
+      description: List tasks with filters + pagination.
+      operationId: list_tasks_api_admin_list_tasks_get
+      parameters:
+      - name: room_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Room Id
+      - name: state
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: State
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/artifact/{artifact_id}:
+    get:
+      tags:
+      - admin
+      summary: Get Artifact
+      description: Read single artifact (full content).
+      operationId: get_artifact_api_admin_artifact__artifact_id__get
+      parameters:
+      - name: artifact_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Artifact Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/task-artifacts/{task_id}:
+    get:
+      tags:
+      - admin
+      summary: Get Task Artifacts
+      description: All artifacts for a task.
+      operationId: get_task_artifacts_api_admin_task_artifacts__task_id__get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-events/{room_id}:
+    get:
+      tags:
+      - admin
+      summary: Room Events
+      description: Room-level events only (no task details).
+      operationId: room_events_api_admin_room_events__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-status/{room_id}:
+    get:
+      tags:
+      - admin
+      summary: Room Status
+      description: Legacy combined status. Prefer room-definition + room-runtime.
+      operationId: room_status_api_admin_room_status__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-definition/{room_id}:
+    get:
+      tags:
+      - admin
+      summary: Room Definition
+      description: What a room IS — static definition.
+      operationId: room_definition_api_admin_room_definition__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomDefinitionResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-runtime/{room_id}:
+    get:
+      tags:
+      - admin
+      summary: Room Runtime
+      description: What a room is DOING — live state.
+      operationId: room_runtime_api_admin_room_runtime__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomRuntimeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-versions/{room_id}:
+    get:
+      tags:
+      - admin
+      summary: Room Versions
+      description: Workflow version history.
+      operationId: room_versions_api_admin_room_versions__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomVersionsResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/workflow/{workflow_id}:
+    get:
+      tags:
+      - admin
+      summary: Get Workflow
+      description: Get full workflow definition (steps, bindings, structure).
+      operationId: get_workflow_api_admin_workflow__workflow_id__get
+      parameters:
+      - name: workflow_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Workflow Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/task-events/{task_id}:
+    get:
+      tags:
+      - admin
+      summary: Task Events
+      description: Reconstructed task event stream.
+      operationId: task_events_api_admin_task_events__task_id__get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskEventsResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-archive/{room_id}:
+    post:
+      tags:
+      - admin
+      summary: Room Archive
+      description: Archive a room (irreversible). Only if no active tasks.
+      operationId: room_archive_api_admin_room_archive__room_id__post
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/list-rooms:
+    get:
+      tags:
+      - admin
+      summary: List Rooms
+      operationId: list_rooms_api_admin_list_rooms_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/admin/list-skills:
+    get:
+      tags:
+      - admin
+      summary: List Skills
+      operationId: list_skills_api_admin_list_skills_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/admin/room-nails/{room_id}:
+    get:
+      tags:
+      - admin
+      summary: Room Nails
+      description: 'List organ nails produced by a specific room.
+
+
+        Governance: organ nails are room artifacts, not independent entities.
+
+        行械钉 ⊂ 器官钉 ⊂ Room (task artifacts). No global nail listing.'
+      operationId: room_nails_api_admin_room_nails__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-add-node:
+    post:
+      tags:
+      - admin
+      summary: Room Add Node
+      description: Add node to workflow. Auto-creates Skill→NodeTemplate→Workflow. Supports dry_run.
+      operationId: room_add_node_api_admin_room_add_node_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomAddNodeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomAddNodeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-remove-node:
+    post:
+      tags:
+      - admin
+      summary: Room Remove Node
+      description: Remove node from workflow. Supports dry_run.
+      operationId: room_remove_node_api_admin_room_remove_node_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomRemoveNodeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomRemoveNodeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/room-evolve:
+    post:
+      tags:
+      - admin
+      summary: Room Evolve
+      description: Replace entire workflow. Supports dry_run.
+      operationId: room_evolve_api_admin_room_evolve_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomEvolveRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoomEvolveResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/admin/setup-demo:
+    post:
+      tags:
+      - admin
+      summary: Setup Demo
+      description: 'DEV-ONLY. WARNING: clears ALL data.'
+      operationId: setup_demo_api_admin_setup_demo_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SetupDemoResponse'
+  /api/plugin/request-plugin:
+    post:
+      tags:
+      - plugin
+      summary: Request Plugin
+      operationId: request_plugin_api_plugin_request_plugin_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestPluginRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestPluginResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      description: 'Handshake: authenticate agent. MUST call before enter-room.'
+  /api/plugin/enter-room:
+    post:
+      tags:
+      - plugin
+      summary: Enter Room
+      operationId: enter_room_api_plugin_enter_room_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EnterRoomRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EnterRoomResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      description: Enter room. Requires prior request-plugin (403 if not).
+  /api/plugin/task-contract/{task_id}:
+    get:
+      tags:
+      - plugin
+      summary: Get Task Contract
+      operationId: get_task_contract_api_plugin_task_contract__task_id__get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskContract'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/input-ref:
+    post:
+      tags:
+      - plugin
+      summary: Get Input Ref
+      description: LEGACY. Use GET upstream-artifacts instead.
+      operationId: get_input_ref_api_plugin_input_ref_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetInputRefRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetInputRefResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      deprecated: true
+  /api/plugin/request-script-run:
+    post:
+      tags:
+      - plugin
+      summary: Request Script Run
+      operationId: request_script_run_api_plugin_request_script_run_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ScriptRunRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ScriptRunResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/submit-artifact:
+    post:
+      tags:
+      - plugin
+      summary: Submit Artifact
+      operationId: submit_artifact_api_plugin_submit_artifact_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitArtifactRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitArtifactResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/submit-logs:
+    post:
+      tags:
+      - plugin
+      summary: Submit Logs
+      operationId: submit_logs_api_plugin_submit_logs_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitLogsRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/finish-node:
+    post:
+      tags:
+      - plugin
+      summary: Finish Node
+      operationId: finish_node_api_plugin_finish_node_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FinishNodeRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FinishNodeResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/heartbeat-seat:
+    post:
+      tags:
+      - plugin
+      summary: Heartbeat Seat
+      description: Renew seat lease (TTL 300s).
+      operationId: heartbeat_seat_api_plugin_heartbeat_seat_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HeartbeatSeatRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/release-seat:
+    post:
+      tags:
+      - plugin
+      summary: Release Seat
+      description: Explicitly release seat.
+      operationId: release_seat_api_plugin_release_seat_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReleaseSeatRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/upstream-artifacts/{task_id}:
+    get:
+      tags:
+      - plugin
+      summary: Get Upstream Artifacts
+      description: All upstream artifacts. Replaces legacy input-ref.
+      operationId: get_upstream_artifacts_api_plugin_upstream_artifacts__task_id__get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/abandon-task:
+    post:
+      tags:
+      - plugin
+      summary: Abandon Task
+      description: Abandon task → failed. Releases seat.
+      operationId: abandon_task_api_plugin_abandon_task_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AbandonTaskRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/plugin/retry-task:
+    post:
+      tags:
+      - plugin
+      summary: Retry Task
+      description: Manual retry. Resets retry_count.
+      operationId: retry_task_api_plugin_retry_task_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RetryTaskRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/review/status/{task_id}:
+    get:
+      tags:
+      - review
+      summary: Get Review Status
+      operationId: get_review_status_api_review_status__task_id__get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/review/submit:
+    post:
+      tags:
+      - review
+      summary: Submit Review
+      operationId: submit_review_api_review_submit_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitReviewRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmitReviewResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/review/score:
+    post:
+      tags:
+      - review
+      summary: Submit Score
+      operationId: submit_score_api_review_score_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitScoreRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/review/page/{task_id}:
+    get:
+      tags:
+      - review
+      summary: Review Page
+      operationId: review_page_api_review_page__task_id__get
+      parameters:
+      - name: task_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Task Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/html:
+              schema:
+                type: string
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/pixel/rooms:
+    get:
+      tags:
+      - pixel
+      summary: List Rooms
+      operationId: list_rooms_api_pixel_rooms_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/pixel/rooms/{room_id}:
+    get:
+      tags:
+      - pixel
+      summary: Get Room Layout
+      operationId: get_room_layout_api_pixel_rooms__room_id__get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/pixel/rooms/{room_id}/state:
+    get:
+      tags:
+      - pixel
+      summary: Get Room State
+      operationId: get_room_state_api_pixel_rooms__room_id__state_get
+      parameters:
+      - name: room_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Room Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /:
+    get:
+      summary: Root
+      operationId: root__get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /agent-kit:
+    get:
+      summary: Agent Kit
+      description: Everything a remote agent needs to connect — single fetch, no docs browse needed.
+      operationId: agent_kit_agent_kit_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            text/plain:
+              schema:
+                type: string
+components:
+  schemas:
+    AbandonTaskRequest:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        reason:
+          type: string
+          title: Reason
+          default: ''
+      type: object
+      required:
+      - task_id
+      title: AbandonTaskRequest
+    ArtifactRole:
+      type: string
+      enum:
+      - draft
+      - formal
+      - validation_report
+      - acceptance_report
+      title: ArtifactRole
+    AtomDef:
+      properties:
+        atom_id:
+          type: string
+          title: Atom Id
+        transform:
+          type: string
+          title: Transform
+        method:
+          type: string
+          title: Method
+        object:
+          additionalProperties:
+            type: string
+          type: object
+          title: Object
+          default: {}
+        input_state:
+          type: string
+          title: Input State
+          default: void
+        output_state:
+          type: string
+          title: Output State
+          default: void
+      type: object
+      required:
+      - atom_id
+      - transform
+      - method
+      title: AtomDef
+    CreateNodeTemplateResponse:
+      properties:
+        node_template_id:
+          type: string
+          title: Node Template Id
+      type: object
+      required:
+      - node_template_id
+      title: CreateNodeTemplateResponse
+    CreateRoomRequest:
+      properties:
+        name:
+          type: string
+          title: Name
+        workflow_id:
+          type: string
+          title: Workflow Id
+        password:
+          type: string
+          title: Password
+        description:
+          type: string
+          title: Description
+          default: ''
+        scripts:
+          items:
+            type: string
+          type: array
+          title: Scripts
+          default: []
+        context_tools:
+          items:
+            type: string
+          type: array
+          title: Context Tools
+          default: []
+      type: object
+      required:
+      - name
+      - workflow_id
+      - password
+      title: CreateRoomRequest
+    CreateRoomResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+      type: object
+      required:
+      - room_id
+      title: CreateRoomResponse
+    CreateSessionRequest:
+      properties:
+        scope:
+          $ref: '#/components/schemas/SessionScope'
+        room_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Room Id
+        related_rooms:
+          items:
+            type: string
+          type: array
+          title: Related Rooms
+          default: []
+        context:
+          additionalProperties: true
+          type: object
+          title: Context
+          default: {}
+      type: object
+      required:
+      - scope
+      title: CreateSessionRequest
+    CreateSessionResponse:
+      properties:
+        session_id:
+          type: string
+          title: Session Id
+      type: object
+      required:
+      - session_id
+      title: CreateSessionResponse
+    CreateTaskRequest:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        workflow_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Workflow Id
+        agent_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Id
+        reviewer_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reviewer Id
+        input:
+          title: Input
+        session_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Session Id
+      type: object
+      required:
+      - room_id
+      title: CreateTaskRequest
+    CreateTaskResponse:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        state:
+          type: string
+          title: State
+          default: created
+        room_id:
+          type: string
+          title: Room Id
+          default: ''
+        workflow_id:
+          type: string
+          title: Workflow Id
+          default: ''
+      type: object
+      required:
+      - task_id
+      title: CreateTaskResponse
+    CreateWorkflowResponse:
+      properties:
+        workflow_id:
+          type: string
+          title: Workflow Id
+      type: object
+      required:
+      - workflow_id
+      title: CreateWorkflowResponse
+    EnterRoomRequest:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        task_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Task Id
+        agent_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Id
+      type: object
+      required:
+      - room_id
+      title: EnterRoomRequest
+    EnterRoomResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        seat_id:
+          type: string
+          title: Seat Id
+        task_contract:
+          $ref: '#/components/schemas/TaskContract'
+        node_list:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Node List
+      type: object
+      required:
+      - room_id
+      - seat_id
+      - task_contract
+      - node_list
+      title: EnterRoomResponse
+    EventEntry:
+      properties:
+        timestamp:
+          type: string
+          title: Timestamp
+        type:
+          type: string
+          title: Type
+        detail:
+          additionalProperties: true
+          type: object
+          title: Detail
+          default: {}
+      type: object
+      required:
+      - timestamp
+      - type
+      title: EventEntry
+    ExpressionPlugin:
+      properties:
+        templates:
+          items:
+            $ref: '#/components/schemas/ExpressionTemplate'
+          type: array
+          title: Templates
+          default: []
+        style:
+          additionalProperties:
+            type: string
+          type: object
+          title: Style
+          default: {}
+      type: object
+      title: ExpressionPlugin
+    ExpressionTemplate:
+      properties:
+        atom_id:
+          type: string
+          title: Atom Id
+        type:
+          type: string
+          title: Type
+        content:
+          type: string
+          title: Content
+        parameters:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Parameters
+          default: []
+      type: object
+      required:
+      - atom_id
+      - type
+      - content
+      title: ExpressionTemplate
+    FinishNodeRequest:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+      type: object
+      required:
+      - task_id
+      title: FinishNodeRequest
+    FinishNodeResponse:
+      properties:
+        rule_check_passed:
+          type: boolean
+          title: Rule Check Passed
+        retry_count:
+          type: integer
+          title: Retry Count
+        max_retries:
+          type: integer
+          title: Max Retries
+        next_task_contract:
+          anyOf:
+          - $ref: '#/components/schemas/TaskContract'
+          - type: 'null'
+        failure_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Failure Reason
+        pending_human_review:
+          type: boolean
+          title: Pending Human Review
+          default: false
+      type: object
+      required:
+      - rule_check_passed
+      - retry_count
+      - max_retries
+      title: FinishNodeResponse
+    FlowControl:
+      properties:
+        on_success:
+          type: string
+          title: On Success
+        on_validation_fail:
+          type: string
+          title: On Validation Fail
+        on_reject:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: On Reject
+      type: object
+      required:
+      - on_success
+      - on_validation_fail
+      title: FlowControl
+    GetInputRefRequest:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        ref_id:
+          type: string
+          title: Ref Id
+      type: object
+      required:
+      - task_id
+      - ref_id
+      title: GetInputRefRequest
+    GetInputRefResponse:
+      properties:
+        ref_id:
+          type: string
+          title: Ref Id
+        ref_type:
+          type: string
+          title: Ref Type
+        content:
+          title: Content
+      type: object
+      required:
+      - ref_id
+      - ref_type
+      - content
+      title: GetInputRefResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HeartbeatSeatRequest:
+      properties:
+        seat_id:
+          type: string
+          title: Seat Id
+      type: object
+      required:
+      - seat_id
+      title: HeartbeatSeatRequest
+    HumanReview:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        reviewer_id:
+          type: string
+          title: Reviewer Id
+        rounds:
+          items:
+            $ref: '#/components/schemas/ReviewRound'
+          type: array
+          title: Rounds
+          default: []
+        selected_artifact_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Selected Artifact Id
+        score:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Score
+        comment:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Comment
+        completed_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Completed At
+      type: object
+      required:
+      - task_id
+      - reviewer_id
+      title: HumanReview
+    InputBinding:
+      properties:
+        source:
+          $ref: '#/components/schemas/InputSource'
+        upstream_step_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Upstream Step Id
+      type: object
+      required:
+      - source
+      title: InputBinding
+    InputRef:
+      properties:
+        ref_id:
+          type: string
+          title: Ref Id
+        ref_type:
+          type: string
+          title: Ref Type
+        name:
+          type: string
+          title: Name
+      type: object
+      required:
+      - ref_id
+      - ref_type
+      - name
+      title: InputRef
+    InputSchema:
+      properties:
+        type:
+          type: string
+          title: Type
+          default: ''
+        format:
+          type: string
+          title: Format
+          default: ''
+        required_fields:
+          items:
+            type: string
+          type: array
+          title: Required Fields
+          default: []
+        description:
+          type: string
+          title: Description
+          default: ''
+      type: object
+      title: InputSchema
+    InputSource:
+      type: string
+      enum:
+      - none
+      - upstream
+      - external
+      title: InputSource
+    LogEntry:
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+          title: Timestamp
+        level:
+          $ref: '#/components/schemas/LogLevel'
+          default: info
+        node_id:
+          type: string
+          title: Node Id
+          default: ''
+        message:
+          type: string
+          title: Message
+          default: ''
+        data:
+          title: Data
+      type: object
+      title: LogEntry
+    LogLevel:
+      type: string
+      enum:
+      - info
+      - warn
+      - error
+      title: LogLevel
+    NodeDefinition:
+      properties:
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+          default: ''
+        node_type:
+          type: string
+          title: Node Type
+          default: production
+        position:
+          type: integer
+          title: Position
+          default: -1
+        artifact_type:
+          type: string
+          title: Artifact Type
+          default: ''
+        required_fields:
+          items:
+            type: string
+          type: array
+          title: Required Fields
+          default: []
+        allowed_context_tools:
+          items:
+            type: string
+          type: array
+          title: Allowed Context Tools
+          default: []
+        prompt_system:
+          type: string
+          title: Prompt System
+          default: ''
+        prompt_user:
+          type: string
+          title: Prompt User
+          default: ''
+        temperature:
+          type: number
+          title: Temperature
+          default: 0.3
+        max_tokens:
+          type: integer
+          title: Max Tokens
+          default: 4000
+      type: object
+      required:
+      - name
+      title: NodeDefinition
+      description: Lightweight node definition for room-add-node / room-evolve.
+    NodeInput:
+      properties:
+        source:
+          $ref: '#/components/schemas/InputSource'
+        input_schema:
+          $ref: '#/components/schemas/InputSchema'
+          default:
+            type: ''
+            format: ''
+            required_fields: []
+            description: ''
+      type: object
+      required:
+      - source
+      title: NodeInput
+    NodeOutput:
+      properties:
+        artifact_type:
+          type: string
+          title: Artifact Type
+        artifact_role:
+          $ref: '#/components/schemas/ArtifactRole'
+          default: formal
+        format:
+          type: string
+          title: Format
+          default: ''
+        required_fields:
+          items:
+            type: string
+          type: array
+          title: Required Fields
+          default: []
+        description:
+          type: string
+          title: Description
+          default: ''
+      type: object
+      required:
+      - artifact_type
+      title: NodeOutput
+    NodeQualityGate:
+      properties:
+        structural_check_enabled:
+          type: boolean
+          title: Structural Check Enabled
+          default: true
+        machine_check_enabled:
+          type: boolean
+          title: Machine Check Enabled
+          default: false
+        human_review_required:
+          type: boolean
+          title: Human Review Required
+          default: false
+      type: object
+      title: NodeQualityGate
+    NodeSkills:
+      properties:
+        main_skill_id:
+          type: string
+          title: Main Skill Id
+        attached_skill_ids:
+          items:
+            type: string
+          type: array
+          title: Attached Skill Ids
+          default: []
+      type: object
+      required:
+      - main_skill_id
+      title: NodeSkills
+    NodeTemplate:
+      properties:
+        node_template_id:
+          type: string
+          title: Node Template Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+          default: ''
+        node_type:
+          $ref: '#/components/schemas/NodeType'
+        skills:
+          $ref: '#/components/schemas/NodeSkills'
+        input:
+          $ref: '#/components/schemas/NodeInput'
+        output:
+          $ref: '#/components/schemas/NodeOutput'
+        allowed_scripts:
+          items:
+            type: string
+          type: array
+          title: Allowed Scripts
+          default: []
+        allowed_context_tools:
+          items:
+            type: string
+          type: array
+          title: Allowed Context Tools
+          default: []
+        structural_validation_rules:
+          items:
+            $ref: '#/components/schemas/ValidationRule'
+          type: array
+          title: Structural Validation Rules
+          default: []
+        quality_gate:
+          $ref: '#/components/schemas/QualityGate'
+          default:
+            machine_check_enabled: false
+            human_review_required: false
+        retry_policy:
+          $ref: '#/components/schemas/RetryPolicy'
+          default:
+            max_retries: 3
+            retry_on_validation_fail: true
+      type: object
+      required:
+      - name
+      - node_type
+      - skills
+      - input
+      - output
+      title: NodeTemplate
+    NodeType:
+      type: string
+      enum:
+      - alignment
+      - production
+      - validation
+      - acceptance
+      title: NodeType
+    NodeValidationRule:
+      properties:
+        rule_id:
+          type: string
+          title: Rule Id
+        type:
+          type: string
+          title: Type
+        target:
+          type: string
+          title: Target
+        description:
+          type: string
+          title: Description
+          default: ''
+      type: object
+      required:
+      - rule_id
+      - type
+      - target
+      title: NodeValidationRule
+    QualityGate:
+      properties:
+        machine_check_enabled:
+          type: boolean
+          title: Machine Check Enabled
+          default: false
+        human_review_required:
+          type: boolean
+          title: Human Review Required
+          default: false
+      type: object
+      title: QualityGate
+    RegisterSkillResponse:
+      properties:
+        skill_id:
+          type: string
+          title: Skill Id
+      type: object
+      required:
+      - skill_id
+      title: RegisterSkillResponse
+    RejectionFeedback:
+      properties:
+        source:
+          type: string
+          title: Source
+          default: human
+        summary:
+          type: string
+          title: Summary
+          default: ''
+        items:
+          items:
+            $ref: '#/components/schemas/RejectionItem'
+          type: array
+          title: Items
+          default: []
+      type: object
+      title: RejectionFeedback
+    RejectionItem:
+      properties:
+        code:
+          type: string
+          title: Code
+        message:
+          type: string
+          title: Message
+        severity:
+          type: string
+          title: Severity
+          default: medium
+      type: object
+      required:
+      - code
+      - message
+      title: RejectionItem
+    ReleaseSeatRequest:
+      properties:
+        seat_id:
+          type: string
+          title: Seat Id
+        reason:
+          type: string
+          title: Reason
+          default: ''
+      type: object
+      required:
+      - seat_id
+      title: ReleaseSeatRequest
+    RequestPluginRequest:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        credentials:
+          type: string
+          title: Credentials
+        agent_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Agent Id
+      type: object
+      required:
+      - room_id
+      - credentials
+      title: RequestPluginRequest
+    RequestPluginResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        room_manual:
+          additionalProperties: true
+          type: object
+          title: Room Manual
+        rejected:
+          type: boolean
+          title: Rejected
+          default: false
+        reason:
+          type: string
+          title: Reason
+          default: ''
+      type: object
+      required:
+      - room_id
+      - room_manual
+      title: RequestPluginResponse
+    RetryPolicy:
+      properties:
+        max_retries:
+          type: integer
+          title: Max Retries
+          default: 3
+        retry_on_validation_fail:
+          type: boolean
+          title: Retry On Validation Fail
+          default: true
+      type: object
+      title: RetryPolicy
+    RetryTaskRequest:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+      type: object
+      required:
+      - task_id
+      title: RetryTaskRequest
+    ReviewDecision:
+      type: string
+      enum:
+      - approved
+      - rejected
+      - abandoned
+      title: ReviewDecision
+    ReviewRound:
+      properties:
+        round:
+          type: integer
+          title: Round
+        artifact_revision:
+          type: integer
+          title: Artifact Revision
+        decision:
+          $ref: '#/components/schemas/ReviewDecision'
+        feedback:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Feedback
+        decided_at:
+          type: string
+          format: date-time
+          title: Decided At
+      type: object
+      required:
+      - round
+      - artifact_revision
+      - decision
+      title: ReviewRound
+    ReviewStatusResponse:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        room_id:
+          type: string
+          title: Room Id
+          default: ''
+        state:
+          type: string
+          title: State
+        current_step_index:
+          type: integer
+          title: Current Step Index
+        step_count:
+          type: integer
+          title: Step Count
+          default: 0
+        artifact_revision:
+          type: integer
+          title: Artifact Revision
+        max_revision_rounds:
+          type: integer
+          title: Max Revision Rounds
+        artifacts:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Artifacts
+        review:
+          anyOf:
+          - $ref: '#/components/schemas/HumanReview'
+          - type: 'null'
+        nodes:
+          items:
+            $ref: '#/components/schemas/WorkflowNodeInfo'
+          type: array
+          title: Nodes
+          default: []
+      type: object
+      required:
+      - task_id
+      - state
+      - current_step_index
+      - artifact_revision
+      - max_revision_rounds
+      - artifacts
+      title: ReviewStatusResponse
+    RoomAddNodeRequest:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        node:
+          $ref: '#/components/schemas/NodeDefinition'
+        dry_run:
+          type: boolean
+          title: Dry Run
+          default: false
+      type: object
+      required:
+      - room_id
+      - node
+      title: RoomAddNodeRequest
+    RoomAddNodeResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        workflow_id:
+          type: string
+          title: Workflow Id
+        skill_id:
+          type: string
+          title: Skill Id
+        node_template_id:
+          type: string
+          title: Node Template Id
+        step_count:
+          type: integer
+          title: Step Count
+        dry_run:
+          type: boolean
+          title: Dry Run
+          default: false
+        changeset:
+          items:
+            type: string
+          type: array
+          title: Changeset
+          default: []
+      type: object
+      required:
+      - room_id
+      - workflow_id
+      - skill_id
+      - node_template_id
+      - step_count
+      title: RoomAddNodeResponse
+    RoomDefinitionResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+        version:
+          type: string
+          title: Version
+        archived:
+          type: boolean
+          title: Archived
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+        workflow_id:
+          type: string
+          title: Workflow Id
+          default: ''
+        workflow_name:
+          type: string
+          title: Workflow Name
+          default: ''
+        step_count:
+          type: integer
+          title: Step Count
+          default: 0
+        nodes:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Nodes
+          default: []
+        skill_ids:
+          items:
+            type: string
+          type: array
+          title: Skill Ids
+          default: []
+        context_tools:
+          items:
+            type: string
+          type: array
+          title: Context Tools
+          default: []
+      type: object
+      required:
+      - room_id
+      - name
+      - description
+      - version
+      - archived
+      title: RoomDefinitionResponse
+    RoomEvolveRequest:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        nodes:
+          items:
+            $ref: '#/components/schemas/NodeDefinition'
+          type: array
+          title: Nodes
+        workflow_name:
+          type: string
+          title: Workflow Name
+          default: ''
+        dry_run:
+          type: boolean
+          title: Dry Run
+          default: false
+      type: object
+      required:
+      - room_id
+      - nodes
+      title: RoomEvolveRequest
+    RoomEvolveResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        workflow_id:
+          type: string
+          title: Workflow Id
+        skill_ids:
+          items:
+            type: string
+          type: array
+          title: Skill Ids
+        node_template_ids:
+          items:
+            type: string
+          type: array
+          title: Node Template Ids
+        step_count:
+          type: integer
+          title: Step Count
+        dry_run:
+          type: boolean
+          title: Dry Run
+          default: false
+        changeset:
+          items:
+            type: string
+          type: array
+          title: Changeset
+          default: []
+      type: object
+      required:
+      - room_id
+      - workflow_id
+      - skill_ids
+      - node_template_ids
+      - step_count
+      title: RoomEvolveResponse
+    RoomRemoveNodeRequest:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        step_id:
+          type: string
+          title: Step Id
+        dry_run:
+          type: boolean
+          title: Dry Run
+          default: false
+      type: object
+      required:
+      - room_id
+      - step_id
+      title: RoomRemoveNodeRequest
+    RoomRemoveNodeResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        workflow_id:
+          type: string
+          title: Workflow Id
+        step_count:
+          type: integer
+          title: Step Count
+        dry_run:
+          type: boolean
+          title: Dry Run
+          default: false
+        changeset:
+          items:
+            type: string
+          type: array
+          title: Changeset
+          default: []
+      type: object
+      required:
+      - room_id
+      - workflow_id
+      - step_count
+      title: RoomRemoveNodeResponse
+    RoomRuntimeResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        room_state:
+          type: string
+          title: Room State
+        active_task_count:
+          type: integer
+          title: Active Task Count
+        completed_task_count:
+          type: integer
+          title: Completed Task Count
+        active_tasks:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Active Tasks
+          default: []
+        recent_task_ids:
+          items:
+            type: string
+          type: array
+          title: Recent Task Ids
+          default: []
+      type: object
+      required:
+      - room_id
+      - room_state
+      - active_task_count
+      - completed_task_count
+      title: RoomRuntimeResponse
+    RoomStatusResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        name:
+          type: string
+          title: Name
+        archived:
+          type: boolean
+          title: Archived
+        active_task_count:
+          type: integer
+          title: Active Task Count
+        completed_task_count:
+          type: integer
+          title: Completed Task Count
+        task_history:
+          items:
+            type: string
+          type: array
+          title: Task History
+          default: []
+      type: object
+      required:
+      - room_id
+      - name
+      - archived
+      - active_task_count
+      - completed_task_count
+      title: RoomStatusResponse
+    RoomVersionEntry:
+      properties:
+        workflow_id:
+          type: string
+          title: Workflow Id
+        workflow_name:
+          type: string
+          title: Workflow Name
+        step_count:
+          type: integer
+          title: Step Count
+        is_default:
+          type: boolean
+          title: Is Default
+        nodes:
+          items:
+            type: string
+          type: array
+          title: Nodes
+          default: []
+      type: object
+      required:
+      - workflow_id
+      - workflow_name
+      - step_count
+      - is_default
+      title: RoomVersionEntry
+    RoomVersionsResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        versions:
+          items:
+            $ref: '#/components/schemas/RoomVersionEntry'
+          type: array
+          title: Versions
+          default: []
+      type: object
+      required:
+      - room_id
+      title: RoomVersionsResponse
+    RuntimeState:
+      properties:
+        retry_count:
+          type: integer
+          title: Retry Count
+        max_retries:
+          type: integer
+          title: Max Retries
+        artifact_revision:
+          type: integer
+          title: Artifact Revision
+        max_revision_rounds:
+          type: integer
+          title: Max Revision Rounds
+      type: object
+      required:
+      - retry_count
+      - max_retries
+      - artifact_revision
+      - max_revision_rounds
+      title: RuntimeState
+    ScriptRunRequest:
+      properties:
+        script_id:
+          type: string
+          title: Script Id
+        params:
+          additionalProperties: true
+          type: object
+          title: Params
+          default: {}
+      type: object
+      required:
+      - script_id
+      title: ScriptRunRequest
+    ScriptRunResponse:
+      properties:
+        result:
+          title: Result
+        denied:
+          type: boolean
+          title: Denied
+          default: false
+        reason:
+          type: string
+          title: Reason
+          default: ''
+      type: object
+      title: ScriptRunResponse
+    SessionScope:
+      type: string
+      enum:
+      - room
+      - project
+      title: SessionScope
+    SetupDemoResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+        task_id:
+          type: string
+          title: Task Id
+        workflow_id:
+          type: string
+          title: Workflow Id
+        password:
+          type: string
+          title: Password
+      type: object
+      required:
+      - room_id
+      - task_id
+      - workflow_id
+      - password
+      title: SetupDemoResponse
+    SetupRoomRequest:
+      properties:
+        room_name:
+          type: string
+          title: Room Name
+        room_purpose:
+          type: string
+          title: Room Purpose
+        materials_list:
+          items:
+            type: string
+          type: array
+          title: Materials List
+          default: []
+        workflow_list:
+          items:
+            type: string
+          type: array
+          title: Workflow List
+          default: []
+        password:
+          type: string
+          title: Password
+          default: ''
+      type: object
+      required:
+      - room_name
+      - room_purpose
+      title: SetupRoomRequest
+    SetupRoomResponse:
+      properties:
+        room_id:
+          type: string
+          title: Room Id
+      type: object
+      required:
+      - room_id
+      title: SetupRoomResponse
+    SkeletonProtocol:
+      properties:
+        formula:
+          type: string
+          title: Formula
+        state_chain:
+          items:
+            type: string
+          type: array
+          title: State Chain
+          default: []
+        topology:
+          $ref: '#/components/schemas/Topology'
+          default: linear
+        atoms:
+          items:
+            $ref: '#/components/schemas/AtomDef'
+          type: array
+          title: Atoms
+          default: []
+      type: object
+      required:
+      - formula
+      title: SkeletonProtocol
+    Skill-Input:
+      properties:
+        skill_id:
+          type: string
+          title: Skill Id
+        name:
+          type: string
+          title: Name
+        skill_type:
+          $ref: '#/components/schemas/SkillType'
+          default: execution
+        skeleton:
+          $ref: '#/components/schemas/SkeletonProtocol'
+        expression:
+          $ref: '#/components/schemas/ExpressionPlugin'
+          default:
+            templates: []
+            style: {}
+        constraints:
+          $ref: '#/components/schemas/SkillConstraints'
+          default:
+            input: {}
+            output: {}
+            completion: {}
+            allowed_tools: []
+            allowed_scripts: []
+      type: object
+      required:
+      - name
+      - skeleton
+      title: Skill
+    Skill-Output:
+      properties:
+        skill_id:
+          type: string
+          title: Skill Id
+        name:
+          type: string
+          title: Name
+        skill_type:
+          $ref: '#/components/schemas/SkillType'
+          default: execution
+        skeleton:
+          $ref: '#/components/schemas/SkeletonProtocol'
+        expression:
+          $ref: '#/components/schemas/ExpressionPlugin'
+          default:
+            templates: []
+            style: {}
+        constraints:
+          $ref: '#/components/schemas/SkillConstraints'
+          default:
+            input: {}
+            output: {}
+            completion: {}
+            allowed_tools: []
+            allowed_scripts: []
+      type: object
+      required:
+      - name
+      - skeleton
+      title: Skill
+    SkillConstraints:
+      properties:
+        input:
+          additionalProperties: true
+          type: object
+          title: Input
+          default: {}
+        output:
+          additionalProperties: true
+          type: object
+          title: Output
+          default: {}
+        completion:
+          additionalProperties: true
+          type: object
+          title: Completion
+          default: {}
+        allowed_tools:
+          items:
+            type: string
+          type: array
+          title: Allowed Tools
+          default: []
+        allowed_scripts:
+          items:
+            type: string
+          type: array
+          title: Allowed Scripts
+          default: []
+      type: object
+      title: SkillConstraints
+    SkillType:
+      type: string
+      enum:
+      - execution
+      - exploration
+      title: SkillType
+    SubmitArtifactRequest:
+      properties:
+        node_id:
+          type: string
+          title: Node Id
+        artifact_type:
+          type: string
+          title: Artifact Type
+        content:
+          title: Content
+        metadata:
+          additionalProperties: true
+          type: object
+          title: Metadata
+          default: {}
+        task_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Task Id
+      type: object
+      required:
+      - node_id
+      - artifact_type
+      - content
+      title: SubmitArtifactRequest
+    SubmitArtifactResponse:
+      properties:
+        artifact_id:
+          type: string
+          title: Artifact Id
+        version:
+          type: integer
+          title: Version
+      type: object
+      required:
+      - artifact_id
+      - version
+      title: SubmitArtifactResponse
+    SubmitLogsRequest:
+      properties:
+        node_id:
+          type: string
+          title: Node Id
+        entries:
+          items:
+            $ref: '#/components/schemas/LogEntry'
+          type: array
+          title: Entries
+      type: object
+      required:
+      - node_id
+      - entries
+      title: SubmitLogsRequest
+    SubmitReviewRequest:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        decision:
+          $ref: '#/components/schemas/ReviewDecision'
+        feedback:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Feedback
+        selected_artifact_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Selected Artifact Id
+      type: object
+      required:
+      - task_id
+      - decision
+      title: SubmitReviewRequest
+    SubmitReviewResponse:
+      properties:
+        ok:
+          type: boolean
+          title: Ok
+        new_state:
+          type: string
+          title: New State
+        message:
+          type: string
+          title: Message
+          default: ''
+      type: object
+      required:
+      - ok
+      - new_state
+      title: SubmitReviewResponse
+    SubmitScoreRequest:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        score:
+          type: integer
+          title: Score
+        comment:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Comment
+      type: object
+      required:
+      - task_id
+      - score
+      title: SubmitScoreRequest
+    TaskContract:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        step_id:
+          type: string
+          title: Step Id
+        node_template_id:
+          type: string
+          title: Node Template Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+          default: ''
+        node_type:
+          $ref: '#/components/schemas/NodeType'
+        input:
+          $ref: '#/components/schemas/TaskContractInput'
+        output:
+          $ref: '#/components/schemas/TaskContractOutput'
+        skills:
+          $ref: '#/components/schemas/TaskContractSkills'
+        allowed_scripts:
+          items:
+            type: string
+          type: array
+          title: Allowed Scripts
+          default: []
+        allowed_context_tools:
+          items:
+            type: string
+          type: array
+          title: Allowed Context Tools
+          default: []
+        structural_validation_rules:
+          items:
+            $ref: '#/components/schemas/ValidationRule'
+          type: array
+          title: Structural Validation Rules
+          default: []
+        quality_gate:
+          additionalProperties:
+            type: boolean
+          type: object
+          title: Quality Gate
+          default: {}
+        flow_control:
+          $ref: '#/components/schemas/FlowControl'
+        runtime:
+          $ref: '#/components/schemas/RuntimeState'
+        rejection_feedback:
+          anyOf:
+          - $ref: '#/components/schemas/RejectionFeedback'
+          - type: 'null'
+        upstream_context:
+          items:
+            additionalProperties: true
+            type: object
+          type: array
+          title: Upstream Context
+          default: []
+      type: object
+      required:
+      - task_id
+      - step_id
+      - node_template_id
+      - name
+      - node_type
+      - input
+      - output
+      - skills
+      - flow_control
+      - runtime
+      title: TaskContract
+    TaskContractInput:
+      properties:
+        source:
+          $ref: '#/components/schemas/InputSource'
+        input_schema:
+          $ref: '#/components/schemas/InputSchema'
+          default:
+            type: ''
+            format: ''
+            required_fields: []
+            description: ''
+        refs:
+          items:
+            $ref: '#/components/schemas/InputRef'
+          type: array
+          title: Refs
+          default: []
+        upstream_artifact_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Upstream Artifact Id
+      type: object
+      required:
+      - source
+      title: TaskContractInput
+    TaskContractOutput:
+      properties:
+        artifact_type:
+          type: string
+          title: Artifact Type
+        artifact_role:
+          type: string
+          title: Artifact Role
+        format:
+          type: string
+          title: Format
+          default: ''
+        required_fields:
+          items:
+            type: string
+          type: array
+          title: Required Fields
+          default: []
+        description:
+          type: string
+          title: Description
+          default: ''
+      type: object
+      required:
+      - artifact_type
+      - artifact_role
+      title: TaskContractOutput
+    TaskContractSkills:
+      properties:
+        main:
+          anyOf:
+          - $ref: '#/components/schemas/Skill-Output'
+          - type: 'null'
+        attached:
+          items:
+            $ref: '#/components/schemas/Skill-Output'
+          type: array
+          title: Attached
+          default: []
+      type: object
+      title: TaskContractSkills
+    TaskEventsResponse:
+      properties:
+        task_id:
+          type: string
+          title: Task Id
+        events:
+          items:
+            $ref: '#/components/schemas/EventEntry'
+          type: array
+          title: Events
+          default: []
+      type: object
+      required:
+      - task_id
+      title: TaskEventsResponse
+    Topology:
+      type: string
+      enum:
+      - linear
+      - parallel
+      - loop
+      - compound
+      title: Topology
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    ValidationRule:
+      properties:
+        rule_id:
+          type: string
+          title: Rule Id
+        type:
+          $ref: '#/components/schemas/ValidationRuleType'
+        target:
+          type: string
+          title: Target
+        description:
+          type: string
+          title: Description
+          default: ''
+      type: object
+      required:
+      - rule_id
+      - type
+      - target
+      title: ValidationRule
+    ValidationRuleType:
+      type: string
+      enum:
+      - schema_check
+      - script_check
+      - field_check
+      - content_quality
+      title: ValidationRuleType
+    WorkflowDefinition:
+      properties:
+        workflow_id:
+          type: string
+          title: Workflow Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+          default: ''
+        workflow_type:
+          $ref: '#/components/schemas/WorkflowType'
+          default: engineering
+        steps:
+          items:
+            $ref: '#/components/schemas/WorkflowStep'
+          type: array
+          title: Steps
+      type: object
+      required:
+      - name
+      - steps
+      title: WorkflowDefinition
+    WorkflowNodeInfo:
+      properties:
+        step_id:
+          type: string
+          title: Step Id
+        name:
+          type: string
+          title: Name
+        description:
+          type: string
+          title: Description
+          default: ''
+        node_type:
+          type: string
+          title: Node Type
+        artifact_type:
+          type: string
+          title: Artifact Type
+        required_fields:
+          items:
+            type: string
+          type: array
+          title: Required Fields
+          default: []
+        is_final:
+          type: boolean
+          title: Is Final
+          default: false
+        validation_rules:
+          items:
+            $ref: '#/components/schemas/NodeValidationRule'
+          type: array
+          title: Validation Rules
+          default: []
+        quality_gate:
+          $ref: '#/components/schemas/NodeQualityGate'
+          default:
+            structural_check_enabled: true
+            machine_check_enabled: false
+            human_review_required: false
+      type: object
+      required:
+      - step_id
+      - name
+      - node_type
+      - artifact_type
+      title: WorkflowNodeInfo
+    WorkflowStep:
+      properties:
+        step_id:
+          type: string
+          title: Step Id
+        node_template_id:
+          type: string
+          title: Node Template Id
+        position:
+          type: integer
+          title: Position
+        is_final:
+          type: boolean
+          title: Is Final
+          default: false
+        input_binding:
+          $ref: '#/components/schemas/InputBinding'
+        on_success:
+          type: string
+          title: On Success
+          default: complete
+        on_validation_fail:
+          type: string
+          title: On Validation Fail
+          default: retry_current
+        on_max_retries_exceeded:
+          type: string
+          title: On Max Retries Exceeded
+          default: abort
+        on_human_reject:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: On Human Reject
+      type: object
+      required:
+      - node_template_id
+      - position
+      - input_binding
+      title: WorkflowStep
+    WorkflowType:
+      type: string
+      enum:
+      - engineering
+      - creative
+      title: WorkflowType
+servers:
+- url: https://matrix-os.fly.dev
+  description: Production
+- url: http://localhost:8000
+  description: Local development
+tags:
+- name: pixel
+  description: Read-only rendering layer (3 endpoints)
+- name: admin
+  description: Definition + management layer (25 endpoints)
+- name: plugin
+  description: Agent execution layer (13 endpoints)
+- name: review
+  description: Human review layer (4 endpoints)

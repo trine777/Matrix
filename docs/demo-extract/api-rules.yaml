@@ -1,0 +1,333 @@
+### Matrix API Protocol Rules v0.4
+### Status: Normative — all implementations MUST conform
+### Companion to: api-protocol.yaml (endpoint reference)
+
+# ════════════════════════════════════════════════════════════
+# Appendix A: Version Binding Rules
+# ════════════════════════════════════════════════════════════
+
+version_binding:
+
+  task_creation:
+    rule: Task freezes room_id + workflow_id at creation time
+    detail: |
+      create-task resolves workflow_id (explicit or room default) and writes it
+      into task.workflow_id. This value is IMMUTABLE for the task's lifetime.
+      Subsequent room-evolve / room-add-node do NOT retroactively change
+      existing tasks. Only NEW tasks pick up the new workflow.
+
+  task_contract:
+    rule: task-contract always reflects the frozen workflow version
+    detail: |
+      GET task-contract/{id} generates the contract from the workflow_id
+      stored on the task, not from the room's current default binding.
+
+  retry_version:
+    rule: retry-task reuses the original workflow version
+    detail: |
+      Manual retry (POST retry-task) resets retry_count to 0 and re-enters
+      the current step. It does NOT re-resolve the workflow from the room.
+      The agent sees the same contract as before the failure.
+
+  review_reject:
+    rule: review reject restarts on the same workflow version
+    detail: |
+      When a reviewer rejects, task.current_step_index resets to 0 and
+      artifact_revision increments. The workflow_id stays frozen.
+
+  room_archive:
+    rule: archived rooms are read-only but historical tasks remain queryable
+    detail: |
+      room-archive sets spec.archived=true. No new tasks can be created.
+      Existing completed/failed tasks and their artifacts remain accessible
+      via task-events, review/status, artifact endpoints.
+
+  version_in_responses:
+    rule: task-related responses MUST include workflow_id
+    applies_to:
+      - create-task response
+      - task-contract response
+      - enter-room response
+      - finish-node response
+      - review/status response
+
+# ════════════════════════════════════════════════════════════
+# Appendix B: Concurrency Rules
+# ════════════════════════════════════════════════════════════
+
+concurrency:
+
+  one_agent_per_task:
+    rule: A task has exactly one seat, assigned to at most one agent
+    detail: |
+      enter-room binds agent_id to the task's seat. If another agent
+      calls enter-room on the same task, it gets HTTP 409 Conflict.
+      To reassign, the current agent must release-seat first, or the
+      seat must expire via heartbeat timeout.
+
+  seat_lease:
+    rule: Seats have a TTL; agents must send heartbeats
+    default_ttl: 300  # seconds (5 minutes)
+    detail: |
+      After enter-room, the seat is leased for seat_ttl seconds.
+      Agent must call POST heartbeat-seat within each TTL window.
+      If heartbeat lapses, seat state → released, task remains running
+      (another agent can claim it via enter-room).
+
+  artifact_submit:
+    rule: Only one artifact per (task_id, node_id, version) is accepted
+    detail: |
+      submit-artifact checks (task_id, node_id, task.artifact_revision).
+      Resubmitting for the same triplet overwrites the previous artifact
+      (last-write-wins within the same revision). Different revisions
+      (after review reject) are separate artifacts.
+
+  finish_node:
+    rule: finish-node is idempotent within the same step
+    detail: |
+      If finish-node is called twice for the same (task_id, step_index),
+      the second call returns the same result without re-running validation
+      or re-advancing the step. This prevents double-advance from retries.
+
+  room_evolve_lock:
+    rule: Room evolution requires no active tasks
+    detail: |
+      room-add-node, room-remove-node, room-evolve all check for active
+      tasks (state in ready/running/rule_checking/pending_review).
+      If any exist, HTTP 400 is returned. This prevents mid-flight
+      workflow changes.
+
+# ════════════════════════════════════════════════════════════
+# Appendix C: State Transition Rules
+# ════════════════════════════════════════════════════════════
+
+state_transitions:
+
+  task:
+    states: [created, ready, running, rule_checking, pending_review, success, failed, closed, blocked]
+    terminal: [closed, failed]
+    transitions:
+      - from: created
+        to: ready
+        trigger: seat assigned (automatic in create-task)
+      - from: ready
+        to: running
+        trigger: POST enter-room (agent claims)
+      - from: running
+        to: rule_checking
+        trigger: POST finish-node
+      - from: rule_checking
+        to: running
+        trigger: validation passed (mid-workflow node)
+      - from: rule_checking
+        to: running
+        trigger: validation failed (retry, retry_count < max)
+      - from: rule_checking
+        to: pending_review
+        trigger: validation passed (final node)
+      - from: pending_review
+        to: success
+        trigger: POST review/submit (approved, quality_gate.human_review_required=true)
+      - from: pending_review
+        to: closed
+        trigger: POST review/submit (approved, quality_gate.human_review_required=false, auto-close)
+      - from: pending_review
+        to: running
+        trigger: POST review/submit (rejected, revision < max)
+      - from: pending_review
+        to: success
+        trigger: POST review/submit (rejected, revision = max, selected_artifact_id provided)
+      - from: pending_review
+        to: failed
+        trigger: POST review/submit (abandoned)
+      - from: success
+        to: closed
+        trigger: POST review/score
+      - from: [running, rule_checking, blocked, ready]
+        to: failed
+        trigger: POST abandon-task
+      - from: [running, rule_checking, blocked]
+        to: running
+        trigger: POST retry-task (resets retry_count)
+
+    rules:
+      - Terminal states (closed, failed) are irreversible
+      - success → closed requires POST review/score
+      - Close policy is determined by final node's quality_gate.human_review_required
+      - If human_review_required=true: approved → success (score required to close)
+      - If human_review_required=false: approved → closed (auto-close, score optional)
+
+  seat:
+    states: [unregistered, requesting, verified, plugin_loaded, running, blocked, finished, released]
+    transitions:
+      - from: unregistered
+        to: running
+        trigger: enter-room (fast-tracks through requesting→verified→plugin_loaded→running)
+      - from: running
+        to: released
+        trigger: POST release-seat or heartbeat timeout or abandon-task
+      - from: running
+        to: finished
+        trigger: task reaches pending_review or success
+      - from: finished
+        to: released
+        trigger: task reaches closed or failed
+
+  room:
+    note: Room state is DERIVED, never stored
+    derivation: |
+      if spec.archived: "archived"
+      elif any task in (ready, running, rule_checking, pending_review): "active"
+      else: "idle"
+
+# ════════════════════════════════════════════════════════════
+# Appendix D: Permission Rules
+# ════════════════════════════════════════════════════════════
+
+permissions:
+
+  roles:
+    admin:
+      description: System operator, creates rooms/skills/workflows
+      endpoints:
+        - POST setup-room
+        - POST setup-demo
+        - POST create-room
+        - POST create-task
+        - POST create-session
+        - POST create-workflow
+        - POST create-node-template
+        - POST register-skill
+        - POST room-add-node
+        - POST room-remove-node
+        - POST room-evolve
+        - POST room-archive/{id}
+        - GET  room-definition/{id}
+        - GET  room-runtime/{id}
+        - GET  room-status/{id}
+        - GET  room-versions/{id}
+        - GET  workflow/{id}
+        - GET  list-rooms
+        - GET  list-skills
+        - GET  room-nails/{id}
+        - GET  task-events/{id}
+
+    agent:
+      description: Execution agent (LLM or human), runs tasks
+      requires: room credentials (via request-plugin), MUST complete before enter-room
+      call_sequence: request-plugin → enter-room → (submit-artifact → finish-node)* → release-seat
+      endpoints:
+        - POST request-plugin        # handshake: verify credentials, returns room_manual
+        - POST enter-room            # REQUIRES prior request-plugin (403 if not verified)
+        - GET  task-contract/{id}    # requires: agent is assigned to task
+        - POST submit-artifact       # requires: active seat on task
+        - POST finish-node           # requires: active seat on task
+        - GET  upstream-artifacts/{id}
+        - POST input-ref              # LEGACY: use GET upstream-artifacts/{id} instead
+        - POST request-script-run
+        - POST submit-logs
+        - POST heartbeat-seat
+        - POST release-seat
+        - POST abandon-task          # requires: agent is assigned to task
+        - POST retry-task            # requires: agent is assigned to task
+
+    reviewer:
+      description: Human reviewer, approves/rejects/scores
+      endpoints:
+        - GET  review/status/{id}
+        - POST review/submit         # requires: assigned as reviewer
+        - POST review/score          # requires: assigned as reviewer
+        - GET  review/page/{id}      # read-only, no auth required
+
+    viewer:
+      description: Read-only access (dashboards, monitoring)
+      endpoints:
+        - GET  /api/pixel/*          # all pixel endpoints
+        - GET  /agent-kit
+        - GET  /
+
+  auth_notes:
+    - Current implementation: no auth enforcement (CORS open)
+    - Production: add Bearer token or API key per role
+    - request-plugin verifies room credentials (password)
+    - Pixel endpoints are always public (read-only rendering)
+
+# ════════════════════════════════════════════════════════════
+# Appendix E: Idempotency Rules
+# ════════════════════════════════════════════════════════════
+
+idempotency:
+
+  principle: |
+    All state-mutating endpoints SHOULD accept an optional
+    X-Idempotency-Key header. When provided, the server returns
+    the cached result for duplicate keys within a 24h window.
+
+  critical_endpoints:
+    - POST create-task:       key = hash(room_id + agent_id + timestamp_minute)
+    - POST enter-room:        key = hash(room_id + task_id + agent_id)
+    - POST submit-artifact:   key = hash(task_id + node_id + artifact_revision)
+    - POST finish-node:       key = hash(task_id + current_step_index)
+    - POST review/submit:     key = hash(task_id + decision + round)
+
+  behavior:
+    first_call: Execute normally, store result keyed by idempotency_key
+    duplicate_call: Return stored result, do NOT re-execute
+    different_body_same_key: Return HTTP 422 (conflict)
+    key_expiry: 24 hours
+
+  implementation_status: planned (not yet enforced)
+
+# ════════════════════════════════════════════════════════════
+# Appendix F: System Invariants
+# ════════════════════════════════════════════════════════════
+
+invariants:
+
+  version_freeze:
+    rule: A task binds exactly one frozen workflow_id at creation time
+    detail: workflow_id is IMMUTABLE for the task's lifetime, never re-resolved
+
+  seat_exclusivity:
+    rule: A task has at most one active seat at any time
+    detail: enter-room on an already-claimed task returns 409 Conflict
+
+  artifact_monotonicity:
+    rule: artifact_revision is monotonically increasing per task
+    detail: increments only on review-reject; never decremented
+
+  room_archive_finality:
+    rule: Archived rooms cannot create new tasks
+    detail: spec.archived=true → create-task returns 400; existing tasks unaffected
+
+  terminal_irreversibility:
+    rule: closed and failed are terminal states — no transitions out
+    detail: no endpoint can move a task from closed/failed to any other state
+
+  evolution_isolation:
+    rule: room-evolve does not affect existing tasks
+    detail: only NEW tasks created after evolve pick up the new workflow_id
+
+  handshake_prerequisite:
+    rule: enter-room requires prior successful request-plugin
+    detail: agent must be verified for the room; unverified → 403
+
+  content_layering:
+    rule: List/status endpoints return artifact summaries; full content via artifact/{id}
+    detail: |
+      Pixel state and list endpoints return {artifact_id, type, version, snippet, size}.
+      Full content is only served by GET /api/admin/artifact/{artifact_id}.
+      Exception: review/status includes full content (reviewer needs it).
+
+  close_policy_uniformity:
+    rule: Close policy applies uniformly to all success paths
+    detail: |
+      Whether approved or selected-historical-version, the same
+      quality_gate.human_review_required flag determines if score is required.
+      Both paths converge to the same close policy check.
+
+  deprecated_endpoints:
+    rule: Deprecated endpoints are marked and will be removed
+    schedule:
+      - POST create-room:  deprecated v0.4, remove v1.0 (use setup-room)
+      - POST input-ref:    deprecated v0.4, remove v1.0 (use GET upstream-artifacts)

@@ -1,0 +1,713 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+// --- Mock Store ---
+
+type mockStore struct {
+	skills    map[string]bool
+	cells     map[string]bool
+	nodes     map[string]bool
+	workflows map[string]bool
+	rooms     map[string]bool
+
+	createErr error // injectable error
+
+	lastAuth []AuthEntry
+	lastACL  []ReviewACLEntry
+}
+
+func newMockStore() *mockStore {
+	return &mockStore{
+		skills:    make(map[string]bool),
+		cells:     make(map[string]bool),
+		nodes:     make(map[string]bool),
+		workflows: make(map[string]bool),
+		rooms:     make(map[string]bool),
+	}
+}
+
+func (m *mockStore) SkillExists(_ context.Context, id string) error {
+	if !m.skills[id] {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *mockStore) CellExists(_ context.Context, id string) error {
+	if !m.cells[id] {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *mockStore) NodeTemplateExists(_ context.Context, id string) error {
+	if !m.nodes[id] {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *mockStore) WorkflowExists(_ context.Context, id string) error {
+	if !m.workflows[id] {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *mockStore) RoomExists(_ context.Context, id string) error {
+	if !m.rooms[id] {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (m *mockStore) CreateSkill(_ context.Context, req RegisterSkillReq) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	if m.skills[req.SkillSpecID] {
+		return ErrAlreadyExists
+	}
+	m.skills[req.SkillSpecID] = true
+	return nil
+}
+
+func (m *mockStore) CreateCell(_ context.Context, req RegisterCellReq) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	if m.cells[req.CellSpecID] {
+		return ErrAlreadyExists
+	}
+	m.cells[req.CellSpecID] = true
+	return nil
+}
+
+func (m *mockStore) CreateNodeTemplate(_ context.Context, req RegisterNodeTemplateReq) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	if m.nodes[req.NodeTemplateID] {
+		return ErrAlreadyExists
+	}
+	m.nodes[req.NodeTemplateID] = true
+	return nil
+}
+
+func (m *mockStore) CreateWorkflow(_ context.Context, req RegisterWorkflowReq) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	if m.workflows[req.WorkflowTemplateID] {
+		return ErrAlreadyExists
+	}
+	m.workflows[req.WorkflowTemplateID] = true
+	return nil
+}
+
+func (m *mockStore) RegisterRoom(_ context.Context, req RegisterRoomReq, auth []AuthEntry, acl []ReviewACLEntry) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	if m.rooms[req.RoomDefinitionID] {
+		return ErrAlreadyExists
+	}
+	m.rooms[req.RoomDefinitionID] = true
+	m.lastAuth = auth
+	m.lastACL = acl
+	return nil
+}
+
+// --- Helpers ---
+
+func raw(s string) json.RawMessage { return json.RawMessage(s) }
+
+func assertValidationErr(t *testing.T, err error, field string) {
+	t.Helper()
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError, got: %v", err)
+	}
+	if ve.Field != field {
+		t.Fatalf("expected field %q, got %q (msg: %s)", field, ve.Field, ve.Message)
+	}
+}
+
+// ============================================================
+// Skill Tests
+// ============================================================
+
+func TestRegisterSkill_Happy(t *testing.T) {
+	store := newMockStore()
+	svc := NewAdminService(store)
+
+	err := svc.RegisterSkill(context.Background(), RegisterSkillReq{
+		SkillSpecID: "sk-1", SkillKey: "translate", Version: 1, Name: "Translate",
+		Skeleton: raw(`{}`), Expression: raw(`{}`), Constraints: raw(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !store.skills["sk-1"] {
+		t.Fatal("skill not persisted")
+	}
+}
+
+func TestRegisterSkill_DuplicateID(t *testing.T) {
+	store := newMockStore()
+	store.skills["sk-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterSkill(context.Background(), RegisterSkillReq{
+		SkillSpecID: "sk-1", SkillKey: "translate", Version: 1, Name: "Translate",
+		Skeleton: raw(`{}`), Expression: raw(`{}`), Constraints: raw(`{}`),
+	})
+	if !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists, got: %v", err)
+	}
+}
+
+func TestRegisterSkill_MissingFields(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	cases := []struct {
+		name  string
+		req   RegisterSkillReq
+		field string
+	}{
+		{"no id", RegisterSkillReq{SkillKey: "k", Version: 1, Name: "n"}, "skill_spec_id"},
+		{"no key", RegisterSkillReq{SkillSpecID: "s", Version: 1, Name: "n"}, "skill_key"},
+		{"bad version", RegisterSkillReq{SkillSpecID: "s", SkillKey: "k", Version: 0, Name: "n"}, "version"},
+		{"no name", RegisterSkillReq{SkillSpecID: "s", SkillKey: "k", Version: 1}, "name"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertValidationErr(t, svc.RegisterSkill(context.Background(), tc.req), tc.field)
+		})
+	}
+}
+
+func TestRegisterSkill_SupersedesNotFound(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterSkill(context.Background(), RegisterSkillReq{
+		SkillSpecID: "sk-2", SkillKey: "k", Version: 2, Name: "n",
+		SupersedesID: "sk-1",
+		Skeleton: raw(`{}`), Expression: raw(`{}`), Constraints: raw(`{}`),
+	})
+	assertValidationErr(t, err, "supersedes_id")
+}
+
+// ============================================================
+// Cell Tests
+// ============================================================
+
+func TestRegisterCell_Happy(t *testing.T) {
+	store := newMockStore()
+	store.skills["sk-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterCell(context.Background(), RegisterCellReq{
+		CellSpecID: "cell-1", CellKey: "translate-cell", Version: 1, Goal: "translate text",
+		SkillRefs:      []string{"sk-1"},
+		InputSchema:    raw(`{}`), OutputSchema: raw(`{}`),
+		Plan:           raw(`{}`), RetryPolicy: raw(`{}`), ExitConditions: raw(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRegisterCell_SkillRefNotFound(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterCell(context.Background(), RegisterCellReq{
+		CellSpecID: "cell-1", CellKey: "k", Version: 1, Goal: "g",
+		SkillRefs:      []string{"nonexistent"},
+		InputSchema:    raw(`{}`), OutputSchema: raw(`{}`),
+		Plan:           raw(`{}`), RetryPolicy: raw(`{}`), ExitConditions: raw(`{}`),
+	})
+	assertValidationErr(t, err, "skill_refs")
+}
+
+func TestRegisterCell_DuplicateID(t *testing.T) {
+	store := newMockStore()
+	store.cells["cell-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterCell(context.Background(), RegisterCellReq{
+		CellSpecID: "cell-1", CellKey: "k", Version: 1, Goal: "g",
+		InputSchema: raw(`{}`), OutputSchema: raw(`{}`),
+		Plan: raw(`{}`), RetryPolicy: raw(`{}`), ExitConditions: raw(`{}`),
+	})
+	if !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists, got: %v", err)
+	}
+}
+
+// ============================================================
+// NodeTemplate Tests
+// ============================================================
+
+func TestRegisterNodeTemplate_Happy(t *testing.T) {
+	store := newMockStore()
+	store.cells["cell-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterNodeTemplate(context.Background(), RegisterNodeTemplateReq{
+		NodeTemplateID: "nt-1", NodeKey: "node-k", Version: 1, Name: "Node",
+		NodeType: "production", MainCellID: "cell-1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRegisterNodeTemplate_MainCellNotFound(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterNodeTemplate(context.Background(), RegisterNodeTemplateReq{
+		NodeTemplateID: "nt-1", NodeKey: "k", Version: 1, Name: "n",
+		NodeType: "production", MainCellID: "nonexistent",
+	})
+	assertValidationErr(t, err, "main_cell_id")
+}
+
+func TestRegisterNodeTemplate_FallbackCellNotFound(t *testing.T) {
+	store := newMockStore()
+	store.cells["cell-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterNodeTemplate(context.Background(), RegisterNodeTemplateReq{
+		NodeTemplateID: "nt-1", NodeKey: "k", Version: 1, Name: "n",
+		NodeType: "production", MainCellID: "cell-1", FallbackCellID: "nonexistent",
+	})
+	assertValidationErr(t, err, "fallback_cell_id")
+}
+
+func TestRegisterNodeTemplate_InvalidNodeType(t *testing.T) {
+	store := newMockStore()
+	store.cells["cell-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterNodeTemplate(context.Background(), RegisterNodeTemplateReq{
+		NodeTemplateID: "nt-1", NodeKey: "k", Version: 1, Name: "n",
+		NodeType: "unknown", MainCellID: "cell-1",
+	})
+	assertValidationErr(t, err, "node_type")
+}
+
+// ============================================================
+// Workflow Tests
+// ============================================================
+
+func TestRegisterWorkflow_Happy(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	store.nodes["n-2"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "default", Version: 1, Name: "Default",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: false},
+			{Position: 1, NodeTemplateID: "n-2", IsFinal: true},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRegisterWorkflow_NoSteps(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: nil,
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_NoFinal(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: false},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_MultipleFinal(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	store.nodes["n-2"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: true},
+			{Position: 1, NodeTemplateID: "n-2", IsFinal: true},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_FinalNotLast(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	store.nodes["n-2"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: true},
+			{Position: 1, NodeTemplateID: "n-2", IsFinal: false},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_DuplicatePosition(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	store.nodes["n-2"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: false},
+			{Position: 0, NodeTemplateID: "n-2", IsFinal: true},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_NonSequentialPositions(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	store.nodes["n-2"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: false},
+			{Position: 5, NodeTemplateID: "n-2", IsFinal: true},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_NodeRefNotFound(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: false},
+			{Position: 1, NodeTemplateID: "nonexistent", IsFinal: true},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegisterWorkflow_DuplicateID(t *testing.T) {
+	store := newMockStore()
+	store.nodes["n-1"] = true
+	store.workflows["wf-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "n-1", IsFinal: true},
+		},
+	})
+	if !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists, got: %v", err)
+	}
+}
+
+// ============================================================
+// Room Tests
+// ============================================================
+
+func TestRegisterRoom_Happy_AutoWriteACL(t *testing.T) {
+	store := newMockStore()
+	store.workflows["wf-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "translate-room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-1"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{"human_review_required":true}`),
+		ReviewPolicy:      raw(`{"allowed_reviewers":["rev-1","rev-2"]}`),
+		AuthorizedAgents: []AuthorizedAgentReq{
+			{AgentID: "agent-1", CredentialHash: "hash1"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if len(store.lastACL) != 2 {
+		t.Fatalf("expected 2 ACL entries, got %d", len(store.lastACL))
+	}
+	if store.lastACL[0].ReviewerID != "rev-1" || store.lastACL[1].ReviewerID != "rev-2" {
+		t.Fatalf("unexpected ACL: %+v", store.lastACL)
+	}
+
+	if len(store.lastAuth) != 1 {
+		t.Fatalf("expected 1 auth entry, got %d", len(store.lastAuth))
+	}
+	if store.lastAuth[0].AgentID != "agent-1" {
+		t.Fatalf("expected agent-1, got %s", store.lastAuth[0].AgentID)
+	}
+}
+
+func TestRegisterRoom_NoHumanReview_NoReviewersOK(t *testing.T) {
+	store := newMockStore()
+	store.workflows["wf-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "auto-room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-1"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{"human_review_required":false}`),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestRegisterRoom_HumanReviewNoReviewers(t *testing.T) {
+	store := newMockStore()
+	store.workflows["wf-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-1"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{"human_review_required":true}`),
+	})
+	assertValidationErr(t, err, "review_policy")
+}
+
+func TestRegisterRoom_HumanReviewEmptyReviewers(t *testing.T) {
+	store := newMockStore()
+	store.workflows["wf-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-1"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{"human_review_required":true}`),
+		ReviewPolicy:      raw(`{"allowed_reviewers":[]}`),
+	})
+	assertValidationErr(t, err, "review_policy")
+}
+
+func TestRegisterRoom_WorkflowRefNotFound(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"nonexistent"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{}`),
+	})
+	assertValidationErr(t, err, "workflow_paths")
+}
+
+func TestRegisterRoom_DuplicateID(t *testing.T) {
+	store := newMockStore()
+	store.workflows["wf-1"] = true
+	store.rooms["room-1"] = true
+	svc := NewAdminService(store)
+
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-1"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{}`),
+	})
+	if !errors.Is(err, ErrAlreadyExists) {
+		t.Fatalf("expected ErrAlreadyExists, got: %v", err)
+	}
+}
+
+func TestRegisterRoom_MissingFields(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	cases := []struct {
+		name  string
+		req   RegisterRoomReq
+		field string
+	}{
+		{"no id", RegisterRoomReq{RoomKey: "k", Version: 1, AcceptedTaskTypes: []string{"t"},
+			WorkflowPaths: raw(`[{"workflow_template_id":"wf"}]`)}, "room_definition_id"},
+		{"no key", RegisterRoomReq{RoomDefinitionID: "r", Version: 1, AcceptedTaskTypes: []string{"t"},
+			WorkflowPaths: raw(`[{"workflow_template_id":"wf"}]`)}, "room_key"},
+		{"bad version", RegisterRoomReq{RoomDefinitionID: "r", RoomKey: "k", Version: 0,
+			AcceptedTaskTypes: []string{"t"}, WorkflowPaths: raw(`[{"workflow_template_id":"wf"}]`)}, "version"},
+		{"no task types", RegisterRoomReq{RoomDefinitionID: "r", RoomKey: "k", Version: 1,
+			WorkflowPaths: raw(`[{"workflow_template_id":"wf"}]`)}, "accepted_task_types"},
+		{"no workflow_paths", RegisterRoomReq{RoomDefinitionID: "r", RoomKey: "k", Version: 1,
+			AcceptedTaskTypes: []string{"t"}}, "workflow_paths"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertValidationErr(t, svc.RegisterRoom(context.Background(), tc.req), tc.field)
+		})
+	}
+}
+
+// ============================================================
+// Full Registration Chain: skill → cell → node → workflow → room
+// ============================================================
+
+func TestFullRegistrationChain(t *testing.T) {
+	store := newMockStore()
+	svc := NewAdminService(store)
+	ctx := context.Background()
+
+	// 1. Register skill
+	if err := svc.RegisterSkill(ctx, RegisterSkillReq{
+		SkillSpecID: "sk-1", SkillKey: "translate", Version: 1, Name: "Translate",
+		Skeleton: raw(`{}`), Expression: raw(`{}`), Constraints: raw(`{}`),
+	}); err != nil {
+		t.Fatalf("register skill: %v", err)
+	}
+
+	// 2. Register cell referencing skill
+	if err := svc.RegisterCell(ctx, RegisterCellReq{
+		CellSpecID: "cell-1", CellKey: "translate-cell", Version: 1, Goal: "translate",
+		SkillRefs:      []string{"sk-1"},
+		InputSchema:    raw(`{}`), OutputSchema: raw(`{}`),
+		Plan:           raw(`{}`), RetryPolicy: raw(`{}`), ExitConditions: raw(`{}`),
+	}); err != nil {
+		t.Fatalf("register cell: %v", err)
+	}
+
+	// 3. Register node template referencing cell
+	if err := svc.RegisterNodeTemplate(ctx, RegisterNodeTemplateReq{
+		NodeTemplateID: "nt-1", NodeKey: "translate-node", Version: 1, Name: "Translate Node",
+		NodeType: "production", MainCellID: "cell-1",
+	}); err != nil {
+		t.Fatalf("register node template: %v", err)
+	}
+
+	// 4. Register workflow referencing node template
+	if err := svc.RegisterWorkflow(ctx, RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "default", Version: 1, Name: "Default Workflow",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "nt-1", IsFinal: true},
+		},
+	}); err != nil {
+		t.Fatalf("register workflow: %v", err)
+	}
+
+	// 5. Register room referencing workflow
+	if err := svc.RegisterRoom(ctx, RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "translate-room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"translate"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-1"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{"human_review_required":false}`),
+	}); err != nil {
+		t.Fatalf("register room: %v", err)
+	}
+
+	// Verify all assets exist
+	for id := range store.skills {
+		if id != "sk-1" {
+			t.Errorf("unexpected skill: %s", id)
+		}
+	}
+	if !store.rooms["room-1"] {
+		t.Fatal("room not persisted")
+	}
+}
+
+// ============================================================
+// Registration Order Enforcement
+// ============================================================
+
+func TestRegistrationOrder_CellBeforeSkill(t *testing.T) {
+	svc := NewAdminService(newMockStore()) // empty store — no skills
+	err := svc.RegisterCell(context.Background(), RegisterCellReq{
+		CellSpecID: "cell-1", CellKey: "k", Version: 1, Goal: "g",
+		SkillRefs:      []string{"sk-not-registered"},
+		InputSchema:    raw(`{}`), OutputSchema: raw(`{}`),
+		Plan:           raw(`{}`), RetryPolicy: raw(`{}`), ExitConditions: raw(`{}`),
+	})
+	assertValidationErr(t, err, "skill_refs")
+}
+
+func TestRegistrationOrder_NodeBeforeCell(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterNodeTemplate(context.Background(), RegisterNodeTemplateReq{
+		NodeTemplateID: "nt-1", NodeKey: "k", Version: 1, Name: "n",
+		NodeType: "production", MainCellID: "cell-not-registered",
+	})
+	assertValidationErr(t, err, "main_cell_id")
+}
+
+func TestRegistrationOrder_WorkflowBeforeNode(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterWorkflow(context.Background(), RegisterWorkflowReq{
+		WorkflowTemplateID: "wf-1", WorkflowKey: "k", Version: 1, Name: "n",
+		Steps: []WorkflowStepReq{
+			{Position: 0, NodeTemplateID: "nt-not-registered", IsFinal: true},
+		},
+	})
+	assertValidationErr(t, err, "steps")
+}
+
+func TestRegistrationOrder_RoomBeforeWorkflow(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	err := svc.RegisterRoom(context.Background(), RegisterRoomReq{
+		RoomDefinitionID:  "room-1",
+		RoomKey:           "room",
+		Version:           1,
+		AcceptedTaskTypes: []string{"t"},
+		WorkflowPaths:     raw(`[{"workflow_template_id":"wf-not-registered"}]`),
+		SeatPolicy:        raw(`{"max_seats":1}`),
+		InstancePolicy:    raw(`{}`),
+	})
+	assertValidationErr(t, err, "workflow_paths")
+}
