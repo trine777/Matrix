@@ -189,7 +189,9 @@ func (s *PublishService) StagedPublish(ctx context.Context, req StagedPublishReq
 	if failed {
 		status = "failed"
 	}
-	_ = s.store.UpdateReleaseStatus(ctx, req.ReleaseID, status, failReason)
+	if err := s.store.UpdateReleaseStatus(ctx, req.ReleaseID, status, failReason); err != nil {
+		return nil, fmt.Errorf("update release status to %s: %w", status, err)
+	}
 
 	return &StagedPublishResult{
 		ReleaseID: req.ReleaseID,
