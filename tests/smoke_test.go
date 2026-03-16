@@ -32,6 +32,7 @@ func newTestServer() http.Handler {
 	handler.RegisterAdminRoutes(mux, nil)
 	handler.RegisterPluginRoutes(mux, nil)
 	handler.RegisterReviewRoutes(mux, nil)
+	handler.RegisterDeployRoutes(mux, nil)
 	return handler.RequestLogging(mux)
 }
 
@@ -85,6 +86,8 @@ func TestSmoke_AllRoutesMounted(t *testing.T) {
 		{"POST", "/api/review/submit", 501},
 		{"POST", "/api/review/close", 501},
 		{"POST", "/api/review/abandon", 501},
+		// Deploy stubs
+		{"POST", "/api/deploy/room", 501},
 	}
 
 	srv := newTestServer()
