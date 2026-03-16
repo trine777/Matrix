@@ -124,26 +124,30 @@ func TestIntegration_DeployRoom_ValidateAndPublish(t *testing.T) {
 		t.Fatalf("publish step failed: %+v", result.Steps[1])
 	}
 
-	// Verify release exists in database.
+	// All 4 steps must pass: validate → publish → smoke → promote.
+	if len(result.Steps) != 4 {
+		t.Fatalf("expected 4 steps, got %d", len(result.Steps))
+	}
+	for i, s := range result.Steps {
+		t.Logf("  step[%d]: %s passed=%v detail=%s", i, s.Step, s.Passed, s.Detail)
+		if !s.Passed && !s.Skipped {
+			t.Errorf("step %s failed: %s", s.Step, s.Detail)
+		}
+	}
+	if !result.Active {
+		t.Fatalf("expected active=true, got false")
+	}
+
+	// Verify release is active in database.
 	var status string
 	err := pool.QueryRow(context.Background(),
 		"SELECT status FROM releases WHERE release_id = $1", "integ-test-001").Scan(&status)
 	if err != nil {
 		t.Fatalf("query release: %v", err)
 	}
-	// Status depends on smoke test outcome, but it should be at least "staged".
-	t.Logf("release status: %s, steps: %d, active: %v", status, len(result.Steps), result.Active)
-	for i, s := range result.Steps {
-		t.Logf("  step[%d]: %s passed=%v skipped=%v detail=%s", i, s.Step, s.Passed, s.Skipped, s.Detail)
+	if status != "active" {
+		t.Fatalf("expected release status 'active', got %q", status)
 	}
-
-	// Diagnostic: count registered assets.
-	var nodeCount, cellCount, wfCount, roomCount int
-	pool.QueryRow(context.Background(), "SELECT count(*) FROM node_templates").Scan(&nodeCount)
-	pool.QueryRow(context.Background(), "SELECT count(*) FROM cell_specs").Scan(&cellCount)
-	pool.QueryRow(context.Background(), "SELECT count(*) FROM workflow_templates").Scan(&wfCount)
-	pool.QueryRow(context.Background(), "SELECT count(*) FROM room_definitions").Scan(&roomCount)
-	t.Logf("DB assets: nodes=%d cells=%d workflows=%d rooms=%d", nodeCount, cellCount, wfCount, roomCount)
 
 	// Cleanup: remove test data.
 	t.Cleanup(func() {
