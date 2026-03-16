@@ -15,12 +15,13 @@ v1-design/
 │   ├── api-rules.md       # 版本绑定、路径选择、并发、幂等
 │   ├── data-ownership.md  # 五层数据模型、归属规则、守卫者
 │   ├── nail-protocol.md   # 灵钉接入协议 (ONIP) 全管线
-│   └── system-engineering.md  # 架构决策点 (待更新)
+│   └── system-engineering.md  # 历史讨论稿 (informational, 非规范来源)
 │
 └── engineering/           # 工程层 (可执行级)
     ├── state-machines.md  # 三套转换表: from→trigger→guard→to→side_effect
     ├── plugin-api.md      # Plugin API 精确 schema + 错误码
-    ├── main-chains.md     # 主链伪代码: create-task / enter-room / finish-node
+    ├── review-api.md      # Review API 精确 schema + 错误码
+    ├── main-chains.md     # 主链伪代码: create-task / enter-room / finish-node / review-submit
     └── persistence.md     # 持久化模型: 每字段分类 + 幂等键 + 不可变标记
 ```
 

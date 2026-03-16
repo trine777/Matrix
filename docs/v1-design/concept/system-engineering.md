@@ -1,4 +1,9 @@
-# Matrix v1 — 系统工程讨论稿
+# Matrix v1 — 系统工程讨论稿 (INFORMATIONAL — 非规范来源)
+
+> **⚠️ 本文档已降级为历史讨论记录，不作为实现依据。**
+> 规范来源仅限: concept/{concept-model, contracts, api-rules, data-ownership}.md + engineering/*.md
+> 本文中的开放问题已在正式规范中冻结 (详见 state-machines.md Agent 掉线恢复策略)。
+> **注意**: 下文 demo 交互链描述 (§决策3 等) 已被 plugin-api.md 协议顺序约束取代，请勿据此实现。
 
 > 不是 demo 的翻译。从"这个系统到底在解决什么问题"开始重新推导。
 

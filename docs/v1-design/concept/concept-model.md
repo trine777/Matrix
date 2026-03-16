@@ -131,12 +131,42 @@ required_fields:          # 满足即可进入 Matrix v1 治理体系
   - memory_slots          # 记忆槽定义
   - quality_gates         # 质量门槛
   - output_schema         # 输出结构
-  - seat_policy           # 座位策略 (单座/多座, 分配, 回收)
-  - instance_policy       # 实例化策略 (是否多实例, 重入, retry 策略)
+  - seat_policy           # 座位策略 (详见下方 v1 字段定义)
+  - instance_policy       # 实例化策略 (详见下方 v1 字段定义)
 
 optional_fields:
   - review_policy         # 审核策略 (是否需要, 角色, 条件)
 ```
+
+#### seat_policy v1 字段
+
+```yaml
+seat_policy:
+  max_seats: integer          # v1 固定 1 (单 Seat per RoomInstance)
+  allow_takeover: boolean     # 是否允许另一 Agent 通过 resume-instance 接手 blocked 实例
+  ttl: integer                # Seat heartbeat TTL (秒, 默认 300)
+  grace_period: integer       # heartbeat_lost 宽限期 (秒, 默认 30)
+```
+
+#### instance_policy v1 字段
+
+```yaml
+instance_policy:
+  max_retries: integer              # 单节点最大重试次数 (默认 3)
+  max_revision_rounds: integer      # Task 最大 revision 轮次 (默认 3)
+  max_blocked_duration: integer     # blocked 最大持续时间 (秒, 超时触发 R19, 默认 3600)
+  human_review_required: boolean    # is_final 完成后是否需要人工审核 (true → T5a, false → T5b)
+```
+
+#### review_policy v1 字段
+
+```yaml
+review_policy:                        # optional — 仅控制"谁能审"，不控制"是否审"
+  allowed_reviewers: [string]         # 有权审核该 Room 下 Task 的 reviewer_id 列表
+```
+
+> **职责分离**: `instance_policy.human_review_required` 决定是否进入人工审核 (T5a/T5b 分流的唯一依据)。`review_policy` 仅决定谁有权执行审核。两者正交：human_review_required=true 但 review_policy 缺失 → 系统报错 (注册时校验)。human_review_required=false → review_policy 不生效。
+> **v1 简化**: reviewer 权限由 review_policy.allowed_reviewers 声明。Admin 注册 Room 时自动写入 Review ACL (persistence §10)。review-submit 的 403 判定 = reviewer_id 在 Review ACL 中有 active 记录。
 
 ### 4.4 Room 定义层 vs 运行层
 
@@ -231,22 +261,28 @@ created → accepted → assigned → in_progress → pending_review → approve
 ```
 
 - Task 是业务工作请求的状态载体
-- Task 创建时冻结 room_definition_id + task_type，不冻结 workflow_path
+- Task 创建时冻结 task_type (W1)。Room 通过 requested_room_key 或 room_definition_id 指定，matched_room_definition_id 在 room-match 时 set-once
 - workflow_path 冻结在 RoomInstance（enter-room 时选定）
-- Review 挂在 Task 上，不挂在 RoomInstance 上
-- rejected 可触发新的 RoomInstance (revision++, 重新 path dispatch)
-- 唯一终态: closed (不用 success)。approved 是审核通过态，closed 是关闭态
+- Review 挂在 Task 上 (通过 ReviewRecord append-only 记录，Task 持有 current_review_ref)
+- rejected 瞬态回到 accepted，Agent 重新 enter-room 创建新 RoomInstance (revision++, 重新 path dispatch)。enter-room 是创建 RoomInstance 的唯一入口
+- 终态: closed (唯一正常终态) 和 failed (唯一失败终态)。failed 不再转 closed
+- T5 分流: human_review_required → pending_review (T5a), !human_review_required → 直接 approved (T5b, 创建 auto ReviewRecord)
+- Task abandon 不直接操作 Seat，通过 RoomInstance 级联释放
 
 ### 6.2 RoomInstance 生命周期 (运行层)
 
 ```
 created → running → completed → archived
-             ↓  ↑
-          blocked
-             ↓  ↑
-          retrying
+  ↓  ↓       ↓  ↑
+  ↓  blocked ←  ↓
+  ↓    ↓  ↑     ↓
+  ↓  retrying   ↓
+  ↓    ↓        ↓
+  → failed → archived
 ```
 
+- created/retrying 均有失败出口 (chain_assembly/context_fetch 失败)，不存在卡死状态
+- completed/failed 为准终态，仅可归档 → archived (真正终态)
 - RoomInstance 管"这次房内执行跑到哪了"
 - 一个 Task 可以生成一个或多个 RoomInstance
 - RoomInstance 完成后，Task 进入 pending_review / approved / rejected / failed
@@ -368,22 +404,25 @@ chain_assembly_xingji 与 CellSpec 的分工:
 
 ### 8.1 两层路由
 
-**A. Global Room Matching (选房间)**
+**A. Room 指定 (调用方负责)**
 
 ```
-Step 1: 根据 task_type / intent_hint 匹配候选 Room
-Step 2: 选择一个 Room Definition
+v1: 调用方通过 requested_room_key 或 room_definition_id 显式指定 Room
+    系统验证 task_type ∈ Room.accepted_task_types，不做自动匹配
+    两者都未指定 → 422
 ```
 
-accepted_task_types 用来选 Room，不用来选 Path。
+accepted_task_types 用于验证调用方选择的 Room 是否接受该 task_type，不用于系统自动选房。
 
-**B. In-Room Path Dispatch (选路径)**
+> **v2 展望**: 未来可能支持 Global Room Matching (系统根据 task_type / intent_hint 自动选候选 Room)。v1 先收敛为调用方指定。
+
+**B. In-Room Path Dispatch (系统负责)**
 
 ```
-Step 3: Room 的 dispatch_rules 生成候选 paths
-Step 4: 调用方 path_hint 作为偏好 (非强制)
-Step 5: entry_xingji 在候选集内评分选择
-Step 6: 结果写入 RoomInstance.path_resolution
+Step 1: Room 的 dispatch_rules 生成候选 paths
+Step 2: 调用方 path_hint 作为偏好 (非强制)
+Step 3: entry_xingji 在候选集内评分选择
+Step 4: 结果写入 RoomInstance.path_resolution
 ```
 
 ### 8.2 调用方输入
@@ -453,6 +492,7 @@ RoomInstance:
     room_definition_id: string
     task_id: string
     requester_id: string         # 谁发起/拥有这次任务
+    revision: integer            # 第几次实例化 (reject 后 revision++)
 
   seat_bindings:                 # 执行绑定 (与 identity 分离)
     - seat_id: string
@@ -466,7 +506,7 @@ RoomInstance:
     workflow_path: string
     current_node: string
     completed_nodes: [string]
-    pending_nodes: [string]
+    pending_nodes: [string]      # 派生: workflow_path.steps - completed - current
     path_resolution:             # 选择审计 (完整字段)
       selected_path: string
       candidate_paths: [string]
@@ -479,7 +519,7 @@ RoomInstance:
   runtime_context:
     intermediate_artifacts: object
     assembled_context: object
-    retries: integer
+    retry_count: integer         # 当前节点重试次数
 
   local_memory:
     task_local_memory: object
@@ -488,13 +528,16 @@ RoomInstance:
   quality:
     gate_status: object
     flags: [string]
-    score: number
 
   output:
     final_deliverables: object
 
   lifecycle:
-    status: enum [created, running, blocked, retrying, completed, archived]
+    status: enum [created, running, blocked, retrying, completed, failed, archived]
+    resumable: boolean           # blocked 时是否允许 resume (R18 设 true)
+    blocked_reason: string?      # blocked 原因 (agent_lost / context_unavailable)
+    blocked_at: timestamp?       # 进入 blocked 的时间 (用于 blocked_duration 计算)
+    failure_reason: string?      # failed 原因 (blocked_timeout / resume_hard_failure / fail_exhausted)
 ```
 
 ---
@@ -539,8 +582,8 @@ TaskContract:
   constraints:
     output_required_fields: [string]
     artifact_type: string
-    allowed_tools: [string]
-    allowed_scripts: [string]
+    allowed_tools: [string]         # v1: Agent 直接调用，Matrix 不代理
+    allowed_scripts: [string]       # v1: Agent 直接调用，Matrix 不代理
     max_retries: integer
 
   # 运行时 (只读)

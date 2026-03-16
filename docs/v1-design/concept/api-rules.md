@@ -8,13 +8,13 @@
 
 | 规则 | 描述 |
 |------|------|
-| **task_creation** | Task 冻结 room_definition_id + task_type，终身不变。Room Definition 演化不影响已有 RoomInstance |
+| **task_creation** | Task 冻结 task_type (W1)。Room 通过 requested_room_key 或 room_definition_id 指定，matched_room_definition_id 在 room-match 时 set-once。Room Definition 版本化不可变，演化不影响已有 RoomInstance |
 | **path_binding** | workflow_path 冻结在 RoomInstance（enter-room 时选定），不冻结在 Task |
 | **room_instance** | 每个 Task 入房时创建 RoomInstance，绑定 room_definition 快照 + 选定的 workflow_path |
 | **retry_version** | retry 复用原 RoomInstance 的 workflow path，不重新解析 |
-| **review_reject** | reject 可触发新 RoomInstance（revision++, step=0），复用同一 room_definition，重新 path dispatch |
+| **review_reject** | reject 后 Task 回到 accepted，Agent 重新 enter-room 创建新 RoomInstance（revision++），复用同一 room_definition，重新 path dispatch。enter-room 是创建 RoomInstance 的唯一入口 |
 | **room_archive** | archived Room Definition 只读，历史 RoomInstance/artifact 仍可查询 |
-| **responses** | task 相关响应 MUST 包含 task_id + instance_id + room_definition_id |
+| **responses** | instance-bound 响应 MUST 包含 task_id + instance_id + room_definition_id。create-task 响应只含 task_id + matched_room_definition_id + status (尚无 instance) |
 
 ## 并发规则
 
@@ -23,8 +23,8 @@
 | **seat_exclusivity** | 一个 Seat 同时至多一个 Agent。第二个 Agent → 409 Conflict |
 | **seat_lease** | Seat 有 TTL。Agent 必须定期 heartbeat。超时 → heartbeat_lost (宽限期) → released |
 | **seat_per_instance** | RoomInstance 按 seat_policy 分配 Seat (v1 默认单 Seat) |
-| **artifact_submit** | 同 (instance_id, node_id, version) 只接受一份 artifact (last-write-wins within revision) |
-| **finish_node** | 幂等：同 (instance_id, step_index) 第二次调用返回缓存结果，不重复执行 |
+| **artifact_submit** | 幂等：submit_request_id 去重。artifact_revision 服务端递增，content 不可变 |
+| **finish_node** | 幂等：finish_request_id 去重。第二次调用返回缓存结果，不重复执行 |
 | **room_evolve_lock** | Room Definition 演化需要无 active RoomInstance，否则 400 |
 
 ## 路径选择
@@ -46,13 +46,14 @@
 |------|------|---------|
 | **admin** | 系统运营，创建 room/skill/cell/workflow | Admin API 全部 |
 | **agent** | 执行 agent，跑 task | Plugin API（需先 request-plugin 认证）|
-| **reviewer** | 审核人 | Review API（需 assigned 为 reviewer）|
+| **reviewer** | 审核人 | Review API（需在 Review ACL 中有 active 记录）|
 | **viewer** | 只读 | Pixel API + / + /agent-kit |
 
 ### 认证序列
 
 ```
 agent:  request-plugin(credentials) → enter-room(path selection → RoomInstance created) → {contract → submit → finish}* → 等 review
+        blocked 恢复: resume-instance → {contract → submit → finish}* → 等 review
 admin:  API Key / JWT
 viewer: 无认证（公开只读）
 ```
@@ -62,10 +63,12 @@ viewer: 无认证（公开只读）
 | 端点 | 幂等 Key |
 |------|----------|
 | create-task | 调用方提供 idempotency_key (required)。无服务端自动生成 |
-| enter-room | hash(room_id + task_id + agent_id) |
-| submit-artifact | hash(instance_id + node_id + artifact_revision) |
-| finish-node | hash(instance_id + current_step_index) |
-| review/submit | hash(task_id + decision + round) |
+| enter-room | enter_room_request_id (调用方提供, required) + UNIQUE(task_id, revision) 兜底 |
+| submit-artifact | submit_request_id (调用方提供, required) |
+| finish-node | finish_request_id (调用方提供, required) |
+| resume-instance | resume_request_id (调用方提供, required) |
+| review/submit | review_request_id (调用方提供, required) |
+| close-task | close_request_id (调用方提供, required) |
 
 行为:
 - 首次: 正常执行，存结果
@@ -88,8 +91,8 @@ skill → cell → node_template → workflow → room_definition
 ## 关闭策略
 
 ```
-human_review_required=true:  approved → closed (score required before close)
-human_review_required=false: approved → closed (auto-close, score optional)
-统一适用于 approved 和 force_select 两条路径
-唯一终态名: closed (不用 success)
+approved → closed: guard ReviewRecord 存在 (T5b/T8/T9 均已创建)
+failed: 真正终态，不转 closed。log_report 在进入 failed 时完成
+终态: closed (正常完成) + failed (失败)。两者均无出边
+所有进入 approved 的路径 (含自动通过 T5b) 都创建 ReviewRecord
 ```

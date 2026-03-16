@@ -191,9 +191,9 @@ context_fetch_xingji 负责装配本节点的执行上下文
 | 规则 | 描述 |
 |------|------|
 | 向后兼容 | SkillSpec output required_fields 只能增不能删 |
-| 破坏性变更 | input required 增加、output 删除、state_chain 长度变 → 需新 skill_id |
-| Cell 版本联动 | CellSpec 引用的 SkillSpec 有破坏性变更 → 需新 cell_id |
-| 覆盖注册 | 同 ID 重新 register 幂等覆盖 |
+| 破坏性变更 | input required 增加、output 删除、state_chain 长度变 → 必须创建新版本 (新 skill_spec_id) |
+| Cell 版本联动 | CellSpec 引用的 SkillSpec 有破坏性变更 → 必须创建新 CellSpec 版本 (新 cell_spec_id) |
+| 版本注册 | 新版本 = 新记录 (新 xxx_spec_id)，不覆盖旧版本。旧版本通过 supersedes_id 链接 |
 | 版本格式 | S{skeleton}.{patch}-E{expression}-A{atoms}-L{loops} |
 
 ---

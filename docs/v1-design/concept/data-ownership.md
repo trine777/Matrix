@@ -10,10 +10,12 @@
 
 | 实体 | 归属 | 写入者 | 规则 |
 |------|------|--------|------|
-| SkillSpec | 全局共享 | Admin / 编译器 | OrganNail 编译产物，原子执行单元 |
-| CellSpec | 全局共享 | Admin / 显式定义 | 引用 SkillSpec，最小可运行编组 |
-| NodeTemplate | 全局共享 | Admin | 引用 CellSpec (main_cell_id)，不直接引用 Skill |
-| WorkflowTemplate | 全局共享 | Admin | 引用 NodeTemplate |
+| SkillSpec | 全局共享 | Admin / 编译器 | OrganNail 编译产物，版本化不可变 (skill_key + skill_spec_id) |
+| CellSpec | 全局共享 | Admin / 显式定义 | 引用 SkillSpec 具体版本，版本化不可变 (cell_key + cell_spec_id) |
+| NodeTemplate | 全局共享 | Admin | 引用 CellSpec 具体版本 (main_cell_id)，版本化不可变 |
+| WorkflowTemplate | 全局共享 | Admin | 引用 NodeTemplate 具体版本，版本化不可变 |
+
+**版本化规则**: 所有定义资产不可变。新版本 = 新记录 (新 ID)，supersedes_id 链接前代。status: candidate → stable → deprecated → archived。
 
 ### Layer 1: Room Definition — 任务世界容器
 
@@ -27,9 +29,9 @@
 | memory_slots | Room | Admin | 局部记忆槽定义 |
 | quality_gates | Room | Admin | 质量门槛 |
 | output_schema | Room | Admin | 输出结构定义 |
-| seat_policy | Room | Admin | 座位策略 (单座/多座, 分配, 回收) |
-| instance_policy | Room | Admin | 实例化策略 (多实例, 重入, retry) |
-| review_policy | Room | Admin (optional) | 审核策略 |
+| seat_policy | Room | Admin | 座位策略: {max_seats, allow_takeover, ttl, grace_period} |
+| instance_policy | Room | Admin | 实例化策略: {max_retries, max_revision_rounds, max_blocked_duration, human_review_required} |
+| review_policy | Room | Admin (optional) | 审核策略: {allowed_reviewers} (仅控制"谁能审"；"是否审"由 instance_policy.human_review_required 决定) |
 | dispatch_rules | Room | Admin | 任务类型 → 路径的匹配规则 |
 | xingji_specs | Room | Admin | XingJi 声明式规则 |
 
@@ -56,7 +58,12 @@
 | local_memory | RoomInstance | Agent / Matrix | 任务局部记忆 |
 | gate_status | RoomInstance | quality_control_xingji | 质量门控状态 |
 | final_deliverables | RoomInstance | Matrix (确认时) | 最终输出 |
-| lifecycle_status | RoomInstance | Matrix | created/running/blocked/retrying/completed/archived |
+| revision | RoomInstance | Matrix (write-once) | 第几次实例化 (reject 后 revision++) |
+| lifecycle_status | RoomInstance | Matrix | created/running/blocked/retrying/completed/failed/archived |
+| resumable | RoomInstance | Matrix | blocked 时是否允许 resume (R18 设 true) |
+| blocked_reason | RoomInstance | Matrix | blocked 原因 (agent_lost / context_unavailable) |
+| blocked_at | RoomInstance | Matrix | 进入 blocked 的时间 |
+| failure_reason | RoomInstance | Matrix | failed 原因 (blocked_timeout / resume_hard_failure / fail_exhausted) |
 
 ### Layer 3: Task — 业务治理
 
@@ -65,8 +72,9 @@
 | TaskIdentity | Task | Matrix (write-once) | 创建后不变 |
 | TaskLifecycle | Task | Matrix (每次转换) | 业务状态机实时更新 |
 | input | Task | 调用方 (创建时) | 外部输入 (task_type, intent_hint 等) |
-| instance_refs | Task | Matrix | 关联的 RoomInstance ID 列表 |
-| review | Task | Reviewer | 审核结果 (挂在 Task 上，不挂 RoomInstance) |
+| instance_refs | Task | Matrix | 派生缓存 (真相源 = RoomInstance 表 where task_id) |
+| current_review_ref | Task | Matrix | 指向最新 ReviewRecord.review_id |
+| ReviewRecord | Task 关联 | Reviewer | append-only 审核记录 (review_id, round, decision, score, feedback) |
 | output | Task | Matrix (确认时) | RoomInstance deliverables 的子集 |
 | logs | Task | Agent + Matrix | 执行日志 |
 
@@ -100,6 +108,7 @@
 | seat_id | Seat | Matrix | RoomInstance 内的执行插槽 |
 | agent_id | Seat | Matrix | 当前占据的 Agent |
 | status | Seat | Matrix | idle/reserved/occupied/heartbeat_lost(瞬态)/released/recycled |
+| lease_generation | Seat | Matrix | 每次 reserve/occupy 递增，heartbeat 必须匹配，防陈旧心跳 |
 | lease_ttl | Seat | Matrix | 心跳超时 |
 | grace_period | Seat | Matrix | heartbeat_lost 宽限期，超时自动转 released |
 
@@ -116,6 +125,16 @@
 
 ---
 
+## Auth & ACL (认证与权限)
+
+| 数据 | 归属 | 写入者 | 规则 |
+|------|------|--------|------|
+| Auth Registry | 全局 | Admin | Agent 认证真相源: agent_id + room_definition_id + credential_hash + status (active/revoked) |
+| Review ACL | 全局 | Admin (注册 Room 时自动写入) | Reviewer 权限真相源: reviewer_id + room_definition_id + status (active/revoked) |
+| verified_agents | 内存 cache | Matrix (request-plugin) | Auth Registry 的运行时缓存，cache miss 回源校验 |
+
+---
+
 ## 临时数据（不持久化）
 
 | 数据 | 生成方式 | 说明 |
@@ -124,6 +143,13 @@
 | ExecutionChain | chain_assembly_xingji 实时装配 | CellSpec → 本次运行的可执行链 |
 | PathCandidates | entry_xingji 实时计算 | dispatch_rules → 候选路径集 |
 | GateResult | quality_control_xingji 实时检查 | 质量门控结果 |
+
+### 持久化审计记录 (append-only)
+
+| 数据 | 写入者 | 说明 |
+|------|--------|------|
+| ExecutionEventLog | Matrix (状态机/XingJi) | 所有状态迁移和执行事件，治理可解释性 |
+| ReviewRecord | Reviewer | 审核历史，每轮审核一条记录 |
 
 ---
 
