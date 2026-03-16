@@ -13,9 +13,9 @@ import (
 
 // DeployRoomReq is the request to deploy a room bundle end-to-end.
 type DeployRoomReq struct {
-	BundleDir string
-	TargetEnv string
-	ReleaseID string
+	BundleDir string `json:"bundle_dir"`
+	TargetEnv string `json:"target_env"`
+	ReleaseID string `json:"release_id"`
 }
 
 // DeployStepResult records the outcome of a single deployment step.
