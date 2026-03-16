@@ -160,9 +160,9 @@ type ArtifactInfo struct {
 }
 
 type WorkflowStep struct {
-	Position       int
-	NodeTemplateID string
-	IsFinal        bool
+	Position       int    `json:"position"`
+	NodeTemplateID string `json:"node_template_id"`
+	IsFinal        bool   `json:"is_final"`
 }
 
 type IdempotencyHit struct {
