@@ -1,0 +1,720 @@
+validator_version: 0.1.0
+bundle_id: seo_engine_draft_package
+validated_at: '2026-03-16T10:38:35.951668+00:00'
+status: failed
+checks:
+- check_id: L1-01
+  description: manifest.yaml exists
+  result: pass
+- check_id: L1-02
+  description: room/ directory has YAML files
+  result: pass
+- check_id: L1-03-cells
+  description: cells/ directory has YAML files
+  result: pass
+- check_id: L1-03-nodes
+  description: nodes/ directory has YAML files
+  result: pass
+- check_id: L1-03-workflows
+  description: workflows/ directory has YAML files
+  result: pass
+- check_id: L1-05-room-seo-engine-v1
+  description: 'manifest asset file exists: room/room-seo-engine-v1.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-article-writer
+  description: 'manifest asset file exists: cells/cell-seo-article-writer.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-competitor-analyzer
+  description: 'manifest asset file exists: cells/cell-seo-competitor-analyzer.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-content-optimizer
+  description: 'manifest asset file exists: cells/cell-seo-content-optimizer.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-delivery
+  description: 'manifest asset file exists: cells/cell-seo-delivery.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-internal-linking
+  description: 'manifest asset file exists: cells/cell-seo-internal-linking.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-keyword-researcher
+  description: 'manifest asset file exists: cells/cell-seo-keyword-researcher.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-programmatic-generator
+  description: 'manifest asset file exists: cells/cell-seo-programmatic-generator.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-schema-markup
+  description: 'manifest asset file exists: cells/cell-seo-schema-markup.yaml'
+  result: pass
+- check_id: L1-05-cell-seo-site-auditor
+  description: 'manifest asset file exists: cells/cell-seo-site-auditor.yaml'
+  result: pass
+- check_id: L1-05-node-article-write
+  description: 'manifest asset file exists: nodes/node-article-write.yaml'
+  result: pass
+- check_id: L1-05-node-competitor-analysis
+  description: 'manifest asset file exists: nodes/node-competitor-analysis.yaml'
+  result: pass
+- check_id: L1-05-node-content-optimize
+  description: 'manifest asset file exists: nodes/node-content-optimize.yaml'
+  result: pass
+- check_id: L1-05-node-deliver
+  description: 'manifest asset file exists: nodes/node-deliver.yaml'
+  result: pass
+- check_id: L1-05-node-internal-linking
+  description: 'manifest asset file exists: nodes/node-internal-linking.yaml'
+  result: pass
+- check_id: L1-05-node-keyword-research
+  description: 'manifest asset file exists: nodes/node-keyword-research.yaml'
+  result: pass
+- check_id: L1-05-node-programmatic-generate
+  description: 'manifest asset file exists: nodes/node-programmatic-generate.yaml'
+  result: pass
+- check_id: L1-05-node-schema-markup
+  description: 'manifest asset file exists: nodes/node-schema-markup.yaml'
+  result: pass
+- check_id: L1-05-node-site-audit
+  description: 'manifest asset file exists: nodes/node-site-audit.yaml'
+  result: pass
+- check_id: L1-05-wf-seo-article-v1
+  description: 'manifest asset file exists: workflows/wf-seo-article-v1.yaml'
+  result: pass
+- check_id: L1-05-wf-seo-audit-v1
+  description: 'manifest asset file exists: workflows/wf-seo-audit-v1.yaml'
+  result: pass
+- check_id: L1-05-wf-seo-programmatic-v1
+  description: 'manifest asset file exists: workflows/wf-seo-programmatic-v1.yaml'
+  result: pass
+- check_id: L2-01
+  description: manifest is loadable YAML
+  result: pass
+- check_id: L2-10-bundle
+  description: manifest has 'bundle' section
+  result: warn
+  detail: old manifest format detected (has package_id instead of bundle.*). Upgrade
+    to ROOM-BUNDLE-SPEC v0.1 format.
+- check_id: L2-10-provenance
+  description: manifest has 'provenance' section
+  result: warn
+  detail: old provenance format (generated_from). Upgrade to provenance.*.
+- check_id: L2-10-assets
+  description: manifest has 'assets' section
+  result: warn
+  detail: old assets format (artifacts). Upgrade to assets.*.
+- check_id: L2-10-compatibility
+  description: manifest has 'compatibility' section
+  result: fail
+  detail: section missing
+- check_id: L2-20-publish
+  description: manifest has 'publish' section
+  result: warn
+  detail: recommended section missing
+- check_id: L3-cell-cell-seo-article-writer-cell_spec_id
+  description: cell cell-seo-article-writer has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-cell_key
+  description: cell cell-seo-article-writer has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-version
+  description: cell cell-seo-article-writer has version
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-goal
+  description: cell cell-seo-article-writer has goal
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-version-int
+  description: cell cell-seo-article-writer version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-competitor-analyzer-cell_spec_id
+  description: cell cell-seo-competitor-analyzer has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-competitor-analyzer-cell_key
+  description: cell cell-seo-competitor-analyzer has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-competitor-analyzer-version
+  description: cell cell-seo-competitor-analyzer has version
+  result: pass
+- check_id: L3-cell-cell-seo-competitor-analyzer-goal
+  description: cell cell-seo-competitor-analyzer has goal
+  result: pass
+- check_id: L3-cell-cell-seo-competitor-analyzer-version-int
+  description: cell cell-seo-competitor-analyzer version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-content-optimizer-cell_spec_id
+  description: cell cell-seo-content-optimizer has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-content-optimizer-cell_key
+  description: cell cell-seo-content-optimizer has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-content-optimizer-version
+  description: cell cell-seo-content-optimizer has version
+  result: pass
+- check_id: L3-cell-cell-seo-content-optimizer-goal
+  description: cell cell-seo-content-optimizer has goal
+  result: pass
+- check_id: L3-cell-cell-seo-content-optimizer-version-int
+  description: cell cell-seo-content-optimizer version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-delivery-cell_spec_id
+  description: cell cell-seo-delivery has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-delivery-cell_key
+  description: cell cell-seo-delivery has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-delivery-version
+  description: cell cell-seo-delivery has version
+  result: pass
+- check_id: L3-cell-cell-seo-delivery-goal
+  description: cell cell-seo-delivery has goal
+  result: pass
+- check_id: L3-cell-cell-seo-delivery-version-int
+  description: cell cell-seo-delivery version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-internal-linking-cell_spec_id
+  description: cell cell-seo-internal-linking has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-internal-linking-cell_key
+  description: cell cell-seo-internal-linking has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-internal-linking-version
+  description: cell cell-seo-internal-linking has version
+  result: pass
+- check_id: L3-cell-cell-seo-internal-linking-goal
+  description: cell cell-seo-internal-linking has goal
+  result: pass
+- check_id: L3-cell-cell-seo-internal-linking-version-int
+  description: cell cell-seo-internal-linking version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-keyword-researcher-cell_spec_id
+  description: cell cell-seo-keyword-researcher has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-keyword-researcher-cell_key
+  description: cell cell-seo-keyword-researcher has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-keyword-researcher-version
+  description: cell cell-seo-keyword-researcher has version
+  result: pass
+- check_id: L3-cell-cell-seo-keyword-researcher-goal
+  description: cell cell-seo-keyword-researcher has goal
+  result: pass
+- check_id: L3-cell-cell-seo-keyword-researcher-version-int
+  description: cell cell-seo-keyword-researcher version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-programmatic-generator-cell_spec_id
+  description: cell cell-seo-programmatic-generator has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-programmatic-generator-cell_key
+  description: cell cell-seo-programmatic-generator has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-programmatic-generator-version
+  description: cell cell-seo-programmatic-generator has version
+  result: pass
+- check_id: L3-cell-cell-seo-programmatic-generator-goal
+  description: cell cell-seo-programmatic-generator has goal
+  result: pass
+- check_id: L3-cell-cell-seo-programmatic-generator-version-int
+  description: cell cell-seo-programmatic-generator version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-schema-markup-cell_spec_id
+  description: cell cell-seo-schema-markup has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-schema-markup-cell_key
+  description: cell cell-seo-schema-markup has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-schema-markup-version
+  description: cell cell-seo-schema-markup has version
+  result: pass
+- check_id: L3-cell-cell-seo-schema-markup-goal
+  description: cell cell-seo-schema-markup has goal
+  result: pass
+- check_id: L3-cell-cell-seo-schema-markup-version-int
+  description: cell cell-seo-schema-markup version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-site-auditor-cell_spec_id
+  description: cell cell-seo-site-auditor has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-site-auditor-cell_key
+  description: cell cell-seo-site-auditor has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-site-auditor-version
+  description: cell cell-seo-site-auditor has version
+  result: pass
+- check_id: L3-cell-cell-seo-site-auditor-goal
+  description: cell cell-seo-site-auditor has goal
+  result: pass
+- check_id: L3-cell-cell-seo-site-auditor-version-int
+  description: cell cell-seo-site-auditor version is integer >= 1
+  result: pass
+- check_id: L3-node-node-article-write-node_template_id
+  description: node node-article-write has node_template_id
+  result: pass
+- check_id: L3-node-node-article-write-node_key
+  description: node node-article-write has node_key
+  result: pass
+- check_id: L3-node-node-article-write-version
+  description: node node-article-write has version
+  result: pass
+- check_id: L3-node-node-article-write-name
+  description: node node-article-write has name
+  result: pass
+- check_id: L3-node-node-article-write-node_type
+  description: node node-article-write has node_type
+  result: pass
+- check_id: L3-node-node-article-write-main_cell_id
+  description: node node-article-write has main_cell_id
+  result: pass
+- check_id: L3-node-node-article-write-version-int
+  description: node node-article-write version is integer >= 1
+  result: pass
+- check_id: L3-node-node-article-write-node-type-enum
+  description: node node-article-write node_type is valid
+  result: pass
+- check_id: L3-node-node-competitor-analysis-node_template_id
+  description: node node-competitor-analysis has node_template_id
+  result: pass
+- check_id: L3-node-node-competitor-analysis-node_key
+  description: node node-competitor-analysis has node_key
+  result: pass
+- check_id: L3-node-node-competitor-analysis-version
+  description: node node-competitor-analysis has version
+  result: pass
+- check_id: L3-node-node-competitor-analysis-name
+  description: node node-competitor-analysis has name
+  result: pass
+- check_id: L3-node-node-competitor-analysis-node_type
+  description: node node-competitor-analysis has node_type
+  result: pass
+- check_id: L3-node-node-competitor-analysis-main_cell_id
+  description: node node-competitor-analysis has main_cell_id
+  result: pass
+- check_id: L3-node-node-competitor-analysis-version-int
+  description: node node-competitor-analysis version is integer >= 1
+  result: pass
+- check_id: L3-node-node-competitor-analysis-node-type-enum
+  description: node node-competitor-analysis node_type is valid
+  result: pass
+- check_id: L3-node-node-content-optimize-node_template_id
+  description: node node-content-optimize has node_template_id
+  result: pass
+- check_id: L3-node-node-content-optimize-node_key
+  description: node node-content-optimize has node_key
+  result: pass
+- check_id: L3-node-node-content-optimize-version
+  description: node node-content-optimize has version
+  result: pass
+- check_id: L3-node-node-content-optimize-name
+  description: node node-content-optimize has name
+  result: pass
+- check_id: L3-node-node-content-optimize-node_type
+  description: node node-content-optimize has node_type
+  result: pass
+- check_id: L3-node-node-content-optimize-main_cell_id
+  description: node node-content-optimize has main_cell_id
+  result: pass
+- check_id: L3-node-node-content-optimize-version-int
+  description: node node-content-optimize version is integer >= 1
+  result: pass
+- check_id: L3-node-node-content-optimize-node-type-enum
+  description: node node-content-optimize node_type is valid
+  result: pass
+- check_id: L3-node-node-deliver-node_template_id
+  description: node node-deliver has node_template_id
+  result: pass
+- check_id: L3-node-node-deliver-node_key
+  description: node node-deliver has node_key
+  result: pass
+- check_id: L3-node-node-deliver-version
+  description: node node-deliver has version
+  result: pass
+- check_id: L3-node-node-deliver-name
+  description: node node-deliver has name
+  result: pass
+- check_id: L3-node-node-deliver-node_type
+  description: node node-deliver has node_type
+  result: pass
+- check_id: L3-node-node-deliver-main_cell_id
+  description: node node-deliver has main_cell_id
+  result: pass
+- check_id: L3-node-node-deliver-version-int
+  description: node node-deliver version is integer >= 1
+  result: pass
+- check_id: L3-node-node-deliver-node-type-enum
+  description: node node-deliver node_type is valid
+  result: pass
+- check_id: L3-node-node-internal-linking-node_template_id
+  description: node node-internal-linking has node_template_id
+  result: pass
+- check_id: L3-node-node-internal-linking-node_key
+  description: node node-internal-linking has node_key
+  result: pass
+- check_id: L3-node-node-internal-linking-version
+  description: node node-internal-linking has version
+  result: pass
+- check_id: L3-node-node-internal-linking-name
+  description: node node-internal-linking has name
+  result: pass
+- check_id: L3-node-node-internal-linking-node_type
+  description: node node-internal-linking has node_type
+  result: pass
+- check_id: L3-node-node-internal-linking-main_cell_id
+  description: node node-internal-linking has main_cell_id
+  result: pass
+- check_id: L3-node-node-internal-linking-version-int
+  description: node node-internal-linking version is integer >= 1
+  result: pass
+- check_id: L3-node-node-internal-linking-node-type-enum
+  description: node node-internal-linking node_type is valid
+  result: pass
+- check_id: L3-node-node-keyword-research-node_template_id
+  description: node node-keyword-research has node_template_id
+  result: pass
+- check_id: L3-node-node-keyword-research-node_key
+  description: node node-keyword-research has node_key
+  result: pass
+- check_id: L3-node-node-keyword-research-version
+  description: node node-keyword-research has version
+  result: pass
+- check_id: L3-node-node-keyword-research-name
+  description: node node-keyword-research has name
+  result: pass
+- check_id: L3-node-node-keyword-research-node_type
+  description: node node-keyword-research has node_type
+  result: pass
+- check_id: L3-node-node-keyword-research-main_cell_id
+  description: node node-keyword-research has main_cell_id
+  result: pass
+- check_id: L3-node-node-keyword-research-version-int
+  description: node node-keyword-research version is integer >= 1
+  result: pass
+- check_id: L3-node-node-keyword-research-node-type-enum
+  description: node node-keyword-research node_type is valid
+  result: pass
+- check_id: L3-node-node-programmatic-generate-node_template_id
+  description: node node-programmatic-generate has node_template_id
+  result: pass
+- check_id: L3-node-node-programmatic-generate-node_key
+  description: node node-programmatic-generate has node_key
+  result: pass
+- check_id: L3-node-node-programmatic-generate-version
+  description: node node-programmatic-generate has version
+  result: pass
+- check_id: L3-node-node-programmatic-generate-name
+  description: node node-programmatic-generate has name
+  result: pass
+- check_id: L3-node-node-programmatic-generate-node_type
+  description: node node-programmatic-generate has node_type
+  result: pass
+- check_id: L3-node-node-programmatic-generate-main_cell_id
+  description: node node-programmatic-generate has main_cell_id
+  result: pass
+- check_id: L3-node-node-programmatic-generate-version-int
+  description: node node-programmatic-generate version is integer >= 1
+  result: pass
+- check_id: L3-node-node-programmatic-generate-node-type-enum
+  description: node node-programmatic-generate node_type is valid
+  result: pass
+- check_id: L3-node-node-schema-markup-node_template_id
+  description: node node-schema-markup has node_template_id
+  result: pass
+- check_id: L3-node-node-schema-markup-node_key
+  description: node node-schema-markup has node_key
+  result: pass
+- check_id: L3-node-node-schema-markup-version
+  description: node node-schema-markup has version
+  result: pass
+- check_id: L3-node-node-schema-markup-name
+  description: node node-schema-markup has name
+  result: pass
+- check_id: L3-node-node-schema-markup-node_type
+  description: node node-schema-markup has node_type
+  result: pass
+- check_id: L3-node-node-schema-markup-main_cell_id
+  description: node node-schema-markup has main_cell_id
+  result: pass
+- check_id: L3-node-node-schema-markup-version-int
+  description: node node-schema-markup version is integer >= 1
+  result: pass
+- check_id: L3-node-node-schema-markup-node-type-enum
+  description: node node-schema-markup node_type is valid
+  result: pass
+- check_id: L3-node-node-site-audit-node_template_id
+  description: node node-site-audit has node_template_id
+  result: pass
+- check_id: L3-node-node-site-audit-node_key
+  description: node node-site-audit has node_key
+  result: pass
+- check_id: L3-node-node-site-audit-version
+  description: node node-site-audit has version
+  result: pass
+- check_id: L3-node-node-site-audit-name
+  description: node node-site-audit has name
+  result: pass
+- check_id: L3-node-node-site-audit-node_type
+  description: node node-site-audit has node_type
+  result: pass
+- check_id: L3-node-node-site-audit-main_cell_id
+  description: node node-site-audit has main_cell_id
+  result: pass
+- check_id: L3-node-node-site-audit-version-int
+  description: node node-site-audit version is integer >= 1
+  result: pass
+- check_id: L3-node-node-site-audit-node-type-enum
+  description: node node-site-audit node_type is valid
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-workflow_template_id
+  description: workflow wf-seo-article-v1 has workflow_template_id
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-workflow_key
+  description: workflow wf-seo-article-v1 has workflow_key
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-version
+  description: workflow wf-seo-article-v1 has version
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-name
+  description: workflow wf-seo-article-v1 has name
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-steps
+  description: workflow wf-seo-article-v1 has steps
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-version-int
+  description: workflow wf-seo-article-v1 version is integer >= 1
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-one-final
+  description: workflow wf-seo-article-v1 has exactly 1 is_final step
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-final-at-max
+  description: workflow wf-seo-article-v1 is_final at highest position
+  result: pass
+- check_id: L3-wf-wf-seo-article-v1-sequential
+  description: workflow wf-seo-article-v1 positions are sequential
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-workflow_template_id
+  description: workflow wf-seo-audit-v1 has workflow_template_id
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-workflow_key
+  description: workflow wf-seo-audit-v1 has workflow_key
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-version
+  description: workflow wf-seo-audit-v1 has version
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-name
+  description: workflow wf-seo-audit-v1 has name
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-steps
+  description: workflow wf-seo-audit-v1 has steps
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-version-int
+  description: workflow wf-seo-audit-v1 version is integer >= 1
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-one-final
+  description: workflow wf-seo-audit-v1 has exactly 1 is_final step
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-final-at-max
+  description: workflow wf-seo-audit-v1 is_final at highest position
+  result: pass
+- check_id: L3-wf-wf-seo-audit-v1-sequential
+  description: workflow wf-seo-audit-v1 positions are sequential
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-workflow_template_id
+  description: workflow wf-seo-programmatic-v1 has workflow_template_id
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-workflow_key
+  description: workflow wf-seo-programmatic-v1 has workflow_key
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-version
+  description: workflow wf-seo-programmatic-v1 has version
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-name
+  description: workflow wf-seo-programmatic-v1 has name
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-steps
+  description: workflow wf-seo-programmatic-v1 has steps
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-version-int
+  description: workflow wf-seo-programmatic-v1 version is integer >= 1
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-one-final
+  description: workflow wf-seo-programmatic-v1 has exactly 1 is_final step
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-final-at-max
+  description: workflow wf-seo-programmatic-v1 is_final at highest position
+  result: pass
+- check_id: L3-wf-wf-seo-programmatic-v1-sequential
+  description: workflow wf-seo-programmatic-v1 positions are sequential
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-room_definition_id
+  description: room room-seo-engine-v1 has room_definition_id
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-room_key
+  description: room room-seo-engine-v1 has room_key
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-version
+  description: room room-seo-engine-v1 has version
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-accepted_task_types
+  description: room room-seo-engine-v1 has accepted_task_types
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-workflow_paths
+  description: room room-seo-engine-v1 has workflow_paths
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-capability_bindings
+  description: room room-seo-engine-v1 has capability_bindings
+  result: pass
+- check_id: L3-room-room-seo-engine-v1-version-int
+  description: room room-seo-engine-v1 version is integer >= 1
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-skill-refs
+  description: cell cell-seo-article-writer skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-competitor-analyzer-skill-refs
+  description: cell cell-seo-competitor-analyzer skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-refs
+  description: cell cell-seo-content-optimizer skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-refs
+  description: cell cell-seo-delivery skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-refs
+  description: cell cell-seo-internal-linking skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-refs
+  description: cell cell-seo-keyword-researcher skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-programmatic-generator-skill-refs
+  description: cell cell-seo-programmatic-generator skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-refs
+  description: cell cell-seo-schema-markup skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-cell-cell-seo-site-auditor-skill-refs
+  description: cell cell-seo-site-auditor skill_refs (empty, no dependencies)
+  result: pass
+- check_id: L4-node-node-article-write-main-cell
+  description: node node-article-write main_cell_id cell-seo-article-writer exists
+  result: pass
+- check_id: L4-node-node-competitor-analysis-main-cell
+  description: node node-competitor-analysis main_cell_id cell-seo-competitor-analyzer
+    exists
+  result: pass
+- check_id: L4-node-node-content-optimize-main-cell
+  description: node node-content-optimize main_cell_id cell-seo-content-optimizer
+    exists
+  result: pass
+- check_id: L4-node-node-deliver-main-cell
+  description: node node-deliver main_cell_id cell-seo-delivery exists
+  result: pass
+- check_id: L4-node-node-internal-linking-main-cell
+  description: node node-internal-linking main_cell_id cell-seo-internal-linking exists
+  result: pass
+- check_id: L4-node-node-keyword-research-main-cell
+  description: node node-keyword-research main_cell_id cell-seo-keyword-researcher
+    exists
+  result: pass
+- check_id: L4-node-node-programmatic-generate-main-cell
+  description: node node-programmatic-generate main_cell_id cell-seo-programmatic-generator
+    exists
+  result: pass
+- check_id: L4-node-node-schema-markup-main-cell
+  description: node node-schema-markup main_cell_id cell-seo-schema-markup exists
+  result: pass
+- check_id: L4-node-node-site-audit-main-cell
+  description: node node-site-audit main_cell_id cell-seo-site-auditor exists
+  result: pass
+- check_id: L4-wf-wf-seo-article-v1-node-node-keyword-research
+  description: workflow wf-seo-article-v1 step references node node-keyword-research
+  result: pass
+- check_id: L4-wf-wf-seo-article-v1-node-node-article-write
+  description: workflow wf-seo-article-v1 step references node node-article-write
+  result: pass
+- check_id: L4-wf-wf-seo-article-v1-node-node-content-optimize
+  description: workflow wf-seo-article-v1 step references node node-content-optimize
+  result: pass
+- check_id: L4-wf-wf-seo-article-v1-node-node-deliver
+  description: workflow wf-seo-article-v1 step references node node-deliver
+  result: pass
+- check_id: L4-wf-wf-seo-audit-v1-node-node-site-audit
+  description: workflow wf-seo-audit-v1 step references node node-site-audit
+  result: pass
+- check_id: L4-wf-wf-seo-audit-v1-node-node-competitor-analysis
+  description: workflow wf-seo-audit-v1 step references node node-competitor-analysis
+  result: pass
+- check_id: L4-wf-wf-seo-audit-v1-node-node-deliver
+  description: workflow wf-seo-audit-v1 step references node node-deliver
+  result: pass
+- check_id: L4-wf-wf-seo-programmatic-v1-node-node-keyword-research
+  description: workflow wf-seo-programmatic-v1 step references node node-keyword-research
+  result: pass
+- check_id: L4-wf-wf-seo-programmatic-v1-node-node-programmatic-generate
+  description: workflow wf-seo-programmatic-v1 step references node node-programmatic-generate
+  result: pass
+- check_id: L4-wf-wf-seo-programmatic-v1-node-node-deliver
+  description: workflow wf-seo-programmatic-v1 step references node node-deliver
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-wf-wf-seo-article-v1
+  description: room room-seo-engine-v1 references workflow wf-seo-article-v1
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-wf-wf-seo-programmatic-v1
+  description: room room-seo-engine-v1 references workflow wf-seo-programmatic-v1
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-wf-wf-seo-audit-v1
+  description: room room-seo-engine-v1 references workflow wf-seo-audit-v1
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-keyword-researcher
+  description: room room-seo-engine-v1 capability binding cell-seo-keyword-researcher
+    exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-article-writer
+  description: room room-seo-engine-v1 capability binding cell-seo-article-writer
+    exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-programmatic-generator
+  description: room room-seo-engine-v1 capability binding cell-seo-programmatic-generator
+    exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-competitor-analyzer
+  description: room room-seo-engine-v1 capability binding cell-seo-competitor-analyzer
+    exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-site-auditor
+  description: room room-seo-engine-v1 capability binding cell-seo-site-auditor exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-content-optimizer
+  description: room room-seo-engine-v1 capability binding cell-seo-content-optimizer
+    exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-internal-linking
+  description: room room-seo-engine-v1 capability binding cell-seo-internal-linking
+    exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-schema-markup
+  description: room room-seo-engine-v1 capability binding cell-seo-schema-markup exists
+  result: pass
+- check_id: L4-room-room-seo-engine-v1-cap-cell-seo-delivery
+  description: room room-seo-engine-v1 capability binding cell-seo-delivery exists
+  result: pass
+- check_id: L6-01
+  description: all cell skill_refs resolvable before cell registration
+  result: pass
+- check_id: L6-02
+  description: all node cell refs resolvable before node registration
+  result: pass
+- check_id: L6-03
+  description: all workflow node refs resolvable before workflow registration
+  result: pass
+errors:
+- check_id: L2-10-compatibility
+  description: manifest has 'compatibility' section
+  detail: section missing
+warnings:
+- check_id: L2-10-bundle
+  description: manifest has 'bundle' section
+  detail: old manifest format detected (has package_id instead of bundle.*). Upgrade
+    to ROOM-BUNDLE-SPEC v0.1 format.
+- check_id: L2-10-provenance
+  description: manifest has 'provenance' section
+  detail: old provenance format (generated_from). Upgrade to provenance.*.
+- check_id: L2-10-assets
+  description: manifest has 'assets' section
+  detail: old assets format (artifacts). Upgrade to assets.*.
+- check_id: L2-20-publish
+  description: manifest has 'publish' section
+  detail: recommended section missing

@@ -1,0 +1,294 @@
+room_definition_id: room-seo-engine-v1
+room_key: seo_engine_room
+version: 1
+accepted_task_types:
+- seo_content
+- seo_programmatic
+- seo_audit
+- seo_refresh
+input_schema:
+  type: object
+  required:
+  - topic
+  - target_site
+  - task_type
+  properties:
+    topic:
+      type: string
+    task_type:
+      type: string
+      enum:
+      - seo_content
+      - seo_programmatic
+      - seo_audit
+      - seo_refresh
+    target_site:
+      type: string
+    audience:
+      type: object
+    locale:
+      type: string
+    intent_hint:
+      type: string
+    path_hint:
+      type: string
+    priority_hint:
+      type: string
+    brand_constraints:
+      type: object
+    source_context:
+      type: object
+workflow_paths:
+- path_id: article_path
+  workflow_template_id: wf-seo-article-v1
+  label: SEO article production
+  is_default: true
+  xingji: seo_production_line
+- path_id: programmatic_path
+  workflow_template_id: wf-seo-programmatic-v1
+  label: Programmatic SEO generation
+  is_default: false
+  xingji: seo_production_line
+- path_id: audit_path
+  workflow_template_id: wf-seo-audit-v1
+  label: SEO audit and gap analysis
+  is_default: false
+  xingji: seo_production_line
+capability_bindings:
+  cells:
+    cell-seo-keyword-researcher:
+      family_id: seo_keyword_researcher
+      role: trunk_organ
+      used_by:
+      - article_path
+      - programmatic_path
+    cell-seo-article-writer:
+      family_id: seo_article_writer
+      role: trunk_organ
+      used_by:
+      - article_path
+    cell-seo-programmatic-generator:
+      family_id: seo_programmatic_generator
+      role: alternate_trunk_organ
+      used_by:
+      - programmatic_path
+    cell-seo-competitor-analyzer:
+      family_id: seo_competitor_analyzer
+      role: analysis_organ
+      used_by:
+      - audit_path
+    cell-seo-site-auditor:
+      family_id: seo_site_auditor
+      role: audit_organ
+      used_by:
+      - audit_path
+    cell-seo-content-optimizer:
+      family_id: ext_content_optimizer
+      role: extension
+      used_by:
+      - article_path
+    cell-seo-internal-linking:
+      family_id: ext_internal_linking
+      role: extension
+      used_by:
+      - article_path
+    cell-seo-schema-markup:
+      family_id: ext_schema_markup
+      role: extension
+      used_by:
+      - article_path
+    cell-seo-delivery:
+      family_id: seo_production_line
+      role: delivery
+      used_by:
+      - article_path
+      - programmatic_path
+      - audit_path
+memory_slots:
+- slot_id: keyword_memory
+  kind: structured_context
+  description: Stores keyword clusters, intent map, topic grouping
+- slot_id: audience_memory
+  kind: structured_context
+  description: Stores audience persona and journey cues
+- slot_id: site_context
+  kind: structured_context
+  description: Stores site-specific SEO constraints and domain context
+- slot_id: brand_glossary
+  kind: reference_context
+  description: Stores naming, terminology, tone and brand constraints
+- slot_id: editorial_policy
+  kind: policy_context
+  description: Stores writing and editorial rules for content output
+- slot_id: seo_feedback_history
+  kind: episodic_context
+  description: Stores review feedback and revision hints
+quality_gates:
+- gate_id: gate-required-fields
+  applies_to:
+  - node-keyword-research
+  - node-article-write
+  - node-programmatic-generate
+  - node-site-audit
+  - node-deliver
+  type: required_fields
+- gate_id: gate-seo-article-quality
+  applies_to:
+  - node-article-write
+  type: semantic_quality
+  checks:
+  - title_present
+  - structure_present
+  - keyword_coverage_present
+  - readability_present
+- gate_id: gate-keyword-output-shape
+  applies_to:
+  - node-keyword-research
+  type: output_shape
+  checks:
+  - keyword_clusters_present
+  - intent_map_present
+  - writer_ready_input_present
+- gate_id: gate-audit-report-shape
+  applies_to:
+  - node-site-audit
+  type: output_shape
+  checks:
+  - dimensions_present
+  - risk_levels_present
+  - findings_present
+- gate_id: gate-delivery-package
+  applies_to:
+  - node-deliver
+  type: delivery_shape
+  checks:
+  - primary_output_present
+  - package_consumable
+output_schema:
+  type: object
+  properties:
+    primary_output:
+      type: object
+    optimization_appendix:
+      type: object
+    schema_markup:
+      type: object
+    audit_report:
+      type: object
+    publish_package:
+      type: object
+seat_policy:
+  max_seats: 1
+  allow_takeover: true
+  ttl: 300
+  grace_period: 30
+instance_policy:
+  max_retries: 3
+  max_revision_rounds: 3
+  max_blocked_duration: 3600
+  human_review_required: true
+review_policy:
+  allowed_reviewers:
+  - reviewer-seo-lead
+  - reviewer-content-editor
+dispatch_rules:
+- task_type: seo_content
+  intents:
+  - article
+  - longform
+  - blog
+  - guide
+  candidate_paths:
+  - article_path
+  xingji_candidates:
+  - seo_production_line
+- task_type: seo_programmatic
+  intents:
+  - batch
+  - scale
+  - long_tail
+  - programmatic
+  candidate_paths:
+  - programmatic_path
+  xingji_candidates:
+  - seo_production_line
+- task_type: seo_audit
+  intents:
+  - audit
+  - technical
+  - content_gap
+  - competitor
+  candidate_paths:
+  - audit_path
+  xingji_candidates:
+  - seo_production_line
+- task_type: seo_refresh
+  intents:
+  - refresh
+  - update
+  - improve
+  candidate_paths:
+  - article_path
+  - audit_path
+  xingji_candidates:
+  - seo_production_line
+xingji_specs:
+- xingji_id: seo_production_line
+  type: technique
+  role: primary_xingji
+  dispatch_mode: trunk_with_dynamic_extensions
+  trunk:
+  - family_id: seo_keyword_researcher
+    cell_id: cell-seo-keyword-researcher
+  - family_id: seo_article_writer
+    cell_id: cell-seo-article-writer
+  extensions:
+  - id: ext_competitor_analysis
+    mount_point: post_research
+    trigger_intents:
+    - competitive
+    - content_gap
+    cell_id: cell-seo-competitor-analyzer
+    priority: 1
+  - id: ext_content_optimizer
+    mount_point: post_write
+    trigger_intents:
+    - quality
+    - eeat
+    - rewrite
+    cell_id: cell-seo-content-optimizer
+    priority: 1
+  - id: ext_geo_optimizer
+    mount_point: post_write
+    trigger_intents:
+    - geo
+    - ai_visibility
+    cell_id: cell-seo-content-optimizer
+    priority: 2
+  - id: ext_internal_linking
+    mount_point: post_write
+    trigger_intents:
+    - linking
+    - site_structure
+    cell_id: cell-seo-internal-linking
+    priority: 3
+  - id: ext_schema_markup
+    mount_point: post_write
+    trigger_intents:
+    - schema
+    - rich_snippet
+    - faq
+    cell_id: cell-seo-schema-markup
+    priority: 4
+  - id: ext_technical_audit
+    mount_point: pre_deliver
+    trigger_intents:
+    - audit
+    - site_health
+    cell_id: cell-seo-site-auditor
+    priority: 1
+authorized_agents:
+- agent_id: agent-seo-writer
+  credential_hash: seo-writer-hash
+- agent_id: agent-seo-auditor
+  credential_hash: seo-auditor-hash

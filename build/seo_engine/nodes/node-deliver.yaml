@@ -1,0 +1,9 @@
+node_template_id: node-deliver
+node_key: node-deliver
+version: 1
+name: Deliver
+node_type: validation
+main_cell_id: cell-seo-delivery
+output_required_fields:
+- primary_output
+compile_role: delivery

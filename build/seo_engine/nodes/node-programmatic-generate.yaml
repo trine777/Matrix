@@ -1,0 +1,10 @@
+node_template_id: node-programmatic-generate
+node_key: node-programmatic-generate
+version: 1
+name: Programmatic Generate
+node_type: production
+main_cell_id: cell-seo-programmatic-generator
+output_required_fields:
+- page_bundle
+- generation_manifest
+compile_role: alternate_trunk_organ

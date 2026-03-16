@@ -1,0 +1,143 @@
+base_bundle: /Users/trine/windborneos/Matrix/build/seo_engine
+target_bundle: /Users/trine/windborneos/Matrix/build/seo_engine
+compared_at: '2026-03-16T10:18:22.573591+00:00'
+summary:
+  total: 22
+  replay: 22
+  reject: 0
+  upgrade: 0
+  new: 0
+  removed: 0
+comparisons:
+- asset_id: cell-seo-article-writer
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: b2de31cd24ff4919
+  target_hash: b2de31cd24ff4919
+- asset_id: cell-seo-competitor-analyzer
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: a70b124ad0b27e17
+  target_hash: a70b124ad0b27e17
+- asset_id: cell-seo-content-optimizer
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: f968c62d8629952d
+  target_hash: f968c62d8629952d
+- asset_id: cell-seo-delivery
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: 48d7df148f611530
+  target_hash: 48d7df148f611530
+- asset_id: cell-seo-internal-linking
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: adf5d3d34600cd05
+  target_hash: adf5d3d34600cd05
+- asset_id: cell-seo-keyword-researcher
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: 9335434968a8f5c5
+  target_hash: 9335434968a8f5c5
+- asset_id: cell-seo-programmatic-generator
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: 4bc8f4ca7dbb7e61
+  target_hash: 4bc8f4ca7dbb7e61
+- asset_id: cell-seo-schema-markup
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: 47cecf333cf9be87
+  target_hash: 47cecf333cf9be87
+- asset_id: cell-seo-site-auditor
+  asset_type: cell
+  action: replay
+  detail: same content
+  base_hash: 2cb4f2c05c74bd34
+  target_hash: 2cb4f2c05c74bd34
+- asset_id: node-article-write
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: 9484892fc7d8c746
+  target_hash: 9484892fc7d8c746
+- asset_id: node-competitor-analysis
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: d00b4dcc9cd3f79a
+  target_hash: d00b4dcc9cd3f79a
+- asset_id: node-content-optimize
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: 666c21cc298f619c
+  target_hash: 666c21cc298f619c
+- asset_id: node-deliver
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: f0a581f9bb1c24ce
+  target_hash: f0a581f9bb1c24ce
+- asset_id: node-internal-linking
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: b234ded30f9665be
+  target_hash: b234ded30f9665be
+- asset_id: node-keyword-research
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: cf47d64ed445cd76
+  target_hash: cf47d64ed445cd76
+- asset_id: node-programmatic-generate
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: 1d6e36746a04dd34
+  target_hash: 1d6e36746a04dd34
+- asset_id: node-schema-markup
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: 94b7555fb06e2ca3
+  target_hash: 94b7555fb06e2ca3
+- asset_id: node-site-audit
+  asset_type: node
+  action: replay
+  detail: same content
+  base_hash: 0f5dd36206c58d99
+  target_hash: 0f5dd36206c58d99
+- asset_id: room-seo-engine-v1
+  asset_type: room
+  action: replay
+  detail: same content
+  base_hash: e5316ca10a1c624b
+  target_hash: e5316ca10a1c624b
+- asset_id: wf-seo-article-v1
+  asset_type: workflow
+  action: replay
+  detail: same content
+  base_hash: caadaa8a1786c27f
+  target_hash: caadaa8a1786c27f
+- asset_id: wf-seo-audit-v1
+  asset_type: workflow
+  action: replay
+  detail: same content
+  base_hash: 1106dd9e303d337f
+  target_hash: 1106dd9e303d337f
+- asset_id: wf-seo-programmatic-v1
+  asset_type: workflow
+  action: replay
+  detail: same content
+  base_hash: d6ca813e77b9c427
+  target_hash: d6ca813e77b9c427

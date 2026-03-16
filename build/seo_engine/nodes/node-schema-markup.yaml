@@ -1,0 +1,9 @@
+node_template_id: node-schema-markup
+node_key: node-schema-markup
+version: 1
+name: Schema Markup
+node_type: production
+main_cell_id: cell-seo-schema-markup
+output_required_fields:
+- schema_markup
+compile_role: extension

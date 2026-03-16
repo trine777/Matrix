@@ -1,0 +1,625 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+// deployMock implements all store/plugin interfaces needed for the full deploy chain.
+type deployMock struct {
+	// Asset registry (populated by W4 AdminService.Register*)
+	skills    map[string]RegisterSkillReq
+	cells     map[string]RegisterCellReq
+	nodes     map[string]RegisterNodeTemplateReq
+	workflows map[string]RegisterWorkflowReq
+	rooms     map[string]RegisterRoomReq
+
+	// Release ledger
+	releases     map[string]*deployRelease
+	publishResults []RecordPublishResultParams
+
+	// Smoke runtime state
+	smokeAgents   map[string]bool // "agentID:roomDefID"
+	smokeTasks    map[string]*TaskInfo
+	smokeInsts    map[string]*InstanceInfo
+	smokeSeats    map[string]*SeatInfo
+	smokeArtifacts map[string]*ArtifactInfo
+	smokeVerified map[string]bool
+
+	// Promote tracking
+	promoteCreated []CreateReleaseParams
+}
+
+type deployRelease struct {
+	ReleaseView
+	FailureReason string
+}
+
+func newDeployMock() *deployMock {
+	return &deployMock{
+		skills:         make(map[string]RegisterSkillReq),
+		cells:          make(map[string]RegisterCellReq),
+		nodes:          make(map[string]RegisterNodeTemplateReq),
+		workflows:      make(map[string]RegisterWorkflowReq),
+		rooms:          make(map[string]RegisterRoomReq),
+		releases:       make(map[string]*deployRelease),
+		smokeAgents:    make(map[string]bool),
+		smokeTasks:     make(map[string]*TaskInfo),
+		smokeInsts:     make(map[string]*InstanceInfo),
+		smokeSeats:     make(map[string]*SeatInfo),
+		smokeArtifacts: make(map[string]*ArtifactInfo),
+		smokeVerified:  make(map[string]bool),
+	}
+}
+
+// === AdminStore ===
+
+func (m *deployMock) SkillExists(_ context.Context, id string) error {
+	if _, ok := m.skills[id]; ok {
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (m *deployMock) CellExists(_ context.Context, id string) error {
+	if _, ok := m.cells[id]; ok {
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (m *deployMock) NodeTemplateExists(_ context.Context, id string) error {
+	if _, ok := m.nodes[id]; ok {
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (m *deployMock) WorkflowExists(_ context.Context, id string) error {
+	if _, ok := m.workflows[id]; ok {
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (m *deployMock) RoomExists(_ context.Context, id string) error {
+	if _, ok := m.rooms[id]; ok {
+		return nil
+	}
+	return ErrNotFound
+}
+
+func (m *deployMock) CreateSkill(_ context.Context, req RegisterSkillReq) error {
+	if _, ok := m.skills[req.SkillSpecID]; ok {
+		return ErrAlreadyExists
+	}
+	m.skills[req.SkillSpecID] = req
+	return nil
+}
+
+func (m *deployMock) CreateCell(_ context.Context, req RegisterCellReq) error {
+	if _, ok := m.cells[req.CellSpecID]; ok {
+		return ErrAlreadyExists
+	}
+	m.cells[req.CellSpecID] = req
+	return nil
+}
+
+func (m *deployMock) CreateNodeTemplate(_ context.Context, req RegisterNodeTemplateReq) error {
+	if _, ok := m.nodes[req.NodeTemplateID]; ok {
+		return ErrAlreadyExists
+	}
+	m.nodes[req.NodeTemplateID] = req
+	return nil
+}
+
+func (m *deployMock) CreateWorkflow(_ context.Context, req RegisterWorkflowReq) error {
+	if _, ok := m.workflows[req.WorkflowTemplateID]; ok {
+		return ErrAlreadyExists
+	}
+	m.workflows[req.WorkflowTemplateID] = req
+	return nil
+}
+
+func (m *deployMock) RegisterRoom(_ context.Context, req RegisterRoomReq, _ []AuthEntry, _ []ReviewACLEntry) error {
+	if _, ok := m.rooms[req.RoomDefinitionID]; ok {
+		return ErrAlreadyExists
+	}
+	m.rooms[req.RoomDefinitionID] = req
+	return nil
+}
+
+// === PublishStore ===
+
+func (m *deployMock) CreateRelease(_ context.Context, p CreateReleaseParams) error {
+	m.releases[p.ReleaseID] = &deployRelease{
+		ReleaseView: ReleaseView{
+			ReleaseID:       p.ReleaseID,
+			TargetEnv:       p.TargetEnv,
+			BundleID:        p.BundleID,
+			BundleKey:       p.BundleKey,
+			BundleVersion:   p.BundleVersion,
+			Status:          p.Status,
+			LifecycleAction: p.LifecycleAction,
+			PublishProfile:  p.PublishProfile,
+		},
+	}
+	m.promoteCreated = append(m.promoteCreated, p)
+	return nil
+}
+
+func (m *deployMock) UpdateReleaseStatus(_ context.Context, releaseID, status, failureReason string) error {
+	r, ok := m.releases[releaseID]
+	if !ok {
+		return ErrNotFound
+	}
+	r.Status = status
+	r.FailureReason = failureReason
+	return nil
+}
+
+func (m *deployMock) RecordPublishResult(_ context.Context, p RecordPublishResultParams) error {
+	m.publishResults = append(m.publishResults, p)
+	return nil
+}
+
+func (m *deployMock) GetSkillContent(_ context.Context, id string) (RegisterSkillReq, error) {
+	s, ok := m.skills[id]
+	if !ok {
+		return RegisterSkillReq{}, ErrNotFound
+	}
+	return s, nil
+}
+
+func (m *deployMock) GetCellContent(_ context.Context, id string) (RegisterCellReq, error) {
+	c, ok := m.cells[id]
+	if !ok {
+		return RegisterCellReq{}, ErrNotFound
+	}
+	return c, nil
+}
+
+func (m *deployMock) GetNodeTemplateContent(_ context.Context, id string) (RegisterNodeTemplateReq, error) {
+	n, ok := m.nodes[id]
+	if !ok {
+		return RegisterNodeTemplateReq{}, ErrNotFound
+	}
+	return n, nil
+}
+
+func (m *deployMock) GetWorkflowContent(_ context.Context, id string) (RegisterWorkflowReq, error) {
+	w, ok := m.workflows[id]
+	if !ok {
+		return RegisterWorkflowReq{}, ErrNotFound
+	}
+	return w, nil
+}
+
+func (m *deployMock) GetRoomContent(_ context.Context, id string) (RegisterRoomReq, error) {
+	r, ok := m.rooms[id]
+	if !ok {
+		return RegisterRoomReq{}, ErrNotFound
+	}
+	return r, nil
+}
+
+// === SmokeStore ===
+
+func (m *deployMock) GetReleaseInfo(_ context.Context, releaseID string) (*SmokeRelease, error) {
+	r, ok := m.releases[releaseID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &SmokeRelease{
+		ReleaseID:      r.ReleaseID,
+		BundleKey:      r.BundleKey,
+		Status:         r.Status,
+		PublishProfile: r.PublishProfile,
+	}, nil
+}
+
+func (m *deployMock) CreateSmokeTask(_ context.Context, p CreateSmokeTaskParams) error {
+	m.smokeTasks[p.TaskID] = &TaskInfo{
+		TaskID:                  p.TaskID,
+		TaskType:                p.TaskType,
+		RequesterID:             p.RequesterID,
+		Status:                  p.Status,
+		MatchedRoomDefinitionID: p.MatchedRoomDefinitionID,
+		InputPayload:            p.InputPayload,
+	}
+	return nil
+}
+
+func (m *deployMock) RegisterSmokeAgent(_ context.Context, agentID, roomDefID, _ string) error {
+	m.smokeAgents[agentID+":"+roomDefID] = true
+	return nil
+}
+
+func (m *deployMock) DeleteSmokeResources(_ context.Context, _ string) error {
+	return nil
+}
+
+// === SmokePlugin ===
+
+func (m *deployMock) RequestPlugin(_ context.Context, req RequestPluginReq) (*RequestPluginResp, error) {
+	key := req.AgentID + ":" + req.RoomDefinitionID
+	if !m.smokeAgents[key] {
+		return nil, ErrUnauthorized
+	}
+	m.smokeVerified[key] = true
+	return &RequestPluginResp{Verified: true, AgentID: req.AgentID, RoomDefinitionID: req.RoomDefinitionID}, nil
+}
+
+func (m *deployMock) EnterRoom(_ context.Context, req EnterRoomReq) (*EnterRoomResp, error) {
+	key := req.AgentID + ":" + req.RoomDefinitionID
+	if !m.smokeVerified[key] {
+		return nil, ErrUnauthorized
+	}
+	task, ok := m.smokeTasks[req.TaskID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+
+	// Resolve first workflow from registered room.
+	room, ok := m.rooms[req.RoomDefinitionID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	var paths []WorkflowPathRef
+	_ = json.Unmarshal(room.WorkflowPaths, &paths)
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("no workflow paths")
+	}
+	wfID := paths[0].WorkflowTemplateID
+
+	wf, ok := m.workflows[wfID]
+	if !ok {
+		return nil, fmt.Errorf("workflow %s not found", wfID)
+	}
+	if len(wf.Steps) == 0 {
+		return nil, fmt.Errorf("workflow %s has no steps", wfID)
+	}
+	firstNode := wf.Steps[0].NodeTemplateID
+
+	instID := req.EnterRoomRequestID + "-inst"
+	seatID := req.EnterRoomRequestID + "-seat"
+
+	m.smokeInsts[instID] = &InstanceInfo{
+		InstanceID:       instID,
+		RoomDefinitionID: req.RoomDefinitionID,
+		TaskID:           req.TaskID,
+		WorkflowPath:     wfID,
+		CurrentNode:      firstNode,
+		Status:           "running",
+	}
+	m.smokeSeats[seatID] = &SeatInfo{
+		SeatID:          seatID,
+		InstanceID:      instID,
+		AgentID:         req.AgentID,
+		Status:          "occupied",
+		LeaseGeneration: 1,
+		TTL:             300,
+		GracePeriod:     30,
+	}
+	task.Status = "in_progress"
+
+	contract := m.buildContract(instID, task, firstNode, wfID)
+
+	return &EnterRoomResp{
+		InstanceID:       instID,
+		TaskID:           req.TaskID,
+		RoomDefinitionID: req.RoomDefinitionID,
+		WorkflowPath:     wfID,
+		SeatID:           seatID,
+		LeaseGeneration:  1,
+		Contract:         contract,
+	}, nil
+}
+
+func (m *deployMock) GetContract(_ context.Context, instanceID string) (*TaskContract, error) {
+	inst, ok := m.smokeInsts[instanceID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	task := m.smokeTasks[inst.TaskID]
+	return m.buildContract(instanceID, task, inst.CurrentNode, inst.WorkflowPath), nil
+}
+
+func (m *deployMock) SubmitArtifact(_ context.Context, req SubmitArtifactReq) (*SubmitArtifactResp, error) {
+	inst, ok := m.smokeInsts[req.InstanceID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	artID := req.SubmitRequestID + "-art"
+	m.smokeArtifacts[req.InstanceID+":"+req.NodeID] = &ArtifactInfo{
+		ArtifactID:       artID,
+		InstanceID:       req.InstanceID,
+		NodeID:           req.NodeID,
+		ArtifactType:     req.ArtifactType,
+		ArtifactRevision: 1,
+		Content:          req.Content,
+	}
+	return &SubmitArtifactResp{
+		ArtifactID:       artID,
+		ArtifactRevision: 1,
+		InstanceID:       req.InstanceID,
+		TaskID:           inst.TaskID,
+		RoomDefinitionID: inst.RoomDefinitionID,
+	}, nil
+}
+
+func (m *deployMock) FinishNode(_ context.Context, req FinishNodeReq) (*FinishNodeResp, error) {
+	inst, ok := m.smokeInsts[req.InstanceID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+
+	// Verify artifact exists.
+	if m.smokeArtifacts[req.InstanceID+":"+inst.CurrentNode] == nil {
+		return nil, &ValidationError{Field: "artifact", Message: "no artifact"}
+	}
+
+	wf := m.workflows[inst.WorkflowPath]
+	var currentIdx int
+	for i, s := range wf.Steps {
+		if s.NodeTemplateID == inst.CurrentNode {
+			currentIdx = i
+			break
+		}
+	}
+
+	if wf.Steps[currentIdx].IsFinal {
+		inst.Status = "completed"
+		// Check human_review_required from room.
+		room := m.rooms[inst.RoomDefinitionID]
+		var instPolicy instancePolicyParsed
+		if len(room.InstancePolicy) > 0 {
+			_ = json.Unmarshal(room.InstancePolicy, &instPolicy)
+		}
+		result := "approved"
+		if instPolicy.HumanReviewRequired {
+			result = "pending_review"
+		}
+		return &FinishNodeResp{
+			Result:           result,
+			InstanceID:       req.InstanceID,
+			TaskID:           inst.TaskID,
+			RoomDefinitionID: inst.RoomDefinitionID,
+		}, nil
+	}
+
+	// Advance to next node.
+	nextNode := wf.Steps[currentIdx+1].NodeTemplateID
+	inst.CurrentNode = nextNode
+	inst.CompletedNodes = append(inst.CompletedNodes, wf.Steps[currentIdx].NodeTemplateID)
+	task := m.smokeTasks[inst.TaskID]
+	nextContract := m.buildContract(req.InstanceID, task, nextNode, inst.WorkflowPath)
+
+	return &FinishNodeResp{
+		Result:           "next_node",
+		InstanceID:       req.InstanceID,
+		TaskID:           inst.TaskID,
+		RoomDefinitionID: inst.RoomDefinitionID,
+		NextContract:     nextContract,
+	}, nil
+}
+
+func (m *deployMock) Heartbeat(_ context.Context, req HeartbeatReq) (*HeartbeatResp, error) {
+	seat, ok := m.smokeSeats[req.SeatID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &HeartbeatResp{
+		Renewed:         true,
+		TTLRemaining:    seat.TTL,
+		LeaseGeneration: seat.LeaseGeneration,
+		InstanceID:      seat.InstanceID,
+	}, nil
+}
+
+func (m *deployMock) ResumeInstance(_ context.Context, _ ResumeInstanceReq) (*ResumeInstanceResp, error) {
+	return &ResumeInstanceResp{}, nil
+}
+
+// === SmokeReviewer ===
+
+func (m *deployMock) ReviewSubmit(_ context.Context, _ ReviewSubmitReq) (*ReviewSubmitResp, error) {
+	return &ReviewSubmitResp{Decision: "approved"}, nil
+}
+
+func (m *deployMock) CloseTask(_ context.Context, _ CloseTaskReq) (*CloseTaskResp, error) {
+	return &CloseTaskResp{Status: "closed"}, nil
+}
+
+// === PromoteStore ===
+
+func (m *deployMock) GetRelease(_ context.Context, releaseID string) (*ReleaseView, error) {
+	r, ok := m.releases[releaseID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &r.ReleaseView, nil
+}
+
+func (m *deployMock) GetActiveRelease(_ context.Context, targetEnv, bundleKey string) (*ReleaseView, error) {
+	for _, r := range m.releases {
+		if r.TargetEnv == targetEnv && r.BundleKey == bundleKey && r.Status == "active" {
+			return &r.ReleaseView, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (m *deployMock) PromoteRelease(_ context.Context, stagedReleaseID, supersededReleaseID string) error {
+	if supersededReleaseID != "" {
+		r, ok := m.releases[supersededReleaseID]
+		if !ok {
+			return ErrNotFound
+		}
+		r.Status = "superseded"
+	}
+	r, ok := m.releases[stagedReleaseID]
+	if !ok {
+		return ErrNotFound
+	}
+	r.Status = "active"
+	return nil
+}
+
+func (m *deployMock) RollbackRelease(_ context.Context, p CreateReleaseParams, rolledBackReleaseID, rollbackReason string) error {
+	r, ok := m.releases[rolledBackReleaseID]
+	if !ok {
+		return ErrNotFound
+	}
+	r.Status = "rolled_back"
+	r.FailureReason = rollbackReason
+	m.releases[p.ReleaseID] = &deployRelease{
+		ReleaseView: ReleaseView{
+			ReleaseID: p.ReleaseID, TargetEnv: p.TargetEnv,
+			BundleID: p.BundleID, BundleKey: p.BundleKey,
+			BundleVersion: p.BundleVersion, Status: p.Status,
+			LifecycleAction: p.LifecycleAction, PublishProfile: p.PublishProfile,
+		},
+	}
+	return nil
+}
+
+// === Contract builder ===
+
+func (m *deployMock) buildContract(instanceID string, task *TaskInfo, nodeID, wfID string) *TaskContract {
+	nodeReq, ok := m.nodes[nodeID]
+	if !ok {
+		return nil
+	}
+	cellReq := m.cells[nodeReq.MainCellID]
+
+	wf := m.workflows[wfID]
+	var pos int
+	var isFinal bool
+	for _, s := range wf.Steps {
+		if s.NodeTemplateID == nodeID {
+			pos = s.Position
+			isFinal = s.IsFinal
+			break
+		}
+	}
+
+	tc := &TaskContract{
+		TaskID:           task.TaskID,
+		InstanceID:       instanceID,
+		RoomDefinitionID: task.MatchedRoomDefinitionID,
+		CurrentNode: TaskContractNode{
+			NodeID:   nodeID,
+			NodeType: nodeReq.NodeType,
+			Position: pos,
+			IsFinal:  isFinal,
+		},
+		Constraints: TaskContractConstr{
+			OutputRequiredFields: nodeReq.OutputRequiredFields,
+		},
+	}
+	tc.Cell = TaskContractCell{
+		CellID: cellReq.CellSpecID,
+		Goal:   cellReq.Goal,
+	}
+	return tc
+}
+
+// === Helper ===
+
+func bundlePath() string {
+	_, thisFile, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(thisFile), "..", "..", "build", "seo_engine")
+}
+
+// === Integration Test ===
+
+func TestDeployRoom_SeoEngine(t *testing.T) {
+	mock := newDeployMock()
+
+	adminSvc := NewAdminService(mock)
+	publishSvc := NewPublishService(adminSvc, mock)
+	smokeSvc := NewSmokeTestService(mock, mock, mock)
+	promoteSvc := NewPromoteService(mock)
+
+	deploySvc := NewDeployService(publishSvc, smokeSvc, promoteSvc)
+
+	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
+		BundleDir: bundlePath(),
+		TargetEnv: "staging",
+		ReleaseID: "rel-seo-001",
+	})
+	if err != nil {
+		// Dump publish results for debugging.
+		if result != nil && result.Publish != nil {
+			for _, r := range result.Publish.Results {
+				t.Logf("  %s %s: action=%s result=%s msg=%s", r.AssetType, r.AssetID, r.Action, r.Result, r.Message)
+			}
+		}
+		t.Fatalf("DeployRoom: %v", err)
+	}
+
+	// W4: staged publish succeeded.
+	if result.Publish == nil {
+		t.Fatal("publish result is nil")
+	}
+	if result.Publish.Status != "staged" {
+		t.Errorf("publish status = %s, want staged", result.Publish.Status)
+		for _, r := range result.Publish.Results {
+			if r.Result == "failed" {
+				t.Errorf("  %s %s: %s", r.AssetType, r.AssetID, r.Message)
+			}
+		}
+		t.FailNow()
+	}
+
+	// Verify all assets were registered.
+	if len(mock.cells) != 9 {
+		t.Errorf("registered %d cells, want 9", len(mock.cells))
+	}
+	if len(mock.nodes) != 9 {
+		t.Errorf("registered %d nodes, want 9", len(mock.nodes))
+	}
+	if len(mock.workflows) != 3 {
+		t.Errorf("registered %d workflows, want 3", len(mock.workflows))
+	}
+	if len(mock.rooms) != 1 {
+		t.Errorf("registered %d rooms, want 1", len(mock.rooms))
+	}
+
+	// W5: smoke test passed.
+	if result.Smoke == nil {
+		t.Fatal("smoke result is nil")
+	}
+	if !result.Smoke.Passed {
+		for _, s := range result.Smoke.Steps {
+			if !s.Passed {
+				t.Errorf("smoke step %q failed: %s", s.Name, s.Detail)
+			}
+		}
+		t.FailNow()
+	}
+	t.Logf("smoke test: %d steps all passed", len(result.Smoke.Steps))
+
+	// W6: promote succeeded — release is now active.
+	if result.Promote == nil {
+		t.Fatal("promote result is nil")
+	}
+	if result.Promote.PromotedReleaseID != "rel-seo-001" {
+		t.Errorf("promoted = %s, want rel-seo-001", result.Promote.PromotedReleaseID)
+	}
+	rel := mock.releases["rel-seo-001"]
+	if rel == nil {
+		t.Fatal("release not found in store")
+	}
+	if rel.Status != "active" {
+		t.Errorf("final release status = %s, want active", rel.Status)
+	}
+
+	fmt.Printf("DeployRoom seo_engine: %d assets registered, %d smoke steps, release %s\n",
+		len(result.Publish.Results), len(result.Smoke.Steps), rel.Status)
+}

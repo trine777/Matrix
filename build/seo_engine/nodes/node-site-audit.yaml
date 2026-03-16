@@ -1,0 +1,11 @@
+node_template_id: node-site-audit
+node_key: node-site-audit
+version: 1
+name: Site Audit
+node_type: production
+main_cell_id: cell-seo-site-auditor
+output_required_fields:
+- audit_report
+- risk_levels
+- findings
+compile_role: audit_organ

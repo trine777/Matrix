@@ -1,0 +1,36 @@
+bundle:
+  bundle_id: seo-engine-bundle-v1
+  bundle_key: seo_engine
+  bundle_version: "1"
+
+assets:
+  skills: []
+  cells:
+    - cells/cell-seo-keyword-researcher.yaml
+    - cells/cell-seo-article-writer.yaml
+    - cells/cell-seo-programmatic-generator.yaml
+    - cells/cell-seo-competitor-analyzer.yaml
+    - cells/cell-seo-site-auditor.yaml
+    - cells/cell-seo-content-optimizer.yaml
+    - cells/cell-seo-internal-linking.yaml
+    - cells/cell-seo-schema-markup.yaml
+    - cells/cell-seo-delivery.yaml
+  nodes:
+    - nodes/node-keyword-research.yaml
+    - nodes/node-article-write.yaml
+    - nodes/node-programmatic-generate.yaml
+    - nodes/node-competitor-analysis.yaml
+    - nodes/node-site-audit.yaml
+    - nodes/node-content-optimize.yaml
+    - nodes/node-internal-linking.yaml
+    - nodes/node-schema-markup.yaml
+    - nodes/node-deliver.yaml
+  workflows:
+    - workflows/wf-seo-article-v1.yaml
+    - workflows/wf-seo-programmatic-v1.yaml
+    - workflows/wf-seo-audit-v1.yaml
+  room:
+    - room/room-seo-engine-v1.yaml
+
+publish:
+  publish_profile: content_room_profile

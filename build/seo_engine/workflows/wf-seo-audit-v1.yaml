@@ -1,0 +1,14 @@
+workflow_template_id: wf-seo-audit-v1
+workflow_key: audit_path
+version: 1
+name: Audit Path
+steps:
+- position: 0
+  node_template_id: node-site-audit
+  is_final: false
+- position: 1
+  node_template_id: node-competitor-analysis
+  is_final: false
+- position: 2
+  node_template_id: node-deliver
+  is_final: true
