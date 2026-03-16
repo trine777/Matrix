@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -536,17 +537,19 @@ func bundlePath() string {
 	return filepath.Join(filepath.Dir(thisFile), "..", "..", "build", "seo_engine")
 }
 
-// === Integration Test ===
+// === Integration Tests ===
 
-func TestDeployRoom_SeoEngine(t *testing.T) {
-	mock := newDeployMock()
-
+func makeDeployService(mock *deployMock) *DeployService {
 	adminSvc := NewAdminService(mock)
 	publishSvc := NewPublishService(adminSvc, mock)
 	smokeSvc := NewSmokeTestService(mock, mock, mock)
 	promoteSvc := NewPromoteService(mock)
+	return NewDeployService(publishSvc, smokeSvc, promoteSvc)
+}
 
-	deploySvc := NewDeployService(publishSvc, smokeSvc, promoteSvc)
+func TestDeployRoom_SeoEngine(t *testing.T) {
+	mock := newDeployMock()
+	deploySvc := makeDeployService(mock)
 
 	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
 		BundleDir: bundlePath(),
@@ -554,30 +557,36 @@ func TestDeployRoom_SeoEngine(t *testing.T) {
 		ReleaseID: "rel-seo-001",
 	})
 	if err != nil {
-		// Dump publish results for debugging.
-		if result != nil && result.Publish != nil {
-			for _, r := range result.Publish.Results {
-				t.Logf("  %s %s: action=%s result=%s msg=%s", r.AssetType, r.AssetID, r.Action, r.Result, r.Message)
-			}
-		}
-		t.Fatalf("DeployRoom: %v", err)
+		t.Fatalf("DeployRoom returned error: %v", err)
 	}
 
-	// W4: staged publish succeeded.
-	if result.Publish == nil {
-		t.Fatal("publish result is nil")
+	// Result structure checks.
+	if result.ReleaseID != "rel-seo-001" {
+		t.Errorf("release_id = %s, want rel-seo-001", result.ReleaseID)
 	}
-	if result.Publish.Status != "staged" {
-		t.Errorf("publish status = %s, want staged", result.Publish.Status)
-		for _, r := range result.Publish.Results {
-			if r.Result == "failed" {
-				t.Errorf("  %s %s: %s", r.AssetType, r.AssetID, r.Message)
-			}
-		}
-		t.FailNow()
+	if !result.Active {
+		t.Errorf("active = false, want true")
 	}
 
-	// Verify all assets were registered.
+	// All 4 steps should be present and passed.
+	if len(result.Steps) != 4 {
+		t.Fatalf("got %d steps, want 4: %v", len(result.Steps), stepSummary(result.Steps))
+	}
+	expectedSteps := []string{"validate", "publish", "smoke", "promote"}
+	for i, exp := range expectedSteps {
+		s := result.Steps[i]
+		if s.Step != exp {
+			t.Errorf("step[%d] = %q, want %q", i, s.Step, exp)
+		}
+		if !s.Passed {
+			t.Errorf("step %q failed: %s", s.Step, s.Detail)
+		}
+		if s.Skipped {
+			t.Errorf("step %q unexpectedly skipped", s.Step)
+		}
+	}
+
+	// Verify assets registered.
 	if len(mock.cells) != 9 {
 		t.Errorf("registered %d cells, want 9", len(mock.cells))
 	}
@@ -591,35 +600,129 @@ func TestDeployRoom_SeoEngine(t *testing.T) {
 		t.Errorf("registered %d rooms, want 1", len(mock.rooms))
 	}
 
-	// W5: smoke test passed.
-	if result.Smoke == nil {
-		t.Fatal("smoke result is nil")
-	}
-	if !result.Smoke.Passed {
-		for _, s := range result.Smoke.Steps {
-			if !s.Passed {
-				t.Errorf("smoke step %q failed: %s", s.Name, s.Detail)
-			}
-		}
-		t.FailNow()
-	}
-	t.Logf("smoke test: %d steps all passed", len(result.Smoke.Steps))
-
-	// W6: promote succeeded — release is now active.
-	if result.Promote == nil {
-		t.Fatal("promote result is nil")
-	}
-	if result.Promote.PromotedReleaseID != "rel-seo-001" {
-		t.Errorf("promoted = %s, want rel-seo-001", result.Promote.PromotedReleaseID)
-	}
+	// Final release state.
 	rel := mock.releases["rel-seo-001"]
-	if rel == nil {
-		t.Fatal("release not found in store")
-	}
-	if rel.Status != "active" {
-		t.Errorf("final release status = %s, want active", rel.Status)
+	if rel == nil || rel.Status != "active" {
+		t.Errorf("final release status = %v, want active", rel)
 	}
 
-	fmt.Printf("DeployRoom seo_engine: %d assets registered, %d smoke steps, release %s\n",
-		len(result.Publish.Results), len(result.Smoke.Steps), rel.Status)
+	t.Logf("deploy ok: %s", stepSummary(result.Steps))
+}
+
+func TestDeployRoom_ValidateFailSkipsRest(t *testing.T) {
+	mock := newDeployMock()
+	deploySvc := makeDeployService(mock)
+
+	// Use a non-existent bundle directory — validation will fail.
+	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
+		BundleDir: "/tmp/nonexistent-bundle-dir",
+		TargetEnv: "staging",
+		ReleaseID: "rel-fail-001",
+	})
+	if err != nil {
+		t.Fatalf("DeployRoom returned error (should return result): %v", err)
+	}
+
+	if result.Active {
+		t.Error("active = true, want false")
+	}
+
+	// Should have 4 steps: validate=failed, publish/smoke/promote=skipped.
+	if len(result.Steps) != 4 {
+		t.Fatalf("got %d steps, want 4: %v", len(result.Steps), stepSummary(result.Steps))
+	}
+	if result.Steps[0].Step != "validate" || result.Steps[0].Passed {
+		t.Errorf("validate step: passed=%v, want false", result.Steps[0].Passed)
+	}
+	if result.Steps[0].Detail == "" {
+		t.Error("validate step should have error detail")
+	}
+	for _, s := range result.Steps[1:] {
+		if !s.Skipped {
+			t.Errorf("step %q should be skipped", s.Step)
+		}
+	}
+
+	// No assets should have been registered.
+	if len(mock.cells) != 0 {
+		t.Errorf("registered %d cells, want 0", len(mock.cells))
+	}
+}
+
+func TestDeployRoom_SmokeFailSkipsPromote(t *testing.T) {
+	mock := newDeployMock()
+
+	// Use a custom smoke store that forces smoke failure by returning non-staged status.
+	// Easiest: sabotage the release status after publish so smoke sees wrong status.
+	adminSvc := NewAdminService(mock)
+	publishSvc := NewPublishService(adminSvc, mock)
+
+	// Create a sabotaged SmokeStore that returns "failed" for release status.
+	sabotagedSmoke := &sabotagedSmokeStore{deployMock: mock}
+	smokeSvc := NewSmokeTestService(mock, mock, sabotagedSmoke)
+	promoteSvc := NewPromoteService(mock)
+	deploySvc := NewDeployService(publishSvc, smokeSvc, promoteSvc)
+
+	result, err := deploySvc.DeployRoom(context.Background(), DeployRoomReq{
+		BundleDir: bundlePath(),
+		TargetEnv: "staging",
+		ReleaseID: "rel-smoke-fail",
+	})
+	if err != nil {
+		t.Fatalf("DeployRoom returned error: %v", err)
+	}
+
+	if result.Active {
+		t.Error("active = true, want false (smoke failed)")
+	}
+
+	// validate=passed, publish=passed, smoke=failed, promote=skipped.
+	if len(result.Steps) != 4 {
+		t.Fatalf("got %d steps, want 4: %v", len(result.Steps), stepSummary(result.Steps))
+	}
+	if !result.Steps[0].Passed {
+		t.Error("validate should pass")
+	}
+	if !result.Steps[1].Passed {
+		t.Error("publish should pass")
+	}
+	if result.Steps[2].Passed || result.Steps[2].Step != "smoke" {
+		t.Errorf("smoke step: passed=%v step=%s, want failed smoke", result.Steps[2].Passed, result.Steps[2].Step)
+	}
+	if !result.Steps[3].Skipped || result.Steps[3].Step != "promote" {
+		t.Errorf("promote step: skipped=%v step=%s, want skipped promote", result.Steps[3].Skipped, result.Steps[3].Step)
+	}
+}
+
+// sabotagedSmokeStore wraps deployMock but reports release status as "built"
+// so the smoke test rejects it.
+type sabotagedSmokeStore struct {
+	*deployMock
+}
+
+func (s *sabotagedSmokeStore) GetReleaseInfo(_ context.Context, releaseID string) (*SmokeRelease, error) {
+	r, ok := s.releases[releaseID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return &SmokeRelease{
+		ReleaseID:      r.ReleaseID,
+		BundleKey:      r.BundleKey,
+		Status:         "built", // sabotage: smoke expects "staged"
+		PublishProfile: r.PublishProfile,
+	}, nil
+}
+
+func stepSummary(steps []DeployStepResult) string {
+	var parts []string
+	for _, s := range steps {
+		status := "pass"
+		if s.Skipped {
+			status = "skip"
+		} else if !s.Passed {
+			status = "FAIL"
+		}
+		parts = append(parts, fmt.Sprintf("%s=%s", s.Step, status))
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, " "))
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -16,14 +17,22 @@ type DeployRoomReq struct {
 	ReleaseID string
 }
 
-// DeployRoomResult holds per-step outcomes of a room deployment.
-type DeployRoomResult struct {
-	Publish *StagedPublishResult `json:"publish"`
-	Smoke   *SmokeTestResult     `json:"smoke,omitempty"`
-	Promote *PromoteResult       `json:"promote,omitempty"`
+// DeployStepResult records the outcome of a single deployment step.
+type DeployStepResult struct {
+	Step    string `json:"step"`
+	Passed  bool   `json:"passed"`
+	Skipped bool   `json:"skipped,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }
 
-// DeployService orchestrates staged publish → smoke test → promote.
+// DeployRoomResult holds the full deployment outcome.
+type DeployRoomResult struct {
+	ReleaseID string             `json:"release_id"`
+	Active    bool               `json:"active"`
+	Steps     []DeployStepResult `json:"steps"`
+}
+
+// DeployService orchestrates validate → staged publish → smoke test → promote.
 type DeployService struct {
 	publish *PublishService
 	smoke   *SmokeTestService
@@ -37,35 +46,44 @@ func NewDeployService(publish *PublishService, smoke *SmokeTestService, promote 
 
 // DeployRoom runs the full deployment pipeline for a room bundle.
 func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*DeployRoomResult, error) {
-	result := &DeployRoomResult{}
+	result := &DeployRoomResult{ReleaseID: req.ReleaseID}
 
-	// 1. Load manifest for metadata needed by later steps.
-	manifest, err := loadManifest(req.BundleDir)
+	// Step 1: Validate bundle.
+	manifest, err := validateBundle(req.BundleDir)
 	if err != nil {
-		return nil, fmt.Errorf("load manifest: %w", err)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: false, Detail: err.Error()})
+		skipRemaining(result, "publish", "smoke", "promote")
+		return result, nil
 	}
+	result.Steps = append(result.Steps, DeployStepResult{Step: "validate", Passed: true})
 
-	// 2. Staged publish.
+	// Step 2: Staged publish.
 	publishResult, err := s.publish.StagedPublish(ctx, StagedPublishReq{
 		BundleDir: req.BundleDir,
 		TargetEnv: req.TargetEnv,
 		ReleaseID: req.ReleaseID,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("staged publish: %w", err)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "publish", Passed: false, Detail: err.Error()})
+		skipRemaining(result, "smoke", "promote")
+		return result, nil
 	}
-	result.Publish = publishResult
 	if publishResult.Status != "staged" {
-		return result, fmt.Errorf("staged publish failed: %s", publishResult.Status)
+		detail := publishFailureSummary(publishResult)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "publish", Passed: false, Detail: detail})
+		skipRemaining(result, "smoke", "promote")
+		return result, nil
 	}
+	result.Steps = append(result.Steps, DeployStepResult{Step: "publish", Passed: true,
+		Detail: fmt.Sprintf("%d assets registered", len(publishResult.Results))})
 
-	// 3. Extract room info for smoke test.
+	// Step 3: Smoke test.
 	roomDefID, taskType, err := extractRoomInfo(req.BundleDir, manifest)
 	if err != nil {
-		return result, fmt.Errorf("extract room info: %w", err)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
+		skipRemaining(result, "promote")
+		return result, nil
 	}
-
-	// 4. Smoke test.
 	smokeResult, err := s.smoke.RunSmokeTest(ctx, SmokeTestReq{
 		ReleaseID:        req.ReleaseID,
 		RoomDefinitionID: roomDefID,
@@ -73,25 +91,175 @@ func (s *DeployService) DeployRoom(ctx context.Context, req DeployRoomReq) (*Dep
 		PublishProfile:   manifest.Publish.PublishProfile,
 	})
 	if err != nil {
-		return result, fmt.Errorf("smoke test: %w", err)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: err.Error()})
+		skipRemaining(result, "promote")
+		return result, nil
 	}
-	result.Smoke = smokeResult
 	if !smokeResult.Passed {
-		return result, fmt.Errorf("smoke test failed")
+		detail := smokeFailureSummary(smokeResult)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: false, Detail: detail})
+		skipRemaining(result, "promote")
+		return result, nil
 	}
+	result.Steps = append(result.Steps, DeployStepResult{Step: "smoke", Passed: true,
+		Detail: fmt.Sprintf("%d steps passed", len(smokeResult.Steps))})
 
-	// 5. Promote.
-	promoteResult, err := s.promote.Promote(ctx, PromoteReq{ReleaseID: req.ReleaseID})
+	// Step 4: Promote.
+	_, err = s.promote.Promote(ctx, PromoteReq{ReleaseID: req.ReleaseID})
 	if err != nil {
-		return result, fmt.Errorf("promote: %w", err)
+		result.Steps = append(result.Steps, DeployStepResult{Step: "promote", Passed: false, Detail: err.Error()})
+		return result, nil
 	}
-	result.Promote = promoteResult
+	result.Steps = append(result.Steps, DeployStepResult{Step: "promote", Passed: true})
+	result.Active = true
 
 	return result, nil
 }
 
-// extractRoomInfo parses the first room YAML in the bundle to get room_definition_id
-// and the first accepted_task_type.
+// --- W1: Bundle validation (Go-native) ---
+
+// validateBundle performs offline bundle validation:
+// manifest structure, asset file existence, cross-reference integrity.
+func validateBundle(bundleDir string) (*BundleManifest, error) {
+	manifest, err := loadManifest(bundleDir)
+	if err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
+
+	// Required manifest fields.
+	if manifest.Bundle.BundleID == "" {
+		return nil, fmt.Errorf("manifest: bundle.bundle_id required")
+	}
+	if manifest.Bundle.BundleKey == "" {
+		return nil, fmt.Errorf("manifest: bundle.bundle_key required")
+	}
+	if manifest.Bundle.BundleVersion == "" {
+		return nil, fmt.Errorf("manifest: bundle.bundle_version required")
+	}
+	if len(manifest.Assets.Room) == 0 {
+		return nil, fmt.Errorf("manifest: at least one room asset required")
+	}
+
+	// Verify all asset files exist.
+	var allFiles []string
+	allFiles = append(allFiles, manifest.Assets.Skills...)
+	allFiles = append(allFiles, manifest.Assets.Cells...)
+	allFiles = append(allFiles, manifest.Assets.Nodes...)
+	allFiles = append(allFiles, manifest.Assets.Workflows...)
+	allFiles = append(allFiles, manifest.Assets.Room...)
+	for _, f := range allFiles {
+		path := filepath.Join(bundleDir, f)
+		if _, err := os.Stat(path); err != nil {
+			return nil, fmt.Errorf("asset file missing: %s", f)
+		}
+	}
+
+	// Cross-reference integrity: load all assets and check references.
+	if err := checkBundleReferences(bundleDir, manifest); err != nil {
+		return nil, err
+	}
+
+	return manifest, nil
+}
+
+// checkBundleReferences verifies that node→cell, workflow→node, room→workflow references
+// are resolvable within the bundle.
+func checkBundleReferences(bundleDir string, manifest *BundleManifest) error {
+	cellIDs := make(map[string]bool)
+	for _, f := range manifest.Assets.Cells {
+		id, err := extractID(bundleDir, f, "cell_spec_id")
+		if err != nil {
+			return fmt.Errorf("cell %s: %w", f, err)
+		}
+		cellIDs[id] = true
+	}
+
+	nodeIDs := make(map[string]bool)
+	for _, f := range manifest.Assets.Nodes {
+		raw, err := loadYAMLMap(bundleDir, f)
+		if err != nil {
+			return fmt.Errorf("node %s: %w", f, err)
+		}
+		id, _ := raw["node_template_id"].(string)
+		if id == "" {
+			return fmt.Errorf("node %s: node_template_id required", f)
+		}
+		mainCell, _ := raw["main_cell_id"].(string)
+		if mainCell != "" && !cellIDs[mainCell] {
+			return fmt.Errorf("node %s: main_cell_id %q not found in bundle", f, mainCell)
+		}
+		nodeIDs[id] = true
+	}
+
+	wfIDs := make(map[string]bool)
+	for _, f := range manifest.Assets.Workflows {
+		raw, err := loadYAMLMap(bundleDir, f)
+		if err != nil {
+			return fmt.Errorf("workflow %s: %w", f, err)
+		}
+		id, _ := raw["workflow_template_id"].(string)
+		if id == "" {
+			return fmt.Errorf("workflow %s: workflow_template_id required", f)
+		}
+		if steps, ok := raw["steps"].([]interface{}); ok {
+			for _, s := range steps {
+				if step, ok := s.(map[string]interface{}); ok {
+					nodeRef, _ := step["node_template_id"].(string)
+					if nodeRef != "" && !nodeIDs[nodeRef] {
+						return fmt.Errorf("workflow %s: step references node %q not found in bundle", f, nodeRef)
+					}
+				}
+			}
+		}
+		wfIDs[id] = true
+	}
+
+	for _, f := range manifest.Assets.Room {
+		raw, err := loadYAMLMap(bundleDir, f)
+		if err != nil {
+			return fmt.Errorf("room %s: %w", f, err)
+		}
+		if paths, ok := raw["workflow_paths"].([]interface{}); ok {
+			for _, p := range paths {
+				if path, ok := p.(map[string]interface{}); ok {
+					wfRef, _ := path["workflow_template_id"].(string)
+					if wfRef != "" && !wfIDs[wfRef] {
+						return fmt.Errorf("room %s: workflow_path references %q not found in bundle", f, wfRef)
+					}
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// --- Helpers ---
+
+func extractID(bundleDir, relPath, field string) (string, error) {
+	raw, err := loadYAMLMap(bundleDir, relPath)
+	if err != nil {
+		return "", err
+	}
+	id, _ := raw[field].(string)
+	if id == "" {
+		return "", fmt.Errorf("%s required", field)
+	}
+	return id, nil
+}
+
+func loadYAMLMap(bundleDir, relPath string) (map[string]interface{}, error) {
+	data, err := os.ReadFile(filepath.Join(bundleDir, relPath))
+	if err != nil {
+		return nil, err
+	}
+	var raw map[string]interface{}
+	if err := yaml.Unmarshal(data, &raw); err != nil {
+		return nil, err
+	}
+	return raw, nil
+}
+
 func extractRoomInfo(bundleDir string, manifest *BundleManifest) (roomDefID, taskType string, err error) {
 	if len(manifest.Assets.Room) == 0 {
 		return "", "", fmt.Errorf("no room assets in manifest")
@@ -114,4 +282,32 @@ func extractRoomInfo(bundleDir string, manifest *BundleManifest) (roomDefID, tas
 		return "", "", fmt.Errorf("accepted_task_types is empty")
 	}
 	return raw.RoomDefinitionID, raw.AcceptedTaskTypes[0], nil
+}
+
+func skipRemaining(result *DeployRoomResult, steps ...string) {
+	for _, s := range steps {
+		result.Steps = append(result.Steps, DeployStepResult{Step: s, Skipped: true})
+	}
+}
+
+func publishFailureSummary(r *StagedPublishResult) string {
+	for _, a := range r.Results {
+		if a.Result == "failed" {
+			return fmt.Sprintf("%s %s: %s", a.AssetType, a.AssetID, a.Message)
+		}
+	}
+	return "publish failed"
+}
+
+func smokeFailureSummary(r *SmokeTestResult) string {
+	var failed []string
+	for _, s := range r.Steps {
+		if !s.Passed {
+			failed = append(failed, fmt.Sprintf("%s: %s", s.Name, s.Detail))
+		}
+	}
+	if len(failed) > 0 {
+		return strings.Join(failed, "; ")
+	}
+	return "smoke test failed"
 }
