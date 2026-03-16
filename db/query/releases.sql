@@ -39,15 +39,15 @@ ORDER BY created_at DESC;
 
 -- === Publish Results ===
 
--- name: CreatePublishLedgerEntry :one
-INSERT INTO publish_ledger (
+-- name: CreatePublishResult :one
+INSERT INTO publish_results (
     publish_result_id, release_id, asset_type, asset_id, asset_key,
     asset_version, action, result, message, created_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, now()
 ) RETURNING *;
 
--- name: ListPublishLedgerByRelease :many
-SELECT * FROM publish_ledger
+-- name: ListPublishResultsByRelease :many
+SELECT * FROM publish_results
 WHERE release_id = $1
 ORDER BY created_at;

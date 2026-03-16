@@ -11,9 +11,9 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const createPublishLedgerEntry = `-- name: CreatePublishLedgerEntry :one
+const createPublishResult = `-- name: CreatePublishResult :one
 
-INSERT INTO publish_ledger (
+INSERT INTO publish_results (
     publish_result_id, release_id, asset_type, asset_id, asset_key,
     asset_version, action, result, message, created_at
 ) VALUES (
@@ -21,21 +21,21 @@ INSERT INTO publish_ledger (
 ) RETURNING publish_result_id, release_id, asset_type, asset_id, asset_key, asset_version, action, result, message, created_at
 `
 
-type CreatePublishLedgerEntryParams struct {
-	PublishResultID string        `json:"publish_result_id"`
-	ReleaseID       string        `json:"release_id"`
-	AssetType       string        `json:"asset_type"`
-	AssetID         string        `json:"asset_id"`
-	AssetKey        string        `json:"asset_key"`
-	AssetVersion    int32         `json:"asset_version"`
-	Action          PublishAction `json:"action"`
-	Result          PublishResult `json:"result"`
-	Message         pgtype.Text   `json:"message"`
+type CreatePublishResultParams struct {
+	PublishResultID string         `json:"publish_result_id"`
+	ReleaseID       string         `json:"release_id"`
+	AssetType       string         `json:"asset_type"`
+	AssetID         string         `json:"asset_id"`
+	AssetKey        string         `json:"asset_key"`
+	AssetVersion    int32          `json:"asset_version"`
+	Action          PublishAction  `json:"action"`
+	Result          PublishOutcome `json:"result"`
+	Message         pgtype.Text    `json:"message"`
 }
 
 // === Publish Results ===
-func (q *Queries) CreatePublishLedgerEntry(ctx context.Context, arg CreatePublishLedgerEntryParams) (PublishLedger, error) {
-	row := q.db.QueryRow(ctx, createPublishLedgerEntry,
+func (q *Queries) CreatePublishResult(ctx context.Context, arg CreatePublishResultParams) (PublishResult, error) {
+	row := q.db.QueryRow(ctx, createPublishResult,
 		arg.PublishResultID,
 		arg.ReleaseID,
 		arg.AssetType,
@@ -46,7 +46,7 @@ func (q *Queries) CreatePublishLedgerEntry(ctx context.Context, arg CreatePublis
 		arg.Result,
 		arg.Message,
 	)
-	var i PublishLedger
+	var i PublishResult
 	err := row.Scan(
 		&i.PublishResultID,
 		&i.ReleaseID,
@@ -181,21 +181,21 @@ func (q *Queries) GetRelease(ctx context.Context, releaseID string) (Release, er
 	return i, err
 }
 
-const listPublishLedgerByRelease = `-- name: ListPublishLedgerByRelease :many
-SELECT publish_result_id, release_id, asset_type, asset_id, asset_key, asset_version, action, result, message, created_at FROM publish_ledger
+const listPublishResultsByRelease = `-- name: ListPublishResultsByRelease :many
+SELECT publish_result_id, release_id, asset_type, asset_id, asset_key, asset_version, action, result, message, created_at FROM publish_results
 WHERE release_id = $1
 ORDER BY created_at
 `
 
-func (q *Queries) ListPublishLedgerByRelease(ctx context.Context, releaseID string) ([]PublishLedger, error) {
-	rows, err := q.db.Query(ctx, listPublishLedgerByRelease, releaseID)
+func (q *Queries) ListPublishResultsByRelease(ctx context.Context, releaseID string) ([]PublishResult, error) {
+	rows, err := q.db.Query(ctx, listPublishResultsByRelease, releaseID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []PublishLedger{}
+	items := []PublishResult{}
 	for rows.Next() {
-		var i PublishLedger
+		var i PublishResult
 		if err := rows.Scan(
 			&i.PublishResultID,
 			&i.ReleaseID,

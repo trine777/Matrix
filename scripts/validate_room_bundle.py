@@ -25,6 +25,8 @@ import yaml
 from pathlib import Path
 from datetime import datetime, timezone
 
+VALIDATOR_VERSION = "0.1.0"
+
 
 def main():
     if len(sys.argv) != 2:
@@ -45,13 +47,16 @@ def main():
     with open(output_path, "w") as f:
         yaml.dump(results, f, default_flow_style=False, allow_unicode=True, sort_keys=False)
 
-    passed = results["summary"]["passed"]
-    total = results["summary"]["total"]
-    label = "PASSED" if results["summary"]["result"] == "passed" else "FAILED"
-    print(f"Validation: {passed}/{total} checks passed -> {label}")
+    status = results["status"]
+    errors = results["errors"]
+    warnings = results["warnings"]
+    total = len(results["checks"])
+    passed = total - len(errors) - len(warnings)
+    label = "PASSED" if status == "passed" else "FAILED"
+    print(f"Validation: {passed}/{total} checks passed, {len(errors)} errors, {len(warnings)} warnings -> {label}")
     print(f"Report: {output_path}")
 
-    sys.exit(0 if results["summary"]["result"] == "passed" else 1)
+    sys.exit(0 if status == "passed" else 1)
 
 
 # ---------------------------------------------------------------------------
@@ -81,21 +86,29 @@ def validate_bundle(bundle_dir: Path) -> dict:
     # L6: Registration order
     checks.extend(check_registration_order(assets))
 
-    passed = sum(1 for c in checks if c["result"] == "pass")
-    failed = sum(1 for c in checks if c["result"] == "fail")
-    warned = sum(1 for c in checks if c["result"] == "warn")
+    errors = [c for c in checks if c["result"] == "fail"]
+    warnings = [c for c in checks if c["result"] == "warn"]
+
+    # Extract bundle_id from manifest if available
+    manifest = load_yaml(bundle_dir / "manifest.yaml")
+    bundle_id = None
+    if manifest and isinstance(manifest, dict):
+        bundle_section = manifest.get("bundle", {})
+        if isinstance(bundle_section, dict):
+            bundle_id = bundle_section.get("bundle_id")
+        if not bundle_id:
+            bundle_id = manifest.get("package_id")  # fallback for old format
 
     return {
-        "bundle_dir": str(bundle_dir),
+        "validator_version": VALIDATOR_VERSION,
+        "bundle_id": bundle_id,
         "validated_at": datetime.now(timezone.utc).isoformat(),
-        "summary": {
-            "result": "passed" if failed == 0 else "failed",
-            "total": len(checks),
-            "passed": passed,
-            "failed": failed,
-            "warnings": warned,
-        },
+        "status": "passed" if len(errors) == 0 else "failed",
         "checks": checks,
+        "errors": [{"check_id": e["check_id"], "description": e["description"],
+                     "detail": e.get("detail", "")} for e in errors],
+        "warnings": [{"check_id": w["check_id"], "description": w["description"],
+                       "detail": w.get("detail", "")} for w in warnings],
     }
 
 

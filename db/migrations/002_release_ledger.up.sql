@@ -28,7 +28,7 @@ CREATE TYPE publish_action AS ENUM (
     'supersede'
 );
 
-CREATE TYPE publish_result AS ENUM (
+CREATE TYPE publish_outcome AS ENUM (
     'created',
     'replayed',
     'skipped',
@@ -55,7 +55,7 @@ CREATE TABLE releases (
 CREATE INDEX idx_releases_env_status ON releases (target_env, status);
 CREATE INDEX idx_releases_bundle_key ON releases (bundle_key);
 
-CREATE TABLE publish_ledger (
+CREATE TABLE publish_results (
     publish_result_id   TEXT            PRIMARY KEY,
     release_id          TEXT            NOT NULL REFERENCES releases(release_id),
     asset_type          TEXT            NOT NULL,
@@ -63,9 +63,9 @@ CREATE TABLE publish_ledger (
     asset_key           TEXT            NOT NULL,
     asset_version       INTEGER         NOT NULL,
     action              publish_action  NOT NULL,
-    result              publish_result  NOT NULL,
+    result              publish_outcome  NOT NULL,
     message             TEXT,
     created_at          TIMESTAMPTZ     NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_publish_ledger_release ON publish_ledger (release_id);
+CREATE INDEX idx_publish_results_release ON publish_results (release_id);

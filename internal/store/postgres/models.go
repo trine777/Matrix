@@ -317,48 +317,48 @@ func (ns NullPublishAction) Value() (driver.Value, error) {
 	return string(ns.PublishAction), nil
 }
 
-type PublishResult string
+type PublishOutcome string
 
 const (
-	PublishResultCreated  PublishResult = "created"
-	PublishResultReplayed PublishResult = "replayed"
-	PublishResultSkipped  PublishResult = "skipped"
-	PublishResultFailed   PublishResult = "failed"
+	PublishOutcomeCreated  PublishOutcome = "created"
+	PublishOutcomeReplayed PublishOutcome = "replayed"
+	PublishOutcomeSkipped  PublishOutcome = "skipped"
+	PublishOutcomeFailed   PublishOutcome = "failed"
 )
 
-func (e *PublishResult) Scan(src interface{}) error {
+func (e *PublishOutcome) Scan(src interface{}) error {
 	switch s := src.(type) {
 	case []byte:
-		*e = PublishResult(s)
+		*e = PublishOutcome(s)
 	case string:
-		*e = PublishResult(s)
+		*e = PublishOutcome(s)
 	default:
-		return fmt.Errorf("unsupported scan type for PublishResult: %T", src)
+		return fmt.Errorf("unsupported scan type for PublishOutcome: %T", src)
 	}
 	return nil
 }
 
-type NullPublishResult struct {
-	PublishResult PublishResult `json:"publish_result"`
-	Valid         bool          `json:"valid"` // Valid is true if PublishResult is not NULL
+type NullPublishOutcome struct {
+	PublishOutcome PublishOutcome `json:"publish_outcome"`
+	Valid          bool           `json:"valid"` // Valid is true if PublishOutcome is not NULL
 }
 
 // Scan implements the Scanner interface.
-func (ns *NullPublishResult) Scan(value interface{}) error {
+func (ns *NullPublishOutcome) Scan(value interface{}) error {
 	if value == nil {
-		ns.PublishResult, ns.Valid = "", false
+		ns.PublishOutcome, ns.Valid = "", false
 		return nil
 	}
 	ns.Valid = true
-	return ns.PublishResult.Scan(value)
+	return ns.PublishOutcome.Scan(value)
 }
 
 // Value implements the driver Valuer interface.
-func (ns NullPublishResult) Value() (driver.Value, error) {
+func (ns NullPublishOutcome) Value() (driver.Value, error) {
 	if !ns.Valid {
 		return nil, nil
 	}
-	return string(ns.PublishResult), nil
+	return string(ns.PublishOutcome), nil
 }
 
 type ReleaseStatus string
@@ -687,17 +687,17 @@ type Petal struct {
 	ArchivedAt   pgtype.Timestamptz `json:"archived_at"`
 }
 
-type PublishLedger struct {
-	PublishResultID string        `json:"publish_result_id"`
-	ReleaseID       string        `json:"release_id"`
-	AssetType       string        `json:"asset_type"`
-	AssetID         string        `json:"asset_id"`
-	AssetKey        string        `json:"asset_key"`
-	AssetVersion    int32         `json:"asset_version"`
-	Action          PublishAction `json:"action"`
-	Result          PublishResult `json:"result"`
-	Message         pgtype.Text   `json:"message"`
-	CreatedAt       time.Time     `json:"created_at"`
+type PublishResult struct {
+	PublishResultID string         `json:"publish_result_id"`
+	ReleaseID       string         `json:"release_id"`
+	AssetType       string         `json:"asset_type"`
+	AssetID         string         `json:"asset_id"`
+	AssetKey        string         `json:"asset_key"`
+	AssetVersion    int32          `json:"asset_version"`
+	Action          PublishAction  `json:"action"`
+	Result          PublishOutcome `json:"result"`
+	Message         pgtype.Text    `json:"message"`
+	CreatedAt       time.Time      `json:"created_at"`
 }
 
 type Release struct {
