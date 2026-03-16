@@ -61,7 +61,7 @@ viewer: 无认证（公开只读）
 
 | 端点 | 幂等 Key |
 |------|----------|
-| create-task | hash(room_id + agent_id + task_type + timestamp_minute) |
+| create-task | 调用方提供 idempotency_key (required)。无服务端自动生成 |
 | enter-room | hash(room_id + task_id + agent_id) |
 | submit-artifact | hash(instance_id + node_id + artifact_revision) |
 | finish-node | hash(instance_id + current_step_index) |

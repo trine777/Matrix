@@ -457,13 +457,13 @@ RoomInstance:
   seat_bindings:                 # 执行绑定 (与 identity 分离)
     - seat_id: string
       agent_id: string
-      occupancy_status: string   # idle/reserved/occupied/released
+      status: string              # idle/reserved/occupied/heartbeat_lost/released/recycled
 
   input:
     input_payload: object
 
   path:
-    selected_workflow: string
+    workflow_path: string
     current_node: string
     completed_nodes: [string]
     pending_nodes: [string]
