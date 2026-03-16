@@ -24,9 +24,9 @@ func setupMux() *http.ServeMux {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 	handler.RegisterPixelRoutes(mux)
-	handler.RegisterAdminRoutes(mux)
-	handler.RegisterPluginRoutes(mux)
-	handler.RegisterReviewRoutes(mux)
+	handler.RegisterAdminRoutes(mux, nil)
+	handler.RegisterPluginRoutes(mux, nil)
+	handler.RegisterReviewRoutes(mux, nil)
 	return mux
 }
 

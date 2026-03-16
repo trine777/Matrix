@@ -1,0 +1,461 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+)
+
+// Domain errors returned by AdminService methods.
+var (
+	ErrAlreadyExists = errors.New("already exists")
+	ErrNotFound      = errors.New("not found")
+)
+
+// ValidationError indicates a client-supplied value is invalid.
+type ValidationError struct {
+	Field   string
+	Message string
+}
+
+func (e *ValidationError) Error() string {
+	if e.Field != "" {
+		return e.Field + ": " + e.Message
+	}
+	return e.Message
+}
+
+func validationErr(field, msg string) error {
+	return &ValidationError{Field: field, Message: msg}
+}
+
+// AdminStore abstracts persistence for definition asset registration.
+// Exists methods return nil if found, ErrNotFound if missing.
+// Create methods return ErrAlreadyExists on duplicate primary key.
+type AdminStore interface {
+	SkillExists(ctx context.Context, id string) error
+	CellExists(ctx context.Context, id string) error
+	NodeTemplateExists(ctx context.Context, id string) error
+	WorkflowExists(ctx context.Context, id string) error
+	RoomExists(ctx context.Context, id string) error
+
+	CreateSkill(ctx context.Context, req RegisterSkillReq) error
+	CreateCell(ctx context.Context, req RegisterCellReq) error
+	CreateNodeTemplate(ctx context.Context, req RegisterNodeTemplateReq) error
+	CreateWorkflow(ctx context.Context, req RegisterWorkflowReq) error
+
+	// RegisterRoom creates room + auth entries + review ACL atomically.
+	RegisterRoom(ctx context.Context, req RegisterRoomReq, auth []AuthEntry, acl []ReviewACLEntry) error
+}
+
+// --- Request Types ---
+
+type RegisterSkillReq struct {
+	SkillSpecID  string          `json:"skill_spec_id"`
+	SkillKey     string          `json:"skill_key"`
+	Version      int             `json:"version"`
+	SupersedesID string          `json:"supersedes_id,omitempty"`
+	Name         string          `json:"name"`
+	Skeleton     json.RawMessage `json:"skeleton"`
+	Expression   json.RawMessage `json:"expression"`
+	Constraints  json.RawMessage `json:"constraints"`
+}
+
+type RegisterCellReq struct {
+	CellSpecID     string          `json:"cell_spec_id"`
+	CellKey        string          `json:"cell_key"`
+	Version        int             `json:"version"`
+	SupersedesID   string          `json:"supersedes_id,omitempty"`
+	Goal           string          `json:"goal"`
+	InputSchema    json.RawMessage `json:"input_schema"`
+	OutputSchema   json.RawMessage `json:"output_schema"`
+	SkillRefs      []string        `json:"skill_refs"`
+	Plan           json.RawMessage `json:"plan"`
+	RetryPolicy    json.RawMessage `json:"retry_policy"`
+	ExitConditions json.RawMessage `json:"exit_conditions"`
+	QualityChecks  json.RawMessage `json:"quality_checks,omitempty"`
+	FallbackPolicy json.RawMessage `json:"fallback_policy,omitempty"`
+}
+
+type RegisterNodeTemplateReq struct {
+	NodeTemplateID       string   `json:"node_template_id"`
+	NodeKey              string   `json:"node_key"`
+	Version              int      `json:"version"`
+	SupersedesID         string   `json:"supersedes_id,omitempty"`
+	Name                 string   `json:"name"`
+	NodeType             string   `json:"node_type"`
+	MainCellID           string   `json:"main_cell_id"`
+	FallbackCellID       string   `json:"fallback_cell_id,omitempty"`
+	OutputRequiredFields []string `json:"output_required_fields"`
+}
+
+type WorkflowStepReq struct {
+	Position       int    `json:"position"`
+	NodeTemplateID string `json:"node_template_id"`
+	IsFinal        bool   `json:"is_final"`
+}
+
+type RegisterWorkflowReq struct {
+	WorkflowTemplateID string            `json:"workflow_template_id"`
+	WorkflowKey        string            `json:"workflow_key"`
+	Version            int               `json:"version"`
+	SupersedesID       string            `json:"supersedes_id,omitempty"`
+	Name               string            `json:"name"`
+	Steps              []WorkflowStepReq `json:"steps"`
+}
+
+type AuthorizedAgentReq struct {
+	AgentID        string `json:"agent_id"`
+	CredentialHash string `json:"credential_hash"`
+}
+
+type WorkflowPathRef struct {
+	WorkflowTemplateID string `json:"workflow_template_id"`
+}
+
+type RegisterRoomReq struct {
+	RoomDefinitionID   string             `json:"room_definition_id"`
+	RoomKey            string             `json:"room_key"`
+	Version            int                `json:"version"`
+	SupersedesID       string             `json:"supersedes_id,omitempty"`
+	AcceptedTaskTypes  []string           `json:"accepted_task_types"`
+	InputSchema        json.RawMessage    `json:"input_schema"`
+	WorkflowPaths      json.RawMessage    `json:"workflow_paths"`
+	CapabilityBindings json.RawMessage    `json:"capability_bindings"`
+	MemorySlots        json.RawMessage    `json:"memory_slots"`
+	QualityGates       json.RawMessage    `json:"quality_gates"`
+	OutputSchema       json.RawMessage    `json:"output_schema"`
+	SeatPolicy         json.RawMessage    `json:"seat_policy"`
+	InstancePolicy     json.RawMessage    `json:"instance_policy"`
+	ReviewPolicy       json.RawMessage    `json:"review_policy,omitempty"`
+	DispatchRules      json.RawMessage    `json:"dispatch_rules"`
+	XingjiSpecs        json.RawMessage    `json:"xingji_specs"`
+	AuthorizedAgents   []AuthorizedAgentReq `json:"authorized_agents,omitempty"`
+}
+
+// AuthEntry is passed to the store for auth_registry insertion.
+type AuthEntry struct {
+	AgentID        string
+	CredentialHash string
+}
+
+// ReviewACLEntry is passed to the store for review_acl insertion.
+type ReviewACLEntry struct {
+	ReviewerID string
+}
+
+// instancePolicyParsed is used internally to check human_review_required.
+type instancePolicyParsed struct {
+	HumanReviewRequired bool `json:"human_review_required"`
+}
+
+// reviewPolicyParsed is used internally to extract allowed_reviewers.
+type reviewPolicyParsed struct {
+	AllowedReviewers []string `json:"allowed_reviewers"`
+}
+
+// --- Service ---
+
+// AdminService handles definition asset registration with validation.
+type AdminService struct {
+	store AdminStore
+}
+
+// NewAdminService creates a service backed by the given store.
+func NewAdminService(store AdminStore) *AdminService {
+	return &AdminService{store: store}
+}
+
+// RegisterSkill validates and persists a new SkillSpec.
+func (s *AdminService) RegisterSkill(ctx context.Context, req RegisterSkillReq) error {
+	if req.SkillSpecID == "" {
+		return validationErr("skill_spec_id", "required")
+	}
+	if req.SkillKey == "" {
+		return validationErr("skill_key", "required")
+	}
+	if req.Version < 1 {
+		return validationErr("version", "must be >= 1")
+	}
+	if req.Name == "" {
+		return validationErr("name", "required")
+	}
+
+	if req.SupersedesID != "" {
+		if err := s.store.SkillExists(ctx, req.SupersedesID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("supersedes_id", fmt.Sprintf("skill %q not found", req.SupersedesID))
+			}
+			return err
+		}
+	}
+
+	return s.store.CreateSkill(ctx, req)
+}
+
+// RegisterCell validates skill references and persists a new CellSpec.
+func (s *AdminService) RegisterCell(ctx context.Context, req RegisterCellReq) error {
+	if req.CellSpecID == "" {
+		return validationErr("cell_spec_id", "required")
+	}
+	if req.CellKey == "" {
+		return validationErr("cell_key", "required")
+	}
+	if req.Version < 1 {
+		return validationErr("version", "must be >= 1")
+	}
+	if req.Goal == "" {
+		return validationErr("goal", "required")
+	}
+
+	// Reference integrity: all skill_refs must exist.
+	for _, sid := range req.SkillRefs {
+		if err := s.store.SkillExists(ctx, sid); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("skill_refs", fmt.Sprintf("skill %q not found", sid))
+			}
+			return err
+		}
+	}
+
+	if req.SupersedesID != "" {
+		if err := s.store.CellExists(ctx, req.SupersedesID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("supersedes_id", fmt.Sprintf("cell %q not found", req.SupersedesID))
+			}
+			return err
+		}
+	}
+
+	return s.store.CreateCell(ctx, req)
+}
+
+// RegisterNodeTemplate validates cell references and persists a new NodeTemplate.
+func (s *AdminService) RegisterNodeTemplate(ctx context.Context, req RegisterNodeTemplateReq) error {
+	if req.NodeTemplateID == "" {
+		return validationErr("node_template_id", "required")
+	}
+	if req.NodeKey == "" {
+		return validationErr("node_key", "required")
+	}
+	if req.Version < 1 {
+		return validationErr("version", "must be >= 1")
+	}
+	if req.Name == "" {
+		return validationErr("name", "required")
+	}
+
+	switch req.NodeType {
+	case "production", "validation", "alignment":
+	default:
+		return validationErr("node_type", fmt.Sprintf("must be production|validation|alignment, got %q", req.NodeType))
+	}
+
+	if req.MainCellID == "" {
+		return validationErr("main_cell_id", "required")
+	}
+	if err := s.store.CellExists(ctx, req.MainCellID); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return validationErr("main_cell_id", fmt.Sprintf("cell %q not found", req.MainCellID))
+		}
+		return err
+	}
+
+	if req.FallbackCellID != "" {
+		if err := s.store.CellExists(ctx, req.FallbackCellID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("fallback_cell_id", fmt.Sprintf("cell %q not found", req.FallbackCellID))
+			}
+			return err
+		}
+	}
+
+	if req.SupersedesID != "" {
+		if err := s.store.NodeTemplateExists(ctx, req.SupersedesID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("supersedes_id", fmt.Sprintf("node template %q not found", req.SupersedesID))
+			}
+			return err
+		}
+	}
+
+	return s.store.CreateNodeTemplate(ctx, req)
+}
+
+// RegisterWorkflow validates step structure + node references and persists a new WorkflowTemplate.
+func (s *AdminService) RegisterWorkflow(ctx context.Context, req RegisterWorkflowReq) error {
+	if req.WorkflowTemplateID == "" {
+		return validationErr("workflow_template_id", "required")
+	}
+	if req.WorkflowKey == "" {
+		return validationErr("workflow_key", "required")
+	}
+	if req.Version < 1 {
+		return validationErr("version", "must be >= 1")
+	}
+	if req.Name == "" {
+		return validationErr("name", "required")
+	}
+
+	if len(req.Steps) == 0 {
+		return validationErr("steps", "must have at least one step")
+	}
+
+	// Structural validation: exactly 1 is_final at the highest position.
+	finalCount := 0
+	maxPos := -1
+	finalPos := -1
+	positions := make(map[int]bool)
+	for _, step := range req.Steps {
+		if positions[step.Position] {
+			return validationErr("steps", fmt.Sprintf("duplicate position %d", step.Position))
+		}
+		positions[step.Position] = true
+		if step.IsFinal {
+			finalCount++
+			finalPos = step.Position
+		}
+		if step.Position > maxPos {
+			maxPos = step.Position
+		}
+	}
+
+	if finalCount != 1 {
+		return validationErr("steps", fmt.Sprintf("exactly 1 is_final required, got %d", finalCount))
+	}
+	if finalPos != maxPos {
+		return validationErr("steps", "is_final step must be at the highest position")
+	}
+
+	// Positions must be sequential.
+	sorted := make([]int, 0, len(positions))
+	for p := range positions {
+		sorted = append(sorted, p)
+	}
+	sort.Ints(sorted)
+	for i := 1; i < len(sorted); i++ {
+		if sorted[i] != sorted[i-1]+1 {
+			return validationErr("steps", "positions must be sequential")
+		}
+	}
+
+	// Reference integrity: all node_template_ids must exist.
+	for _, step := range req.Steps {
+		if step.NodeTemplateID == "" {
+			return validationErr("steps", fmt.Sprintf("step at position %d: node_template_id required", step.Position))
+		}
+		if err := s.store.NodeTemplateExists(ctx, step.NodeTemplateID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("steps", fmt.Sprintf("node template %q not found", step.NodeTemplateID))
+			}
+			return err
+		}
+	}
+
+	if req.SupersedesID != "" {
+		if err := s.store.WorkflowExists(ctx, req.SupersedesID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("supersedes_id", fmt.Sprintf("workflow %q not found", req.SupersedesID))
+			}
+			return err
+		}
+	}
+
+	return s.store.CreateWorkflow(ctx, req)
+}
+
+// RegisterRoom validates references, policies, and creates room + auth + ACL atomically.
+func (s *AdminService) RegisterRoom(ctx context.Context, req RegisterRoomReq) error {
+	if req.RoomDefinitionID == "" {
+		return validationErr("room_definition_id", "required")
+	}
+	if req.RoomKey == "" {
+		return validationErr("room_key", "required")
+	}
+	if req.Version < 1 {
+		return validationErr("version", "must be >= 1")
+	}
+	if len(req.AcceptedTaskTypes) == 0 {
+		return validationErr("accepted_task_types", "must have at least one entry")
+	}
+
+	// Parse and validate workflow_paths references.
+	var pathRefs []WorkflowPathRef
+	if len(req.WorkflowPaths) == 0 {
+		return validationErr("workflow_paths", "required")
+	}
+	if err := json.Unmarshal(req.WorkflowPaths, &pathRefs); err != nil {
+		return validationErr("workflow_paths", "must be an array of objects with workflow_template_id")
+	}
+	if len(pathRefs) == 0 {
+		return validationErr("workflow_paths", "must have at least one workflow path")
+	}
+	for _, ref := range pathRefs {
+		if ref.WorkflowTemplateID == "" {
+			return validationErr("workflow_paths", "each entry must have a workflow_template_id")
+		}
+		if err := s.store.WorkflowExists(ctx, ref.WorkflowTemplateID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("workflow_paths", fmt.Sprintf("workflow %q not found", ref.WorkflowTemplateID))
+			}
+			return err
+		}
+	}
+
+	// Parse instance_policy to check human_review_required.
+	var instPolicy instancePolicyParsed
+	if len(req.InstancePolicy) > 0 {
+		if err := json.Unmarshal(req.InstancePolicy, &instPolicy); err != nil {
+			return validationErr("instance_policy", "invalid format")
+		}
+	}
+
+	// Parse review_policy.
+	var reviewPolicy *reviewPolicyParsed
+	if len(req.ReviewPolicy) > 0 {
+		reviewPolicy = &reviewPolicyParsed{}
+		if err := json.Unmarshal(req.ReviewPolicy, reviewPolicy); err != nil {
+			return validationErr("review_policy", "invalid format")
+		}
+	}
+
+	// human_review_required=true requires allowed_reviewers.
+	if instPolicy.HumanReviewRequired {
+		if reviewPolicy == nil || len(reviewPolicy.AllowedReviewers) == 0 {
+			return validationErr("review_policy", "allowed_reviewers required when human_review_required=true")
+		}
+	}
+
+	// Build auth entries from authorized_agents.
+	var auth []AuthEntry
+	for _, a := range req.AuthorizedAgents {
+		if a.AgentID == "" || a.CredentialHash == "" {
+			return validationErr("authorized_agents", "agent_id and credential_hash required")
+		}
+		auth = append(auth, AuthEntry{
+			AgentID:        a.AgentID,
+			CredentialHash: a.CredentialHash,
+		})
+	}
+
+	// Build review ACL entries from review_policy.allowed_reviewers.
+	var acl []ReviewACLEntry
+	if reviewPolicy != nil {
+		for _, r := range reviewPolicy.AllowedReviewers {
+			acl = append(acl, ReviewACLEntry{ReviewerID: r})
+		}
+	}
+
+	if req.SupersedesID != "" {
+		if err := s.store.RoomExists(ctx, req.SupersedesID); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				return validationErr("supersedes_id", fmt.Sprintf("room %q not found", req.SupersedesID))
+			}
+			return err
+		}
+	}
+
+	return s.store.RegisterRoom(ctx, req, auth, acl)
+}

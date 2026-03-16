@@ -1,0 +1,210 @@
+package pgstore
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/windborneos/matrix/internal/service"
+)
+
+// AdminStore implements service.AdminStore backed by PostgreSQL.
+type AdminStore struct {
+	pool Pool
+	repo *Repository
+}
+
+// NewAdminStore creates an AdminStore backed by the given pool and repository.
+func NewAdminStore(pool Pool, repo *Repository) *AdminStore {
+	return &AdminStore{pool: pool, repo: repo}
+}
+
+func optText(s string) pgtype.Text {
+	if s == "" {
+		return pgtype.Text{}
+	}
+	return pgtype.Text{String: s, Valid: true}
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func nullableJSON(data json.RawMessage) []byte {
+	if len(data) == 0 {
+		return nil
+	}
+	return []byte(data)
+}
+
+// --- Existence checks ---
+
+func (s *AdminStore) SkillExists(ctx context.Context, id string) error {
+	_, err := New(s.pool).GetSkillSpec(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return service.ErrNotFound
+	}
+	return err
+}
+
+func (s *AdminStore) CellExists(ctx context.Context, id string) error {
+	_, err := New(s.pool).GetCellSpec(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return service.ErrNotFound
+	}
+	return err
+}
+
+func (s *AdminStore) NodeTemplateExists(ctx context.Context, id string) error {
+	_, err := New(s.pool).GetNodeTemplate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return service.ErrNotFound
+	}
+	return err
+}
+
+func (s *AdminStore) WorkflowExists(ctx context.Context, id string) error {
+	_, err := New(s.pool).GetWorkflowTemplate(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return service.ErrNotFound
+	}
+	return err
+}
+
+func (s *AdminStore) RoomExists(ctx context.Context, id string) error {
+	_, err := New(s.pool).GetRoomDefinition(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return service.ErrNotFound
+	}
+	return err
+}
+
+// --- Create operations ---
+
+func (s *AdminStore) CreateSkill(ctx context.Context, req service.RegisterSkillReq) error {
+	_, err := New(s.pool).CreateSkillSpec(ctx, CreateSkillSpecParams{
+		SkillSpecID:  req.SkillSpecID,
+		SkillKey:     req.SkillKey,
+		Version:      int32(req.Version),
+		Status:       AssetStatusStable,
+		SupersedesID: optText(req.SupersedesID),
+		Name:         req.Name,
+		Skeleton:     req.Skeleton,
+		Expression:   req.Expression,
+		Constraints:  req.Constraints,
+	})
+	if isUniqueViolation(err) {
+		return service.ErrAlreadyExists
+	}
+	return err
+}
+
+func (s *AdminStore) CreateCell(ctx context.Context, req service.RegisterCellReq) error {
+	_, err := New(s.pool).CreateCellSpec(ctx, CreateCellSpecParams{
+		CellSpecID:     req.CellSpecID,
+		CellKey:        req.CellKey,
+		Version:        int32(req.Version),
+		Status:         AssetStatusStable,
+		SupersedesID:   optText(req.SupersedesID),
+		Goal:           req.Goal,
+		InputSchema:    req.InputSchema,
+		OutputSchema:   req.OutputSchema,
+		SkillRefs:      req.SkillRefs,
+		Plan:           req.Plan,
+		RetryPolicy:    req.RetryPolicy,
+		ExitConditions: req.ExitConditions,
+		QualityChecks:  nullableJSON(req.QualityChecks),
+		FallbackPolicy: nullableJSON(req.FallbackPolicy),
+	})
+	if isUniqueViolation(err) {
+		return service.ErrAlreadyExists
+	}
+	return err
+}
+
+func (s *AdminStore) CreateNodeTemplate(ctx context.Context, req service.RegisterNodeTemplateReq) error {
+	_, err := New(s.pool).CreateNodeTemplate(ctx, CreateNodeTemplateParams{
+		NodeTemplateID:       req.NodeTemplateID,
+		NodeKey:              req.NodeKey,
+		Version:              int32(req.Version),
+		Status:               AssetStatusStable,
+		SupersedesID:         optText(req.SupersedesID),
+		Name:                 req.Name,
+		NodeType:             NodeType(req.NodeType),
+		MainCellID:           req.MainCellID,
+		FallbackCellID:       optText(req.FallbackCellID),
+		OutputRequiredFields: req.OutputRequiredFields,
+	})
+	if isUniqueViolation(err) {
+		return service.ErrAlreadyExists
+	}
+	return err
+}
+
+func (s *AdminStore) CreateWorkflow(ctx context.Context, req service.RegisterWorkflowReq) error {
+	stepsJSON, err := json.Marshal(req.Steps)
+	if err != nil {
+		return err
+	}
+	_, err = New(s.pool).CreateWorkflowTemplate(ctx, CreateWorkflowTemplateParams{
+		WorkflowTemplateID: req.WorkflowTemplateID,
+		WorkflowKey:        req.WorkflowKey,
+		Version:            int32(req.Version),
+		Status:             AssetStatusStable,
+		SupersedesID:       optText(req.SupersedesID),
+		Name:               req.Name,
+		Steps:              stepsJSON,
+	})
+	if isUniqueViolation(err) {
+		return service.ErrAlreadyExists
+	}
+	return err
+}
+
+func (s *AdminStore) RegisterRoom(ctx context.Context, req service.RegisterRoomReq, auth []service.AuthEntry, acl []service.ReviewACLEntry) error {
+	roomParams := CreateRoomDefinitionParams{
+		RoomDefinitionID:   req.RoomDefinitionID,
+		RoomKey:            req.RoomKey,
+		Version:            int32(req.Version),
+		Status:             AssetStatusStable,
+		SupersedesID:       optText(req.SupersedesID),
+		AcceptedTaskTypes:  req.AcceptedTaskTypes,
+		InputSchema:        req.InputSchema,
+		WorkflowPaths:      req.WorkflowPaths,
+		CapabilityBindings: req.CapabilityBindings,
+		MemorySlots:        req.MemorySlots,
+		QualityGates:       req.QualityGates,
+		OutputSchema:       req.OutputSchema,
+		SeatPolicy:         req.SeatPolicy,
+		InstancePolicy:     req.InstancePolicy,
+		ReviewPolicy:       nullableJSON(req.ReviewPolicy),
+		DispatchRules:      req.DispatchRules,
+		XingjiSpecs:        req.XingjiSpecs,
+	}
+
+	authParams := make([]CreateAuthEntryParams, len(auth))
+	for i, a := range auth {
+		authParams[i] = CreateAuthEntryParams{
+			AgentID:        a.AgentID,
+			CredentialHash: a.CredentialHash,
+		}
+	}
+
+	aclParams := make([]CreateReviewACLParams, len(acl))
+	for i, r := range acl {
+		aclParams[i] = CreateReviewACLParams{
+			ReviewerID: r.ReviewerID,
+		}
+	}
+
+	_, err := s.repo.RegisterRoomTx(ctx, roomParams, authParams, aclParams)
+	if isUniqueViolation(err) {
+		return service.ErrAlreadyExists
+	}
+	return err
+}

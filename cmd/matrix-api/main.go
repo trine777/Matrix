@@ -1,0 +1,207 @@
+package main
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	handler "github.com/windborneos/matrix/internal/api/http"
+	"github.com/windborneos/matrix/internal/service"
+	pgstore "github.com/windborneos/matrix/internal/store/postgres"
+	"github.com/windborneos/matrix/internal/worker"
+)
+
+func main() {
+	cfg := loadConfig()
+
+	// Structured JSON logging in production.
+	if cfg.LogFormat == "json" {
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	} else {
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	}
+
+	// Root context cancelled on SIGINT/SIGTERM.
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	var pool *pgxpool.Pool
+	var adminSvc *service.AdminService
+	var pluginSvc *service.PluginService
+	var reviewSvc *service.ReviewService
+	var reaperCancel context.CancelFunc
+
+	if cfg.DatabaseURL != "" {
+		var err error
+		pool, err = pgxpool.New(ctx, cfg.DatabaseURL)
+		if err != nil {
+			slog.Error("database connection failed", "error", err)
+			os.Exit(1)
+		}
+
+		repo := pgstore.NewRepository(pool)
+		adminStore := pgstore.NewAdminStore(pool, repo)
+		adminSvc = service.NewAdminService(adminStore)
+
+		pluginStore := pgstore.NewPluginStore(pool, repo)
+		pluginSvc = service.NewPluginService(pluginStore)
+		pluginSvc.SetSeatDefaults(cfg.SeatDefaultTTL, cfg.SeatDefaultGrace)
+
+		reviewStore := pgstore.NewReviewStore(pool, repo)
+		reviewSvc = service.NewReviewService(reviewStore)
+
+		// Start background reaper with cancellable context.
+		reaperStore := pgstore.NewReaperStore(pool)
+		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
+		var reaperCtx context.Context
+		reaperCtx, reaperCancel = context.WithCancel(ctx)
+		go reaper.Run(reaperCtx)
+
+		slog.Info("database connected", "reaper_interval", cfg.ReaperInterval)
+	} else {
+		slog.Warn("DATABASE_URL not set, admin/plugin/review API will return 501")
+	}
+
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"name":"Matrix v1","status":"running"}`))
+	})
+	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"status":"ok"}`))
+	})
+
+	handler.RegisterPixelRoutes(mux)
+	handler.RegisterAdminRoutes(mux, adminSvc)
+	handler.RegisterPluginRoutes(mux, pluginSvc)
+	handler.RegisterReviewRoutes(mux, reviewSvc)
+
+	srv := &http.Server{
+		Addr:         ":" + cfg.Port,
+		Handler:      handler.RequestLogging(mux),
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  60 * time.Second,
+	}
+
+	// Start HTTP server in background.
+	errCh := make(chan error, 1)
+	go func() {
+		slog.Info("matrix starting", "port", cfg.Port)
+		errCh <- srv.ListenAndServe()
+	}()
+
+	// Wait for shutdown signal or server error.
+	select {
+	case <-ctx.Done():
+		slog.Info("shutdown signal received")
+	case err := <-errCh:
+		if err != nil && err != http.ErrServerClosed {
+			slog.Error("server failed", "error", err)
+			os.Exit(1)
+		}
+	}
+
+	// Graceful shutdown: drain in-flight requests.
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer shutdownCancel()
+
+	slog.Info("shutting down HTTP server", "timeout", cfg.ShutdownTimeout)
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		slog.Error("HTTP shutdown error", "error", err)
+	}
+
+	// Stop reaper.
+	if reaperCancel != nil {
+		reaperCancel()
+	}
+
+	// Close database pool.
+	if pool != nil {
+		pool.Close()
+	}
+
+	slog.Info("matrix stopped")
+}
+
+// config holds all runtime configuration from environment variables.
+type config struct {
+	Port            string
+	DatabaseURL     string
+	LogLevel        slog.Level
+	LogFormat       string // "text" or "json"
+	ReaperInterval  time.Duration
+	ShutdownTimeout time.Duration
+	SeatDefaultTTL  int // seconds, fallback when room seat_policy omits ttl
+	SeatDefaultGrace int // seconds, fallback when room seat_policy omits grace_period
+}
+
+func loadConfig() config {
+	cfg := config{
+		Port:             envOr("PORT", "8000"),
+		DatabaseURL:      os.Getenv("DATABASE_URL"),
+		LogFormat:        envOr("LOG_FORMAT", "text"),
+		ReaperInterval:   envDuration("REAPER_INTERVAL", 10*time.Second),
+		ShutdownTimeout:  envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
+		SeatDefaultTTL:   envInt("SEAT_DEFAULT_TTL", 300),
+		SeatDefaultGrace: envInt("SEAT_DEFAULT_GRACE", 30),
+	}
+
+	switch envOr("LOG_LEVEL", "info") {
+	case "debug":
+		cfg.LogLevel = slog.LevelDebug
+	case "warn":
+		cfg.LogLevel = slog.LevelWarn
+	case "error":
+		cfg.LogLevel = slog.LevelError
+	default:
+		cfg.LogLevel = slog.LevelInfo
+	}
+
+	return cfg
+}
+
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) int {
+	if v := os.Getenv(key); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
+func envDuration(key string, fallback time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
+	}
+	// Try as seconds first (e.g. "10").
+	if secs, err := strconv.Atoi(v); err == nil {
+		return time.Duration(secs) * time.Second
+	}
+	// Try as duration string (e.g. "10s", "1m").
+	if d, err := time.ParseDuration(v); err == nil {
+		return d
+	}
+	return fallback
+}

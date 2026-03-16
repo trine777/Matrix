@@ -1,6 +1,6 @@
 # Go
 bin/
-matrix-api
+/matrix-api
 
 # Python (agent / SDK / tooling)
 __pycache__/

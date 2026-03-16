@@ -1,0 +1,275 @@
+package pgstore
+
+import (
+	"context"
+	crand "crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/windborneos/matrix/internal/worker"
+)
+
+// ReaperStore implements worker.ReaperStore backed by PostgreSQL.
+type ReaperStore struct {
+	pool               Pool
+	defaultMaxBlocked  time.Duration // default max_blocked_duration from instance_policy
+}
+
+func NewReaperStore(pool Pool) *ReaperStore {
+	return &ReaperStore{
+		pool:              pool,
+		defaultMaxBlocked: 30 * time.Minute,
+	}
+}
+
+func (s *ReaperStore) ListStaleSeats(ctx context.Context) ([]worker.StaleSeat, error) {
+	q := New(s.pool)
+	// Find occupied seats whose last_heartbeat + ttl < now().
+	// ListStaleSeats takes a cutoff time — we pass now() so the DB compares
+	// last_heartbeat < cutoff. But TTL is per-seat, so we fetch all occupied seats
+	// with last_heartbeat older than (now - min possible TTL) and filter in Go.
+	// Actually, the query returns all occupied seats with last_heartbeat < $1.
+	// We need per-seat TTL check, so we pass now() and re-check in Go.
+	now := time.Now()
+	seats, err := q.ListStaleSeats(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	var result []worker.StaleSeat
+	for _, seat := range seats {
+		deadline := seat.LastHeartbeat.Add(time.Duration(seat.Ttl) * time.Second)
+		if now.After(deadline) {
+			result = append(result, worker.StaleSeat{
+				SeatID:        seat.SeatID,
+				InstanceID:    seat.InstanceID,
+				LastHeartbeat: seat.LastHeartbeat,
+				TTL:           int(seat.Ttl),
+				GracePeriod:   int(seat.GracePeriod),
+			})
+		}
+	}
+	return result, nil
+}
+
+func (s *ReaperStore) MarkHeartbeatLost(ctx context.Context, seatID string) error {
+	q := New(s.pool)
+	_, err := q.UpdateSeatStatus(ctx, UpdateSeatStatusParams{
+		SeatID: seatID,
+		Status: SeatStatusHeartbeatLost,
+	})
+	return err
+}
+
+func (s *ReaperStore) ListGraceExpiredSeats(ctx context.Context) ([]worker.GraceExpiredSeat, error) {
+	q := New(s.pool)
+	now := time.Now()
+	// Pass now so we get all heartbeat_lost seats with last_heartbeat < now.
+	// Then filter per-seat by grace period.
+	seats, err := q.ListHeartbeatLostSeats(ctx, now)
+	if err != nil {
+		return nil, err
+	}
+	var result []worker.GraceExpiredSeat
+	for _, seat := range seats {
+		graceDeadline := seat.LastHeartbeat.Add(
+			time.Duration(seat.Ttl+seat.GracePeriod) * time.Second,
+		)
+		if now.After(graceDeadline) {
+			result = append(result, worker.GraceExpiredSeat{
+				SeatID:        seat.SeatID,
+				InstanceID:    seat.InstanceID,
+				LastHeartbeat: seat.LastHeartbeat,
+			})
+		}
+	}
+	return result, nil
+}
+
+func (s *ReaperStore) ReleaseSeatAndBlockInstance(ctx context.Context, seatID, instanceID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+
+	// S7: seat → released.
+	if _, err := q.ReleaseSeat(ctx, seatID); err != nil {
+		return err
+	}
+
+	// Get instance before mutating — need task_id and current status for event log.
+	inst, err := q.GetRoomInstance(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	fromState := string(inst.Status) // running or retrying per R18 spec
+
+	// R18: instance → blocked (agent_lost, resumable=true).
+	if err := q.SetRoomInstanceBlocked(ctx, SetRoomInstanceBlockedParams{
+		InstanceID:    instanceID,
+		Resumable:     true,
+		BlockedReason: pgtype.Text{String: "agent_lost", Valid: true},
+	}); err != nil {
+		return err
+	}
+
+	// Event log: S7.
+	eventS7 := reaperEventID()
+	if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
+		EventID:      eventS7,
+		InstanceID:   instanceID,
+		TaskID:       inst.TaskID,
+		EventType:    "state_transition",
+		Entity:       EventEntitySeat,
+		FromState:    pgtype.Text{String: "heartbeat_lost", Valid: true},
+		ToState:      pgtype.Text{String: "released", Valid: true},
+		TransitionID: pgtype.Text{String: "S7", Valid: true},
+		EmittedBy:    EventEmitterSystem,
+	}); err != nil {
+		return err
+	}
+
+	// Event log: R18.
+	eventR18 := reaperEventID()
+	if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
+		EventID:      eventR18,
+		InstanceID:   instanceID,
+		TaskID:       inst.TaskID,
+		EventType:    "state_transition",
+		Entity:       EventEntityRoomInstance,
+		FromState:    pgtype.Text{String: fromState, Valid: true},
+		ToState:      pgtype.Text{String: "blocked", Valid: true},
+		TransitionID: pgtype.Text{String: "R18", Valid: true},
+		EmittedBy:    EventEmitterSystem,
+	}); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func (s *ReaperStore) ListTimedOutBlockedInstances(ctx context.Context) ([]worker.BlockedInstance, error) {
+	q := New(s.pool)
+	// Get all blocked instances, then filter by max_blocked_duration from their room's instance_policy.
+	now := time.Now()
+	cutoff := pgtype.Timestamptz{Time: now, Valid: true}
+	instances, err := q.ListBlockedInstances(ctx, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	var result []worker.BlockedInstance
+	for _, inst := range instances {
+		if !inst.BlockedAt.Valid {
+			continue
+		}
+		maxBlocked := s.defaultMaxBlocked
+		// Try to get room-specific max_blocked_duration.
+		room, err := q.GetRoomDefinition(ctx, inst.RoomDefinitionID)
+		if err == nil {
+			maxBlocked = parseMaxBlockedDuration(room.InstancePolicy)
+		}
+		deadline := inst.BlockedAt.Time.Add(maxBlocked)
+		if now.After(deadline) {
+			result = append(result, worker.BlockedInstance{
+				InstanceID: inst.InstanceID,
+				TaskID:     inst.TaskID,
+				BlockedAt:  inst.BlockedAt.Time,
+			})
+		}
+	}
+	return result, nil
+}
+
+func (s *ReaperStore) FailBlockedInstance(ctx context.Context, instanceID, taskID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+
+	// R19: instance → failed.
+	if err := q.SetRoomInstanceFailed(ctx, SetRoomInstanceFailedParams{
+		InstanceID:    instanceID,
+		FailureReason: pgtype.Text{String: "blocked_timeout", Valid: true},
+	}); err != nil {
+		return err
+	}
+
+	// T6: task → failed.
+	if _, err := q.UpdateTaskStatus(ctx, UpdateTaskStatusParams{
+		TaskID: taskID,
+		Status: TaskStatusFailed,
+	}); err != nil {
+		return err
+	}
+
+	// Release any active seats for this instance (S9).
+	seats, err := q.GetSeatByInstance(ctx, instanceID)
+	if err != nil {
+		return err
+	}
+	for _, seat := range seats {
+		if seat.Status != SeatStatusReleased && seat.Status != SeatStatusRecycled {
+			if _, err := q.ReleaseSeat(ctx, seat.SeatID); err != nil {
+				return err
+			}
+		}
+	}
+
+	// Event logs.
+	eventR19 := reaperEventID()
+	if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
+		EventID:      eventR19,
+		InstanceID:   instanceID,
+		TaskID:       taskID,
+		EventType:    "state_transition",
+		Entity:       EventEntityRoomInstance,
+		FromState:    pgtype.Text{String: "blocked", Valid: true},
+		ToState:      pgtype.Text{String: "failed", Valid: true},
+		TransitionID: pgtype.Text{String: "R19", Valid: true},
+		EmittedBy:    EventEmitterSystem,
+	}); err != nil {
+		return err
+	}
+
+	eventT6 := reaperEventID()
+	if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
+		EventID:      eventT6,
+		InstanceID:   instanceID,
+		TaskID:       taskID,
+		EventType:    "state_transition",
+		Entity:       EventEntityTask,
+		FromState:    pgtype.Text{String: "in_progress", Valid: true},
+		ToState:      pgtype.Text{String: "failed", Valid: true},
+		TransitionID: pgtype.Text{String: "T6", Valid: true},
+		EmittedBy:    EventEmitterSystem,
+	}); err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+func reaperEventID() string {
+	b := make([]byte, 8)
+	_, _ = crand.Read(b)
+	return "evt-" + hex.EncodeToString(b)
+}
+
+func parseMaxBlockedDuration(raw json.RawMessage) time.Duration {
+	var policy struct {
+		MaxBlockedDuration int `json:"max_blocked_duration"`
+	}
+	_ = json.Unmarshal(raw, &policy)
+	if policy.MaxBlockedDuration <= 0 {
+		return 30 * time.Minute
+	}
+	return time.Duration(policy.MaxBlockedDuration) * time.Second
+}
