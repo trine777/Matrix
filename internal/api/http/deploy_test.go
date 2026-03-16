@@ -32,7 +32,6 @@ func TestDeploy_NilService_Returns501(t *testing.T) {
 }
 
 func TestDeploy_InvalidJSON_Returns400(t *testing.T) {
-	// Need a real DeployService to get past nil check.
 	svc := service.NewDeployService(&stubValidator{}, nil, nil, nil)
 	mux := setupDeployMux(svc)
 
@@ -67,6 +66,50 @@ func TestDeploy_MissingFields_Returns400(t *testing.T) {
 				t.Errorf("expected 400, got %d; body: %s", w.Code, w.Body.String())
 			}
 		})
+	}
+}
+
+func TestDeploy_InvalidReleaseID_Returns400(t *testing.T) {
+	svc := service.NewDeployService(&stubValidator{}, nil, nil, nil)
+	mux := setupDeployMux(svc)
+
+	cases := []struct {
+		name      string
+		releaseID string
+	}{
+		{"LIKE wildcard %", "rel-%"},
+		{"path traversal in id", "../etc/passwd"},
+		{"spaces", "rel 1"},
+		{"shell metachar", "rel;drop"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, _ := json.Marshal(service.DeployRoomReq{
+				BundleDir: "/tmp/bundle", TargetEnv: "staging", ReleaseID: tc.releaseID,
+			})
+			r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+			if w.Code != http.StatusBadRequest {
+				t.Errorf("expected 400 for release_id %q, got %d; body: %s",
+					tc.releaseID, w.Code, w.Body.String())
+			}
+		})
+	}
+}
+
+func TestDeploy_PathTraversal_Returns400(t *testing.T) {
+	svc := service.NewDeployService(&stubValidator{}, nil, nil, nil)
+	mux := setupDeployMux(svc)
+
+	body, _ := json.Marshal(service.DeployRoomReq{
+		BundleDir: "/tmp/../etc/shadow", TargetEnv: "staging", ReleaseID: "rel-1",
+	})
+	r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for path traversal, got %d; body: %s", w.Code, w.Body.String())
 	}
 }
 

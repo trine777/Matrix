@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -75,7 +76,9 @@ func (s *SmokeStore) RegisterSmokeAgent(ctx context.Context, agentID, roomDefID,
 }
 
 func (s *SmokeStore) DeleteSmokeResources(ctx context.Context, prefix string) error {
-	pattern := prefix + "%"
+	// Escape SQL LIKE wildcards in the prefix to prevent broader-than-intended matches.
+	escaped := strings.NewReplacer("%", "\\%", "_", "\\_").Replace(prefix)
+	pattern := escaped + "%"
 	if _, err := s.pool.Exec(ctx, `DELETE FROM tasks WHERE task_id LIKE $1`, pattern); err != nil {
 		return fmt.Errorf("delete smoke tasks: %w", err)
 	}
