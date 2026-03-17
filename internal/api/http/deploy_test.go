@@ -12,10 +12,17 @@ import (
 	"github.com/windborneos/matrix/internal/service"
 )
 
+const testDeployToken = "test-token-secret"
+
 func setupDeployMux(svc *service.DeployService) *http.ServeMux {
 	mux := http.NewServeMux()
-	handler.RegisterDeployRoutes(mux, svc)
+	handler.RegisterDeployRoutes(mux, svc, testDeployToken)
 	return mux
+}
+
+func addDeployAuth(r *http.Request) *http.Request {
+	r.Header.Set("Authorization", "Bearer "+testDeployToken)
+	return r
 }
 
 func TestDeploy_NilService_Returns501(t *testing.T) {
@@ -31,11 +38,25 @@ func TestDeploy_NilService_Returns501(t *testing.T) {
 	}
 }
 
+func TestDeploy_NoAuth_Returns401(t *testing.T) {
+	svc := service.NewDeployService(&stubValidator{}, nil, nil, nil)
+	mux := setupDeployMux(svc)
+	body, _ := json.Marshal(service.DeployRoomReq{
+		BundleDir: "/tmp/bundle", TargetEnv: "staging", ReleaseID: "rel-1",
+	})
+	r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d; body: %s", w.Code, w.Body.String())
+	}
+}
+
 func TestDeploy_InvalidJSON_Returns400(t *testing.T) {
 	svc := service.NewDeployService(&stubValidator{}, nil, nil, nil)
 	mux := setupDeployMux(svc)
 
-	r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBufferString("not json"))
+	r := addDeployAuth(httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBufferString("not json")))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
@@ -59,7 +80,7 @@ func TestDeploy_MissingFields_Returns400(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			body, _ := json.Marshal(tc.req)
-			r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+			r := addDeployAuth(httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body)))
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, r)
 			if w.Code != http.StatusBadRequest {
@@ -87,7 +108,7 @@ func TestDeploy_InvalidReleaseID_Returns400(t *testing.T) {
 			body, _ := json.Marshal(service.DeployRoomReq{
 				BundleDir: "/tmp/bundle", TargetEnv: "staging", ReleaseID: tc.releaseID,
 			})
-			r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+			r := addDeployAuth(httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body)))
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, r)
 			if w.Code != http.StatusBadRequest {
@@ -105,7 +126,7 @@ func TestDeploy_PathTraversal_Returns400(t *testing.T) {
 	body, _ := json.Marshal(service.DeployRoomReq{
 		BundleDir: "/tmp/../etc/shadow", TargetEnv: "staging", ReleaseID: "rel-1",
 	})
-	r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+	r := addDeployAuth(httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body)))
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {

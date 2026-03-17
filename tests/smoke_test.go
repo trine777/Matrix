@@ -32,7 +32,7 @@ func newTestServer() http.Handler {
 	handler.RegisterAdminRoutes(mux, nil)
 	handler.RegisterPluginRoutes(mux, nil)
 	handler.RegisterReviewRoutes(mux, nil)
-	handler.RegisterDeployRoutes(mux, nil)
+	handler.RegisterDeployRoutes(mux, nil, "")
 	return handler.RequestLogging(mux)
 }
 

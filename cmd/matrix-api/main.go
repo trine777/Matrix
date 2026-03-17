@@ -69,6 +69,9 @@ func main() {
 		promoteSvc := service.NewPromoteService(promoteStore)
 
 		validator := service.NewW1Validator()
+		if validator.ScriptPath == "" {
+			slog.Warn("W1 validator script not configured, deploy will use default path")
+		}
 		deploySvc = service.NewDeployService(validator, publishSvc, smokeSvc, promoteSvc)
 
 		// Start background reaper with cancellable context.
@@ -102,7 +105,7 @@ func main() {
 	handler.RegisterAdminRoutes(mux, adminSvc)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
-	handler.RegisterDeployRoutes(mux, deploySvc)
+	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
@@ -162,6 +165,7 @@ type config struct {
 	ShutdownTimeout time.Duration
 	SeatDefaultTTL  int // seconds, fallback when room seat_policy omits ttl
 	SeatDefaultGrace int // seconds, fallback when room seat_policy omits grace_period
+	DeployToken     string // shared secret for deploy endpoint auth
 }
 
 func loadConfig() config {
@@ -173,6 +177,7 @@ func loadConfig() config {
 		ShutdownTimeout:  envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
 		SeatDefaultTTL:   envInt("SEAT_DEFAULT_TTL", 300),
 		SeatDefaultGrace: envInt("SEAT_DEFAULT_GRACE", 30),
+		DeployToken:      os.Getenv("MATRIX_DEPLOY_TOKEN"),
 	}
 
 	switch envOr("LOG_LEVEL", "info") {

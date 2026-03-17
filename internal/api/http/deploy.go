@@ -14,19 +14,32 @@ import (
 var releaseIDPattern = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,128}$`)
 
 type deployHandler struct {
-	svc *service.DeployService
+	svc   *service.DeployService
+	token string // required Bearer token; empty = reject all
 }
 
 // RegisterDeployRoutes registers the deploy endpoint.
 // If svc is nil, the endpoint returns 501 Not Implemented.
-func RegisterDeployRoutes(mux *http.ServeMux, svc *service.DeployService) {
-	h := &deployHandler{svc: svc}
+// deployToken is a shared secret checked via Bearer auth; pass "" to reject all.
+func RegisterDeployRoutes(mux *http.ServeMux, svc *service.DeployService, deployToken string) {
+	h := &deployHandler{svc: svc, token: deployToken}
 	mux.HandleFunc("POST /api/deploy/room", h.deployRoom)
 }
 
 func (h *deployHandler) deployRoom(w http.ResponseWriter, r *http.Request) {
 	if h.svc == nil {
 		notImplemented(w, r)
+		return
+	}
+
+	// Auth check: require Bearer token matching MATRIX_DEPLOY_TOKEN.
+	if h.token == "" {
+		writeError(w, http.StatusForbidden, "deploy endpoint disabled: no deploy token configured")
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Bearer ") || strings.TrimPrefix(auth, "Bearer ") != h.token {
+		writeError(w, http.StatusUnauthorized, "invalid or missing deploy token")
 		return
 	}
 

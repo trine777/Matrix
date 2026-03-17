@@ -73,7 +73,7 @@ func setupIntegrationServer(t *testing.T) (*http.ServeMux, *pgxpool.Pool) {
 	handler.RegisterAdminRoutes(mux, adminSvc)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
-	handler.RegisterDeployRoutes(mux, deploySvc)
+	handler.RegisterDeployRoutes(mux, deploySvc, "integ-test-token")
 
 	return mux, pool
 }
@@ -96,6 +96,7 @@ func TestIntegration_DeployRoom_ValidateAndPublish(t *testing.T) {
 		ReleaseID: "integ-test-001",
 	})
 	r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+	r.Header.Set("Authorization", "Bearer integ-test-token")
 	w := httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
 
@@ -174,6 +175,7 @@ func TestIntegration_DeployRoom_Replay(t *testing.T) {
 			ReleaseID: releaseID,
 		})
 		r := httptest.NewRequest("POST", "/api/deploy/room", bytes.NewBuffer(body))
+		r.Header.Set("Authorization", "Bearer integ-test-token")
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		var result service.DeployRoomResult
