@@ -94,7 +94,7 @@ Owner: `Matrix post-v1`
 
 参考：
 
-- [SEO-ENGINE-INVENTORY.yaml](/Users/trine/windborneos/Matrix/docs/SEO-ENGINE-INVENTORY.yaml)
+- [SEO-ENGINE-INVENTORY.yaml](/Users/trine/windborneos/Matrix/docs/version-iteration/archive/v0.3/supporting/SEO-ENGINE-INVENTORY.yaml)
 
 ---
 

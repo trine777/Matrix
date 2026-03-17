@@ -8,8 +8,8 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-INVENTORY_PATH = ROOT / "docs" / "SEO-ENGINE-INVENTORY.yaml"
-ROOM_DRAFT_PATH = ROOT / "docs" / "seo_engine_room_definition.draft.yaml"
+INVENTORY_PATH = ROOT / "docs" / "version-iteration" / "archive" / "v0.3" / "supporting" / "SEO-ENGINE-INVENTORY.yaml"
+ROOM_DRAFT_PATH = ROOT / "docs" / "version-iteration" / "archive" / "v0.3" / "supporting" / "seo_engine_room_definition.draft.yaml"
 
 
 WORKFLOW_NODE_MAP = {

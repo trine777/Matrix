@@ -103,6 +103,7 @@ docs/version-iteration/  Post-v1 system iteration docs
 
 - [`docs/v1-design/`](docs/v1-design/) — v1 frozen specs
 - [`docs/v1-design/PROJECT.md`](docs/v1-design/PROJECT.md) — project plan & milestones
+- [`docs/README.md`](docs/README.md) — docs index
 - [`docs/POST-V1.md`](docs/POST-V1.md) — post-v1 roadmap
 - [`docs/version-iteration/`](docs/version-iteration/) — post-v1 version iteration index
 - [`docs/demo-extract/`](docs/demo-extract/) — archived demo prototype

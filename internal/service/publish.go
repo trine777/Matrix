@@ -189,6 +189,25 @@ func (s *PublishService) StagedPublish(ctx context.Context, req StagedPublishReq
 	if failed {
 		status = "failed"
 	}
+
+	// Closure validation: verify node→cell→skill chain is complete before staging.
+	if status == "staged" {
+		var workflowIDs []string
+		for _, a := range assets {
+			if a.assetType == "workflow" {
+				if id, ok := a.raw["workflow_template_id"].(string); ok {
+					workflowIDs = append(workflowIDs, id)
+				}
+			}
+		}
+		gaps := s.validateClosure(ctx, workflowIDs)
+		if len(gaps) > 0 {
+			status = "failed"
+			gapJSON, _ := json.Marshal(gaps)
+			failReason = fmt.Sprintf("closure validation failed: %s", gapJSON)
+		}
+	}
+
 	if err := s.store.UpdateReleaseStatus(ctx, req.ReleaseID, status, failReason); err != nil {
 		return nil, fmt.Errorf("update release status to %s: %w", status, err)
 	}
@@ -459,4 +478,68 @@ func makeSkipResult(asset bundleAsset) AssetResult {
 		Action: "skip", Result: "skipped",
 		Message: "skipped due to prior failure",
 	}
+}
+
+// --- Closure validation ---
+
+// ClosureGap describes a missing asset in the node→cell→skill chain.
+type ClosureGap struct {
+	WorkflowID string `json:"workflow_id"`
+	StepPos    int    `json:"step_position"`
+	NodeID     string `json:"node_id"`
+	Missing    string `json:"missing"`
+}
+
+// validateClosure checks that every workflow's node→cell→skill chain is complete in the DB.
+func (s *PublishService) validateClosure(ctx context.Context, workflowIDs []string) []ClosureGap {
+	var gaps []ClosureGap
+
+	for _, wfID := range workflowIDs {
+		wf, err := s.store.GetWorkflowContent(ctx, wfID)
+		if err != nil {
+			gaps = append(gaps, ClosureGap{WorkflowID: wfID, Missing: "workflow"})
+			continue
+		}
+
+		for _, step := range wf.Steps {
+			nodeID := step.NodeTemplateID
+			node, err := s.store.GetNodeTemplateContent(ctx, nodeID)
+			if err != nil {
+				gaps = append(gaps, ClosureGap{WorkflowID: wfID, StepPos: step.Position, NodeID: nodeID, Missing: "node"})
+				continue
+			}
+
+			cell, err := s.store.GetCellContent(ctx, node.MainCellID)
+			if err != nil {
+				gaps = append(gaps, ClosureGap{WorkflowID: wfID, StepPos: step.Position, NodeID: nodeID, Missing: "cell:" + node.MainCellID})
+				continue
+			}
+
+			for _, skillID := range cell.SkillRefs {
+				sk, err := s.store.GetSkillContent(ctx, skillID)
+				if err != nil {
+					gaps = append(gaps, ClosureGap{WorkflowID: wfID, StepPos: step.Position, NodeID: nodeID, Missing: "skill:" + skillID})
+					continue
+				}
+				if !isExecutableExpression(sk.Expression) {
+					gaps = append(gaps, ClosureGap{WorkflowID: wfID, StepPos: step.Position, NodeID: nodeID, Missing: "skill_expression:" + skillID})
+				}
+			}
+		}
+	}
+	return gaps
+}
+
+// isExecutableExpression checks that expression is a non-null JSON object with a "type" field.
+// An expression like {} or {"foo":"bar"} without "type" is not executable.
+func isExecutableExpression(expr json.RawMessage) bool {
+	if len(expr) == 0 || string(expr) == "null" {
+		return false
+	}
+	var m map[string]interface{}
+	if json.Unmarshal(expr, &m) != nil {
+		return false
+	}
+	_, ok := m["type"]
+	return ok
 }

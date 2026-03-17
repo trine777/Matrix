@@ -20,6 +20,7 @@ type mockPluginStore struct {
 	workflows      map[string][]WorkflowStep
 	nodes          map[string]*NodeInfo
 	cells          map[string]*CellInfo
+	skills         map[string]*SkillInfo
 	artifacts      map[string]*ArtifactInfo   // "instanceID:nodeID" → latest
 	idemKeys       map[string]*IdempotencyHit // idempotency key → cached
 
@@ -47,6 +48,7 @@ func newMockPluginStore() *mockPluginStore {
 		workflows:      make(map[string][]WorkflowStep),
 		nodes:          make(map[string]*NodeInfo),
 		cells:          make(map[string]*CellInfo),
+		skills:         make(map[string]*SkillInfo),
 		artifacts:      make(map[string]*ArtifactInfo),
 		idemKeys:       make(map[string]*IdempotencyHit),
 	}
@@ -139,6 +141,14 @@ func (m *mockPluginStore) GetCellSpec(_ context.Context, cellID string) (*CellIn
 		return nil, ErrNotFound
 	}
 	return c, nil
+}
+
+func (m *mockPluginStore) GetSkillSpec(_ context.Context, skillSpecID string) (*SkillInfo, error) {
+	sk, ok := m.skills[skillSpecID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	return sk, nil
 }
 
 func (m *mockPluginStore) GetLatestArtifact(_ context.Context, instanceID, nodeID string) (*ArtifactInfo, error) {
@@ -273,6 +283,14 @@ func setupTestRoom(store *mockPluginStore) {
 		Plan:           json.RawMessage(`{}`),
 		RetryPolicy:    json.RawMessage(`{"max_retries":3}`),
 		ExitConditions: json.RawMessage(`{}`),
+	}
+	store.skills["sk-1"] = &SkillInfo{
+		SkillSpecID: "sk-1",
+		Name:        "Translate Text",
+		Version:     1,
+		Skeleton:    json.RawMessage(`{"input":{"type":"object"},"output":{"type":"object"}}`),
+		Expression:  json.RawMessage(`{"type":"llm_call","prompt":{"system":"You are a translator.","user":"Translate: {text}"},"temperature":0.3}`),
+		Constraints: json.RawMessage(`{}`),
 	}
 }
 

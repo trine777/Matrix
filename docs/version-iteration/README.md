@@ -1,6 +1,6 @@
 # Version Iteration Docs
 
-Version: `v0.3`
+Version: `v0.4`
 Date: `2026-03-17`
 Status: `Active Index`
 Owner: `Matrix post-v1`
@@ -52,6 +52,22 @@ Owner: `Matrix post-v1`
 - 放新的执行文档、方案草案、任务拆解
 - 避免和 `v0.1` 历史结论混写
 
+4. `archive/v0.3/`
+已归档的第三轮版本迭代需求。
+
+包含：
+- `SEO-CONTENT-ROOM-EVOLUTION.md`
+- `SEO-ROOM-CAPABILITY-GAPS.md`
+- `ROOM-ASSET-PACKAGING.md`
+- `ROOM-PATCH-MECHANISM.md`
+- `DECISION-ROOM-EVOLUTION-PATH.md`
+- `SEO-ARTICLE-PATH-V2.md`
+- `SEO-ROOM-EVOLUTION-DELIVERY-PLAN.md`
+
+定位：
+- 作为 `seo_engine_room article_path v2 Phase 1` 的冻结归档
+- 供后续 room patch、micro-release、SEO 内容房间继续演化时引用
+
 ## 归档说明
 
 `archive/v0.1/` 对应的是第一轮迭代设计，核心主题是：
@@ -65,6 +81,14 @@ Owner: `Matrix post-v1`
 
 - `single-command room deployment`
 - `seo_engine bundle as first deployable room sample`
+
+`archive/v0.3/` 对应的是第三轮房间演化需求，核心主题是：
+
+- `seo_engine_room` 内部升级，而不是新开房间
+- `room patch / micro-release`
+- `upstream_artifacts 2C`
+- `article_path v2`
+- `SEO 内容房间 Phase 1 交付`
 
 以上文档已完成其阶段性使命，现归档保存。
 
@@ -92,5 +116,6 @@ Owner: `Matrix post-v1`
 
 - `v0.1` 版本迭代文档已归档
 - `v0.2` 单命令房间部署需求已归档
+- `v0.3` SEO room evolution Phase 1 已归档
 - `current/` 已恢复为空工作区
 - 下一步应在 `current/` 下建立新的需求文档，而不是继续改历史文档
