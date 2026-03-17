@@ -23,10 +23,10 @@ type EvolveStore interface {
 	// Reference checks (reuses admin store logic).
 	NodeTemplateExists(ctx context.Context, id string) error
 
-	// Activation check: load node → cell → verify skill refs.
+	// Activation check: load node → cell → verify skill executability.
 	GetNodeTemplate(ctx context.Context, id string) (*NodeInfo, error)
 	GetCellSpec(ctx context.Context, id string) (*CellInfo, error)
-	SkillExists(ctx context.Context, id string) error
+	GetSkillSpec(ctx context.Context, skillSpecID string) (*SkillInfo, error)
 
 	// Write operations (atomic: create new + deprecate old).
 	ApplyPatch(ctx context.Context, p ApplyPatchParams) error
@@ -490,7 +490,7 @@ func (s *EvolveService) finalize(
 	return result, nil
 }
 
-// activationCheck verifies the node → cell → skill chain is loadable.
+// activationCheck verifies the node → cell → skill chain is complete and executable.
 func (s *EvolveService) activationCheck(ctx context.Context, nodeTemplateID string) error {
 	node, err := s.store.GetNodeTemplate(ctx, nodeTemplateID)
 	if err != nil {
@@ -501,8 +501,12 @@ func (s *EvolveService) activationCheck(ctx context.Context, nodeTemplateID stri
 		return fmt.Errorf("load cell %s (from node %s): %w", node.MainCellID, nodeTemplateID, err)
 	}
 	for _, skillRef := range cell.SkillRefs {
-		if err := s.store.SkillExists(ctx, skillRef); err != nil {
+		sk, err := s.store.GetSkillSpec(ctx, skillRef)
+		if err != nil {
 			return fmt.Errorf("skill %s (from cell %s): %w", skillRef, cell.CellSpecID, err)
+		}
+		if !isExecutableExpression(sk.Expression) {
+			return fmt.Errorf("skill %s (from cell %s): expression not executable", skillRef, cell.CellSpecID)
 		}
 	}
 	return nil

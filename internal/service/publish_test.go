@@ -217,7 +217,7 @@ skill_key: skill-a
 version: 1
 name: Test Skill A
 skeleton: {"type": "object"}
-expression: {"mode": "direct"}
+expression: {"type": "direct", "mode": "passthrough"}
 constraints: {"max_tokens": 1000}
 `)
 
@@ -468,7 +468,7 @@ version: 2
 supersedes_id: skill-a-v1
 name: New Skill A
 skeleton: {"type": "object"}
-expression: {"mode": "direct"}
+expression: {"type": "direct", "mode": "passthrough"}
 constraints: {"max_tokens": 2000}
 `)
 
@@ -550,7 +550,7 @@ skill_key: skill-a
 version: 1
 name: Skill A
 skeleton: {"type": "object"}
-expression: {"mode": "direct"}
+expression: {"type": "direct", "mode": "passthrough"}
 constraints: {}
 `)
 
@@ -688,6 +688,92 @@ steps:
 	}
 	if result.Status != "failed" {
 		t.Errorf("status = %q, want failed (null expression)", result.Status)
+	}
+}
+
+func TestStagedPublish_ClosureMalformedExpression(t *testing.T) {
+	env := newMockPublishEnv()
+	admin := NewAdminService(env)
+	pub := NewPublishService(admin, env)
+
+	dir := t.TempDir()
+
+	writeYAML(t, dir, "manifest.yaml", `
+bundle:
+  bundle_key: test-room
+  bundle_version: "1.0.0"
+  bundle_id: test-room-1.0.0
+assets:
+  skills:
+    - skills/skill-a.yaml
+  cells:
+    - cells/cell-a.yaml
+  nodes:
+    - nodes/node-a.yaml
+  workflows:
+    - workflows/wf-a.yaml
+publish:
+  registration_order:
+    - skills
+    - cells
+    - nodes
+    - workflows
+`)
+
+	// Skill with {} expression — non-null but no "type" field, not executable
+	writeYAML(t, dir, "skills/skill-a.yaml", `
+skill_spec_id: skill-a-v1
+skill_key: skill-a
+version: 1
+name: Skill A
+skeleton: {"type": "object"}
+expression: {}
+constraints: {}
+`)
+
+	writeYAML(t, dir, "cells/cell-a.yaml", `
+cell_spec_id: cell-a-v1
+cell_key: cell-a
+version: 1
+goal: do A
+input_schema: {"type": "object"}
+output_schema: {"type": "object"}
+skill_refs:
+  - skill-a-v1
+plan: {}
+retry_policy: {}
+exit_conditions: {}
+`)
+
+	writeYAML(t, dir, "nodes/node-a.yaml", `
+node_template_id: node-a-v1
+node_key: node-a
+version: 1
+name: Node A
+node_type: production
+main_cell_id: cell-a-v1
+output_required_fields: [result]
+`)
+
+	writeYAML(t, dir, "workflows/wf-a.yaml", `
+workflow_template_id: wf-a-v1
+workflow_key: wf-a
+version: 1
+name: WF A
+steps:
+  - position: 0
+    node_template_id: node-a-v1
+    is_final: true
+`)
+
+	result, err := pub.StagedPublish(context.Background(), StagedPublishReq{
+		BundleDir: dir, TargetEnv: "staging", ReleaseID: "rel-closure-malformed",
+	})
+	if err != nil {
+		t.Fatalf("StagedPublish: %v", err)
+	}
+	if result.Status != "failed" {
+		t.Errorf("status = %q, want failed (expression {} has no type)", result.Status)
 	}
 }
 

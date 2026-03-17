@@ -122,12 +122,22 @@ func (s *EvolveStore) GetCellSpec(ctx context.Context, id string) (*service.Cell
 	}, nil
 }
 
-func (s *EvolveStore) SkillExists(ctx context.Context, id string) error {
-	_, err := New(s.pool).GetSkillSpec(ctx, id)
+func (s *EvolveStore) GetSkillSpec(ctx context.Context, skillSpecID string) (*service.SkillInfo, error) {
+	sk, err := New(s.pool).GetSkillSpec(ctx, skillSpecID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return service.ErrNotFound
+		return nil, service.ErrNotFound
 	}
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return &service.SkillInfo{
+		SkillSpecID: sk.SkillSpecID,
+		Name:        sk.Name,
+		Version:     int(sk.Version),
+		Skeleton:    sk.Skeleton,
+		Expression:  sk.Expression,
+		Constraints: sk.Constraints,
+	}, nil
 }
 
 // ApplyPatch atomically creates new workflow + room and deprecates old versions.

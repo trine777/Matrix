@@ -521,11 +521,25 @@ func (s *PublishService) validateClosure(ctx context.Context, workflowIDs []stri
 					gaps = append(gaps, ClosureGap{WorkflowID: wfID, StepPos: step.Position, NodeID: nodeID, Missing: "skill:" + skillID})
 					continue
 				}
-				if len(sk.Expression) == 0 || string(sk.Expression) == "null" {
+				if !isExecutableExpression(sk.Expression) {
 					gaps = append(gaps, ClosureGap{WorkflowID: wfID, StepPos: step.Position, NodeID: nodeID, Missing: "skill_expression:" + skillID})
 				}
 			}
 		}
 	}
 	return gaps
+}
+
+// isExecutableExpression checks that expression is a non-null JSON object with a "type" field.
+// An expression like {} or {"foo":"bar"} without "type" is not executable.
+func isExecutableExpression(expr json.RawMessage) bool {
+	if len(expr) == 0 || string(expr) == "null" {
+		return false
+	}
+	var m map[string]interface{}
+	if json.Unmarshal(expr, &m) != nil {
+		return false
+	}
+	_, ok := m["type"]
+	return ok
 }
