@@ -104,6 +104,7 @@ def compile_skills_for_family(source_dir: Path, family_id: str) -> tuple[list[di
     for nail_id in action_nail_ids:
         nail_file = versions_dir / f"{nail_id}.{primary_version}.yaml"
         if not nail_file.exists():
+            print(f"  WARN: skill file missing: {nail_file}")
             continue
 
         nail_data = load_yaml(nail_file) or {}
