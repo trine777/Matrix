@@ -148,6 +148,13 @@ func (m *deployMock) RegisterRoom(_ context.Context, req RegisterRoomReq, _ []Au
 	return nil
 }
 
+// === Task lifecycle stubs (AdminStore) ===
+
+func (m *deployMock) CreateTask(_ context.Context, _ CreateTaskReq) error            { return nil }
+func (m *deployMock) GetTask(_ context.Context, id string) (*TaskSummary, error)     { return &TaskSummary{TaskID: id, Status: "created"}, nil }
+func (m *deployMock) GetRoomAcceptedTaskTypes(_ context.Context, _ string) ([]string, error) { return nil, nil }
+func (m *deployMock) AcceptTask(_ context.Context, _, _ string) error                { return nil }
+
 // === PublishStore ===
 
 func (m *deployMock) CreateRelease(_ context.Context, p CreateReleaseParams) error {

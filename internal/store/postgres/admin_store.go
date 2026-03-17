@@ -208,3 +208,71 @@ func (s *AdminStore) RegisterRoom(ctx context.Context, req service.RegisterRoomR
 	}
 	return err
 }
+
+// --- Task lifecycle ---
+
+func (s *AdminStore) CreateTask(ctx context.Context, req service.CreateTaskReq) error {
+	_, err := New(s.pool).CreateTask(ctx, CreateTaskParams{
+		TaskID:           req.TaskID,
+		TaskType:         req.TaskType,
+		RequesterID:      req.RequesterID,
+		IdempotencyKey:   req.IdempotencyKey,
+		IntentHint:       optText(req.IntentHint),
+		InputPayload:     req.InputPayload,
+		RequestedRoomKey: optText(req.RequestedRoomKey),
+	})
+	if isUniqueViolation(err) {
+		return service.ErrAlreadyExists
+	}
+	return err
+}
+
+func (s *AdminStore) GetTask(ctx context.Context, taskID string) (*service.TaskSummary, error) {
+	t, err := New(s.pool).GetTask(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &service.TaskSummary{
+		TaskID:                  t.TaskID,
+		TaskType:                t.TaskType,
+		Status:                  string(t.Status),
+		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
+	}, nil
+}
+
+func (s *AdminStore) GetRoomAcceptedTaskTypes(ctx context.Context, roomDefinitionID string) ([]string, error) {
+	r, err := New(s.pool).GetRoomDefinition(ctx, roomDefinitionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.AcceptedTaskTypes, nil
+}
+
+func (s *AdminStore) AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+	if _, err := q.UpdateTaskStatus(ctx, UpdateTaskStatusParams{
+		TaskID: taskID,
+		Status: TaskStatusAccepted,
+	}); err != nil {
+		return err
+	}
+	if _, err := q.SetMatchedRoomDefinition(ctx, SetMatchedRoomDefinitionParams{
+		TaskID:                  taskID,
+		MatchedRoomDefinitionID: pgtype.Text{String: roomDefinitionID, Valid: true},
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}

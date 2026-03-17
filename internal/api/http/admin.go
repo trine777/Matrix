@@ -12,7 +12,7 @@ type adminHandler struct {
 	svc *service.AdminService
 }
 
-// RegisterAdminRoutes registers the 5 admin registration endpoints.
+// RegisterAdminRoutes registers the admin endpoints.
 // If svc is nil, all endpoints return 501 Not Implemented.
 func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService) {
 	h := &adminHandler{svc: svc}
@@ -21,6 +21,8 @@ func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService) {
 	mux.HandleFunc("POST /api/admin/register-node-template", h.registerNodeTemplate)
 	mux.HandleFunc("POST /api/admin/register-workflow", h.registerWorkflow)
 	mux.HandleFunc("POST /api/admin/register-room", h.registerRoom)
+	mux.HandleFunc("POST /api/admin/create-task", h.createTask)
+	mux.HandleFunc("POST /api/admin/accept-task", h.acceptTask)
 }
 
 func (h *adminHandler) registerSkill(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +125,42 @@ func (h *adminHandler) registerRoom(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *adminHandler) createTask(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.CreateTaskReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.CreateTask(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, resp)
+}
+
+func (h *adminHandler) acceptTask(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.AcceptTaskReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.AcceptTask(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func writeServiceError(w http.ResponseWriter, err error) {
 	var ve *service.ValidationError
 	if errors.As(err, &ve) {
@@ -131,6 +169,14 @@ func writeServiceError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, service.ErrAlreadyExists) {
 		writeError(w, http.StatusConflict, "asset already exists")
+		return
+	}
+	if errors.Is(err, service.ErrConflict) {
+		writeError(w, http.StatusConflict, "conflict: invalid state transition")
+		return
+	}
+	if errors.Is(err, service.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not found")
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "internal error")

@@ -68,6 +68,15 @@ func newE2EStore() *e2eStore {
 
 // ── PluginStore interface ────────────────────────────────────────────────────
 
+func (s *e2eStore) GetSkillSpec(_ context.Context, skillSpecID string) (*service.SkillInfo, error) {
+	return &service.SkillInfo{
+		SkillSpecID: skillSpecID,
+		Name:        "mock-skill",
+		Version:     1,
+		Expression:  json.RawMessage(`{"type":"direct"}`),
+	}, nil
+}
+
 func (s *e2eStore) VerifyAgent(_ context.Context, agentID, roomDefID, _ string) error {
 	if !s.agents[agentID+":"+roomDefID] {
 		return service.ErrNotFound

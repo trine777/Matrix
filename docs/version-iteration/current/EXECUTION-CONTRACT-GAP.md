@@ -1,121 +1,157 @@
-# Execution Contract Gap: TaskContract 不足以让陌生 Agent 执行任务
+# Execution Contract Gap: 陌生 Agent 无法端到端执行任务
 
-Version: `v0.4.2`
+Version: `v0.4.3`
 Date: `2026-03-17`
 Status: `Open`
 Owner: `Matrix post-v1`
+Retro: `../../retro/001-incomplete-requirement-scoping.md`
 
 ---
 
-## 1. 问题定义
+## 0. 完整调用链走查
 
-这是一个**系统设计缺陷**，不是测试缺口。
+按 `retro/001` 要求，先列出端到端调用链，逐个标注状态：
 
-Matrix 的 agent-in-seat 执行链路代码已完整实现（`plugin.go`: enter-room → get-contract → submit-artifact → finish-node），但当前 `TaskContract` **不足以让一个不知道上下文、没有本地 skill 仓的 agent 执行任务**。
+| # | 步骤 | API | 状态 | 问题 |
+|---|------|-----|------|------|
+| 1 | 创建任务 | `POST /api/admin/create-task` | **缺失** | sqlc 有 CreateTask 查询，无 service 方法、无 HTTP 端点 |
+| 2 | 接受任务 | `POST /api/admin/accept-task` | **缺失** | 状态机 T1 (`created→accepted`) 已定义，但无 service/HTTP 触发入口 |
+| 3 | Agent 认证 | `POST /api/plugin/request-plugin` | 已有 | — |
+| 4 | Agent 进房 | `POST /api/plugin/enter-room` | 已有 | enter-room 要求 task.status ∈ {accepted, assigned} |
+| 5 | 获取合约 | `GET /api/plugin/get-contract` | **已修(PR#6)** | contract 已嵌入 skill 可执行定义 |
+| 6 | 提交产出 | `POST /api/plugin/submit-artifact` | 已有 | — |
+| 7 | 完成节点 | `POST /api/plugin/finish-node` | 已有 | — |
 
-### 核心证据
+**缺失环节：步骤 1 + 步骤 2。** 没有它们，agent 拿不到合法的 task_id 去 enter-room。
 
-`TaskContractCell` 当前结构（`plugin.go:396`）：
+### 任务状态机（已实现，缺触发入口）
 
-```go
-type TaskContractCell struct {
-    CellID         string          `json:"cell_id"`
-    Goal           string          `json:"goal"`
-    InputSchema    json.RawMessage `json:"input_schema"`
-    OutputSchema   json.RawMessage `json:"output_schema"`
-    SkillRefs      []string        `json:"skill_refs"`       // ← 只有 ID
-    Plan           json.RawMessage `json:"plan"`
-    RetryPolicy    json.RawMessage `json:"retry_policy"`
-    ExitConditions json.RawMessage `json:"exit_conditions"`
-    QualityChecks  json.RawMessage `json:"quality_checks,omitempty"`
-}
+```
+created ──T1:accept_task──→ accepted ──T3:assign_agent──→ assigned ──T4:enter_room──→ in_progress
+  │                                                          ↑
+  T2:reject_task→failed                              (enter-room 内部触发 T3+T4)
 ```
 
-Agent 收到的 contract 告诉它"用 `seo_article_writer.write_seo_body_v2`"，但不给：
-- skill 的 `expression`（LLM prompt template、temperature、output_parser；或 python_func 的 module/function）
-- skill 的 `skeleton.input/output`（每个 skill 的精确输入输出 schema）
-- skill 的执行顺序（cell.plan 有 compile_mode 但无显式 step 序列）
+- T1 guard: `task_type ∈ room.accepted_task_types`
+- T3 guard: `agent_verified == true`
+- T4 guard: `instance_created == true`
 
-**相当于给了工具清单但没给工具。**
+`enter-room` 内部已处理 T3→T4 转移。但 T1（`created→accepted`）需要在 enter-room 之前独立完成。
+
+## 1. 问题定义
+
+这是一个**系统设计缺陷**，包含两个层面：
+
+### 1A. 任务创建与接受端点缺失（本次新增）
+
+DB 层和状态机已就绪，但 service 层和 HTTP 层缺失：
+
+| 已有 | 缺失 |
+|------|------|
+| `tasks` 表 + sqlc `CreateTask` 查询 | `PluginService.CreateTask()` 或 `AdminService.CreateTask()` |
+| Task 状态机 T1-T13（`engine/task.go`） | `AcceptTask` service 方法 |
+| `EnterRoom` 检查 `task.status == accepted` | `POST /api/admin/create-task` HTTP 端点 |
+| smoke test 直接写 DB 绕过 | `POST /api/admin/accept-task` HTTP 端点 |
+
+**相当于有了会议室和议程表，但没有开会的入口。**
+
+### 1B. Contract 缺 skill 可执行定义（已修复 PR#6）
+
+`TaskContractCell.SkillRefs` 只有 skill ID，不含 skeleton/expression/constraints。
+
+**已修复**：`buildContract()` 现在嵌入完整 skill 定义，`TaskContractCell.Skills[]` 与 `SkillRefs` 顺序一致。
 
 ## 2. 影响范围
 
 | 场景 | 是否受影响 | 原因 |
 |------|-----------|------|
-| 任何 agent 通过 enter-room 执行任务 | 是 | contract 缺 skill 可执行内容 |
-| v1 article_path（4 node） | 是 | 同上 |
-| v2 article_path（5 node，via micro-release/evolve） | 是 | 同上 |
-| smoke test 验证 release | 是 | smoke 调 enter-room → contract 不可执行 |
-
-这不限于 v2 path，**所有 path 的 agent 执行都受影响**。
+| 外部管理员创建任务 | **是 (1A)** | 无 create-task 端点 |
+| 任何 agent 通过 enter-room 执行任务 | **是 (1A)** | 无法产生合法 task_id |
+| smoke test 验证 release | 否 | `CreateSmokeTask` 直接写 DB 绕过 |
+| contract 缺 skill 内容 | **否 (已修)** | PR#6 已修复 |
 
 ## 3. 修复方案
 
-### 3.1 Contract 嵌入 skill 可执行定义
+### 3.1 CreateTask service 方法
 
-#### 实现前提
-
-当前 `PluginStore` 接口（`plugin.go`）没有 skill 读取能力：
-
-```
-现有: GetWorkflowSteps / GetNodeTemplate / GetCellSpec / GetLatestArtifact / ...
-缺失: GetSkillSpec(ctx, skillID) → SkillSpec
-```
-
-需要：
-1. 扩展 `PluginStore` 接口，新增 `GetSkillSpec(ctx context.Context, skillSpecID string) (*SkillSpec, error)`
-2. 扩展 Postgres adapter（`internal/store/postgres/`），实现对 `skill_specs` 表的查询
-3. `SkillSpec` struct 需包含 `Skeleton`、`Expression`、`Constraints` 字段（均为 `json.RawMessage`）
-
-这不是小改动——是 plugin contract 的显式接口扩展。
-
-#### 方案
-
-`buildContract()` 在加载 cell spec 后，遍历 `cell.SkillRefs`，逐个调用 `store.GetSkillSpec(ctx, skillID)` 拿到完整 skill 定义，嵌入 contract。
-
-扩展 `TaskContractCell`：
+**归属**: `AdminService`（任务创建是管理侧操作，不是 agent 侧）
 
 ```go
-type TaskContractCell struct {
-    // ... existing fields unchanged ...
-    SkillRefs   []string               `json:"skill_refs"`
-    Skills      []TaskContractSkill    `json:"skills"`        // ← 新增：skill 可执行定义
+type CreateTaskReq struct {
+    TaskID           string          `json:"task_id"`
+    TaskType         string          `json:"task_type"`
+    RequesterID      string          `json:"requester_id"`
+    IdempotencyKey   string          `json:"idempotency_key"`
+    IntentHint       string          `json:"intent_hint,omitempty"`
+    InputPayload     json.RawMessage `json:"input_payload"`
+    RequestedRoomKey string          `json:"requested_room_key,omitempty"`
 }
 
-type TaskContractSkill struct {
-    SkillID     string          `json:"skill_id"`
-    Name        string          `json:"name"`
-    Version     int             `json:"version"`
-    Skeleton    json.RawMessage `json:"skeleton"`     // input/output schema + atom
-    Expression  json.RawMessage `json:"expression"`   // prompt/temperature/output_parser 或 module/function
-    Constraints json.RawMessage `json:"constraints"`
+type CreateTaskResp struct {
+    TaskID string `json:"task_id"`
+    Status string `json:"status"` // "created"
 }
 ```
 
-`buildContract()` 补充逻辑（伪码）：
+逻辑：
+1. 校验必填字段：`task_id`, `task_type`, `requester_id`, `idempotency_key`, `input_payload`
+2. 幂等检查（`idempotency_key`）
+3. 调 store.CreateTask，初始状态 `created`
+4. 返回 task_id + status
 
-**顺序语义**：`cell.skills[]` 顺序与 `cell.skill_refs` 顺序一致，且该顺序即 skill 执行顺序。`cell.plan` 描述编排策略（如 `compile_mode: skill_linked`），但具体执行序由 `skills[]` 数组序决定。
+### 3.2 AcceptTask service 方法
+
+**归属**: `AdminService`（房间管理员接受任务，不是 agent 操作）
 
 ```go
-// After loading cell spec...
-var skills []TaskContractSkill
-for _, skillID := range cell.SkillRefs {
-    skill, err := s.store.GetSkillSpec(ctx, skillID)
-    if err != nil {
-        return nil, fmt.Errorf("get skill %s (from cell %s): %w", skillID, cell.CellSpecID, err)
-    }
-    skills = append(skills, TaskContractSkill{
-        SkillID:     skill.SkillSpecID,
-        Name:        skill.Name,
-        Version:     skill.Version,
-        Skeleton:    skill.Skeleton,
-        Expression:  skill.Expression,
-        Constraints: skill.Constraints,
-    })
+type AcceptTaskReq struct {
+    TaskID           string `json:"task_id"`
+    RoomDefinitionID string `json:"room_definition_id"`
+}
+
+type AcceptTaskResp struct {
+    TaskID string `json:"task_id"`
+    Status string `json:"status"` // "accepted"
 }
 ```
 
-### 3.2 Agent 执行协议
+逻辑：
+1. 加载 task，校验 `task.status == "created"`
+2. 加载 room，校验 `task.task_type ∈ room.accepted_task_types`（T1 guard）
+3. 执行状态机转移 T1：`created → accepted`
+4. 设置 `task.matched_room_definition_id = req.RoomDefinitionID`
+5. 返回 task_id + status
+
+### 3.3 HTTP 端点
+
+```
+POST /api/admin/create-task    → AdminHandler.createTask
+POST /api/admin/accept-task    → AdminHandler.acceptTask
+```
+
+### 3.4 Store 接口扩展
+
+`AdminStore` 新增：
+
+```go
+CreateTask(ctx context.Context, req CreateTaskReq) error
+AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error
+```
+
+`AcceptTask` 实现需在一个事务中：
+1. `UpdateTaskStatus(task_id, "accepted")`
+2. 设置 `matched_room_definition_id`
+
+### 3.5 Contract 嵌入 skill 定义（已完成 PR#6）
+
+已实现，此处保留记录：
+
+- `PluginStore` 新增 `GetSkillSpec`
+- `TaskContractCell` 新增 `Skills []TaskContractSkill`
+- `buildContract()` 加载 skill 后嵌入 contract
+- closure validation 在 publish 和 evolve 两条路径统一校验 expression 可执行性
+
+### 3.6 Agent 执行协议
 
 Agent 收到 contract 后的执行协议：
 
@@ -125,145 +161,112 @@ Agent 收到 contract 后的执行协议：
    a. 读 skill.expression.type → "llm_call" | "python_func"
    b. llm_call: 用 expression.prompt.system/user 模板 + input 数据渲染 prompt，
       按 expression.temperature / expression.max_tokens 调 LLM
-   c. python_func: 执行 expression.module.function（当前 v1 标记为 null，实为确定性组装）
+   c. python_func: 执行 expression.module.function
    d. 产出匹配 skill.skeleton.output 的结果
 3. 所有 skill 完成后，组装为 node artifact
 4. 调 submit-artifact 提交
-5. 调 finish-node → 系统返回下一个 node 的 contract（含 upstream_artifacts）或完成信号
+5. 调 finish-node → 系统返回下一个 node 的 contract 或完成信号
 ```
 
-**最小执行运行时至少需要：LLM call runner + deterministic function runner。**
+### 3.7 Release asset closure validation（已完成 PR#6）
 
-此外还隐含：prompt 模板渲染（将 input 变量注入 `{placeholder}`）、output parser 执行（text / json）、constraints 校验、skill 顺序编排。这些属于 agent runtime 实现范围，不在 Matrix 侧，但 contract 必须提供足够信息让 runtime 完成这些工作。
+已实现，此处保留记录：
 
-### 3.3 Release asset closure validation
-
-当 release 通过 micro-release/evolve 生效后，应验证新 release 的资产闭包完整性。
-
-这不是 smoke test 的职责（smoke 验证端到端可执行性），而是 **release 生效链的一环**：
-
-```
-evolve/publish → asset 注册 → closure validation → release 标记 active
-```
-
-#### 与现有发布链的关系
-
-现有已冻结的发布链（staging/prod）：
-
-```
-publish → staged → smoke test → promote → active
-```
-
-Closure validation 挂载在 **publish → staged 之间**，作为 staged 的前置门槛：
-
-```
-publish → closure validation → staged → smoke test → promote → active
-           (静态闭包检查)        (已有)    (已有)       (已有)
-```
-
-- **触发者**：`StagedPublish` 在资产注册完成后、标记 release 为 `staged` 之前执行
-- **失败语义**：release 标记为 `failed`（现有枚举），附带缺失资产清单作为 failure_reason
-- **成功语义**：正常进入 `staged`，后续 smoke → promote 不变
-- **在发布链中的位置**：`dry_run_passed` → closure validation → `staged`
-- **理由**：闭包不完整的 release 不应进入 smoke test（smoke 依赖 enter-room → buildContract，闭包缺失必然失败，浪费执行资源）
-
-不改变 staged → smoke → promote 的既有语义。
-
-#### Closure validation 内容（静态，不需要 instance）
-
-对 release 涉及的每个 workflow path，验证 node → cell → skill 引用链完整：
-- 每个 step 的 `node_template_id` 在 DB 中存在
-- 每个 node 的 `main_cell_id` 在 DB 中存在
-- 每个 cell 的 `skill_refs` 中每个 skill_id 在 DB 中存在
-- 每个 skill 的 `expression` 非空（type + prompt/function 有值）
-
-失败则 release 不允许进入下一阶段，报出缺失资产清单。
-
-#### 与 full contract assembly 的区别
-
-Closure validation 是静态检查，**不覆盖**：
-- `upstream_artifacts` 传递（依赖运行时 artifact 存在，需要 synthetic artifact 或真实执行）
-- `buildContract()` 的完整路径（含 instance 状态、seat 分配等运行时逻辑）
-
-Full contract assembly 验证（含 upstream_artifacts 链路）属于 smoke test 范畴——前提是 closure validation 先通过。
+- `isExecutableExpression()` 共享校验：expression 须为含 `type` 字段的 JSON object
+- publish 路径：`StagedPublish()` 在 staged 前执行 `validateClosure()`
+- evolve 路径：`activationCheck()` 使用 `GetSkillSpec` + `isExecutableExpression()`
+- 两条路径统一语义：skill 不存在或 expression 不可执行 → release 标记 failed
 
 ## 4. 验收用例
 
-### 用例 1: Contract 含 skill 可执行定义
+### 用例 0: 端到端调用链（新增，对应 retro/001 检查项）
 
 ```
-deploy bundle → create task → enter-room
-→ 检查返回的 contract
+create-task → accept-task → request-plugin → enter-room → get-contract
+→ submit-artifact → finish-node → (loop) → complete
 ```
 
 Hard Checks:
-- [ ] `contract.cell.skills` 数组非空，长度 == `len(contract.cell.skill_refs)`
-- [ ] 每个 skill 的 `skill_id` 与 `skill_refs` 中对应 ID 一致
-- [ ] 每个 skill 含 `skeleton`（input + output schema 非空）
-- [ ] 每个 skill 含 `expression`（type 字段存在）
-- [ ] 对 `expression.type == "llm_call"` 的 skill：`expression.prompt.system` 和 `expression.prompt.user` 非空字符串
-- [ ] Agent 无需额外读取业务定义资产或 skill 源文件即可执行（可依赖通用 runtime 配置与执行环境，如模型调用配置、secrets 注入）
+- [ ] `POST /api/admin/create-task` 返回 201，task.status == "created"
+- [ ] `POST /api/admin/accept-task` 返回 200，task.status == "accepted"
+- [ ] `POST /api/plugin/request-plugin` 返回 200，verified == true
+- [ ] `POST /api/plugin/enter-room` 返回 200，含 contract
+- [ ] contract.cell.skills 非空，每个 skill 含 expression.type
+- [ ] `POST /api/plugin/submit-artifact` 返回 200
+- [ ] `POST /api/plugin/finish-node` 返回 next_node 或 approved/pending_review
+- [ ] 全链路无需 agent 有任何先验知识（仅需 agent_id、credentials、task_id）
 
-### 用例 2: Article Path v2 全链路
+### 用例 1: CreateTask 校验
 
-**主题**: "2025年独立站Shopify SEO完整教程：从建站到首页排名"
+Hard Checks:
+- [ ] 缺 task_type → 422
+- [ ] 缺 input_payload → 422
+- [ ] 重复 idempotency_key + 相同 body → 幂等返回原结果
+- [ ] 重复 idempotency_key + 不同 body → 409
 
-前提：v2 path 已通过 micro-release/evolve 生效（含 `wf-seo-article-v2`、v2 node/cell 资产）。
+### 用例 2: AcceptTask 校验
+
+Hard Checks:
+- [ ] task.status != "created" → 409 conflict
+- [ ] task_type 不在 room.accepted_task_types → 422
+- [ ] 成功后 task.matched_room_definition_id == 请求中的 room_definition_id
+- [ ] accept 后 enter-room 可正常执行
+
+### 用例 3: Contract 含 skill 可执行定义（已通过 PR#6）
+
+Hard Checks:
+- [x] `contract.cell.skills` 数组非空，长度 == `len(contract.cell.skill_refs)`
+- [x] 每个 skill 含 `skeleton`（input + output schema 非空）
+- [x] 每个 skill 含 `expression`（type 字段存在）
+- [x] 对 `expression.type == "llm_call"` 的 skill：prompt 非空
+
+### 用例 4: Release asset closure validation（已通过 PR#6）
+
+Hard Checks:
+- [x] 完整闭包 → release 标记 staged
+- [x] skill 缺失 → release 标记 failed + 缺失清单
+- [x] expression 为 null → release 标记 failed
+- [x] expression 为 {} (无 type) → release 标记 failed
+- [x] evolve 路径同等校验
+
+### 用例 5: Article Path v2 全链路
+
+前提：v2 path 已通过 micro-release/evolve 生效。
 
 ```
-create task(topic, locale, path_hint="article_path_v2")
+create-task(topic, locale, path_hint="article_path_v2")
+→ accept-task(task_id, room_definition_id)
 → enter-room → contract for node-keyword-research
-   验证: contract.cell.skills 含完整 keyword researcher skill 定义
 → agent executes → submit-artifact → finish-node
-→ contract for node-data-evidence
-   验证: contract.input.upstream_artifacts["node-keyword-research"] 含 content
-   验证: contract.cell.skills 含 4 个 evidence skill（extract_claims → research_evidence → build_citation_map → compose_evidence_pack）
-→ agent executes → submit-artifact → finish-node
-→ contract for node-article-write-v2
-   验证: contract.input.upstream_artifacts 含 "node-keyword-research" + "node-data-evidence"
-   验证: contract.cell.skills 含 write_seo_body_v2，其 expression.prompt 含 "citation_map.sources 里有每个来源的 url"
-→ agent executes → submit-artifact → finish-node
-→ contract for node-content-optimize → ... → node-deliver → finish
+→ contract for node-data-evidence (含 upstream_artifacts)
+→ ... → node-deliver → finish
 ```
 
-Hard Checks（最终产出）:
+Hard Checks:
 - [ ] node-data-evidence artifact: `citation_map.sources[].url` 全部匹配 `^https://`
-- [ ] node-article-write-v2 artifact: body 含 ≥5 处 `[来源名](https://...)` 行内引用
-- [ ] node-article-write-v2 artifact: `references` 数组长度 ≥ 8
+- [ ] node-article-write-v2 artifact: body 含 ≥5 处行内引用
 - [ ] node-deliver artifact: `primary_output` 非空
 
-Manual Review:
-- [ ] 文章语气专业且易读
-- [ ] 证据融入自然
-- [ ] 章节结构与 outline_with_claims 一致
+## 5. 实现状态
 
-### 用例 3: Release asset closure validation
+| 交付件 | 状态 | PR |
+|--------|------|----|
+| A: Contract 嵌入 skill 定义 | **已完成** | #6 |
+| B: Closure validation gate | **已完成** | #6 |
+| C: Evolve 路径对齐 | **已完成** | #6 |
+| D: CreateTask + AcceptTask 端点 | **待实现** | — |
 
-```
-evolve 注册 v2 资产 → 触发 closure validation
-```
+## 6. 不在范围内
 
-Hard Checks（静态闭包）:
-- [ ] v2 workflow 的每个 step 的 node → cell → skills 引用链在 DB 中完整
-- [ ] 每个 skill 的 expression 非空
-- [ ] 任何 skill_ref 缺失时，validation 返回失败 + 缺失资产清单
-- [ ] validation 失败的 release 不允许标记 active
-
-不覆盖（属 smoke test 范畴）:
-- upstream_artifacts 跨节点传递
-- buildContract() 完整运行时路径
-
-## 5. 不在范围内
-
-- Agent 动态注册与发现协议（v1 决策：caller specifies room，凭证通过 admin API 注册）
+- Agent 动态注册与发现协议（v1 决策：caller specifies room）
 - Skill 执行运行时的具体实现（agent 侧，不是 Matrix 侧）
-- v2 workflow/room 资产的创建（属于 micro-release/evolve 范畴，参见 `../archive/v0.3/SEO-ARTICLE-PATH-V2.md`）
+- v2 workflow/room 资产的创建（属于 micro-release/evolve）
+- Task 调度与推送通知（v1 为 pull 模型，agent 主动进房）
 
-## 6. 引用
+## 7. 引用
 
-- `internal/service/plugin.go:396` — `TaskContractCell` 当前结构（缺 skills）
-- `internal/service/plugin.go:1367` — `buildContract()` 实现
-- `internal/service/plugin.go:1407-1424` — upstream_artifacts 自动收集
-- `build/seo_engine/skills/seo_article_writer.write_seo_body_v2.yaml` — skill 定义样例（含 skeleton + expression）
-- `../archive/v0.3/SEO-ARTICLE-PATH-V2.md` — v2 path 通过 micro-release/evolve 生效
-- `../archive/v0.3/DECISION-ROOM-EVOLUTION-PATH.md` — D1: patch = micro-release 路径决策
+- `internal/service/plugin.go:595` — `EnterRoom()` 要求 task.status ∈ {accepted, assigned}
+- `internal/engine/task.go:27` — T1: created → accepted (guard: task_type ∈ accepted_task_types)
+- `internal/store/postgres/tasks.sql.go:15` — sqlc CreateTask 查询（已有）
+- `internal/service/plugin.go:1418` — `buildContract()` skill 加载（PR#6 已修）
+- `docs/retro/001-incomplete-requirement-scoping.md` — 本次返工原因

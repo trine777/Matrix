@@ -107,6 +107,24 @@ func (s *minimalStore) RegisterRoom(_ context.Context, req service.RegisterRoomR
 	return nil
 }
 
+// --- Task lifecycle stubs ---
+
+func (s *minimalStore) CreateTask(_ context.Context, _ service.CreateTaskReq) error {
+	return nil
+}
+
+func (s *minimalStore) GetTask(_ context.Context, taskID string) (*service.TaskSummary, error) {
+	return &service.TaskSummary{TaskID: taskID, TaskType: "test", Status: "created"}, nil
+}
+
+func (s *minimalStore) GetRoomAcceptedTaskTypes(_ context.Context, _ string) ([]string, error) {
+	return []string{"test"}, nil
+}
+
+func (s *minimalStore) AcceptTask(_ context.Context, _, _ string) error {
+	return nil
+}
+
 // --- Setup ---
 
 func setupAdminMux(svc *service.AdminService) *http.ServeMux {
@@ -125,6 +143,8 @@ func TestAdmin_NilService_Returns501(t *testing.T) {
 		"/api/admin/register-node-template",
 		"/api/admin/register-workflow",
 		"/api/admin/register-room",
+		"/api/admin/create-task",
+		"/api/admin/accept-task",
 	}
 	for _, path := range paths {
 		r := httptest.NewRequest("POST", path, nil)
@@ -277,5 +297,54 @@ func TestAdmin_RegisterRoom_Success_Returns201(t *testing.T) {
 	mux.ServeHTTP(w, r)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d; body: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAdmin_CreateTask_Success_Returns201(t *testing.T) {
+	svc := service.NewAdminService(&minimalStore{})
+	mux := setupAdminMux(svc)
+
+	body, _ := json.Marshal(service.CreateTaskReq{
+		TaskID: "t-1", TaskType: "seo", RequesterID: "req-1",
+		IdempotencyKey: "idem-1", InputPayload: json.RawMessage(`{"url":"x"}`),
+	})
+	r := httptest.NewRequest("POST", "/api/admin/create-task", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d; body: %s", w.Code, w.Body.String())
+	}
+	var resp map[string]string
+	json.NewDecoder(w.Body).Decode(&resp)
+	if resp["task_id"] != "t-1" {
+		t.Fatalf("expected t-1, got %s", resp["task_id"])
+	}
+}
+
+func TestAdmin_CreateTask_ValidationError_Returns422(t *testing.T) {
+	svc := service.NewAdminService(&minimalStore{})
+	mux := setupAdminMux(svc)
+
+	body, _ := json.Marshal(service.CreateTaskReq{TaskType: "seo"}) // missing task_id
+	r := httptest.NewRequest("POST", "/api/admin/create-task", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("expected 422, got %d; body: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAdmin_AcceptTask_Success_Returns200(t *testing.T) {
+	svc := service.NewAdminService(&minimalStore{})
+	mux := setupAdminMux(svc)
+
+	body, _ := json.Marshal(service.AcceptTaskReq{
+		TaskID: "t-1", RoomDefinitionID: "room-1",
+	})
+	r := httptest.NewRequest("POST", "/api/admin/accept-task", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d; body: %s", w.Code, w.Body.String())
 	}
 }

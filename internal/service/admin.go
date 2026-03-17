@@ -48,6 +48,12 @@ type AdminStore interface {
 
 	// RegisterRoom creates room + auth entries + review ACL atomically.
 	RegisterRoom(ctx context.Context, req RegisterRoomReq, auth []AuthEntry, acl []ReviewACLEntry) error
+
+	// Task lifecycle.
+	CreateTask(ctx context.Context, req CreateTaskReq) error
+	GetTask(ctx context.Context, taskID string) (*TaskSummary, error)
+	GetRoomAcceptedTaskTypes(ctx context.Context, roomDefinitionID string) ([]string, error)
+	AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error
 }
 
 // --- Request Types ---
@@ -458,4 +464,99 @@ func (s *AdminService) RegisterRoom(ctx context.Context, req RegisterRoomReq) er
 	}
 
 	return s.store.RegisterRoom(ctx, req, auth, acl)
+}
+
+// --- Task lifecycle ---
+
+type CreateTaskReq struct {
+	TaskID           string          `json:"task_id"`
+	TaskType         string          `json:"task_type"`
+	RequesterID      string          `json:"requester_id"`
+	IdempotencyKey   string          `json:"idempotency_key"`
+	IntentHint       string          `json:"intent_hint,omitempty"`
+	InputPayload     json.RawMessage `json:"input_payload"`
+	RequestedRoomKey string          `json:"requested_room_key,omitempty"`
+}
+
+type CreateTaskResp struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+type AcceptTaskReq struct {
+	TaskID           string `json:"task_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+}
+
+type AcceptTaskResp struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+type TaskSummary struct {
+	TaskID                  string `json:"task_id"`
+	TaskType                string `json:"task_type"`
+	Status                  string `json:"status"`
+	MatchedRoomDefinitionID string `json:"matched_room_definition_id,omitempty"`
+}
+
+func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*CreateTaskResp, error) {
+	if req.TaskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	if req.TaskType == "" {
+		return nil, validationErr("task_type", "required")
+	}
+	if req.RequesterID == "" {
+		return nil, validationErr("requester_id", "required")
+	}
+	if req.IdempotencyKey == "" {
+		return nil, validationErr("idempotency_key", "required")
+	}
+	if len(req.InputPayload) == 0 {
+		return nil, validationErr("input_payload", "required")
+	}
+
+	if err := s.store.CreateTask(ctx, req); err != nil {
+		return nil, err
+	}
+	return &CreateTaskResp{TaskID: req.TaskID, Status: "created"}, nil
+}
+
+func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*AcceptTaskResp, error) {
+	if req.TaskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	if req.RoomDefinitionID == "" {
+		return nil, validationErr("room_definition_id", "required")
+	}
+
+	task, err := s.store.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status != "created" {
+		return nil, ErrConflict
+	}
+
+	// T1 guard: task_type must be in room's accepted_task_types.
+	accepted, err := s.store.GetRoomAcceptedTaskTypes(ctx, req.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, tt := range accepted {
+		if tt == task.TaskType {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, validationErr("task_type", fmt.Sprintf("%q not in room's accepted_task_types", task.TaskType))
+	}
+
+	if err := s.store.AcceptTask(ctx, req.TaskID, req.RoomDefinitionID); err != nil {
+		return nil, err
+	}
+	return &AcceptTaskResp{TaskID: req.TaskID, Status: "accepted"}, nil
 }
