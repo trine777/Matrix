@@ -1,7 +1,7 @@
 # Version Iteration Docs
 
-Version: `v0.2`
-Date: `2026-03-16`
+Version: `v0.3`
+Date: `2026-03-17`
 Status: `Active Index`
 Owner: `Matrix post-v1`
 
@@ -34,7 +34,17 @@ Owner: `Matrix post-v1`
 - 作为历史决策与已完成发布链设计的归档
 - 供后续需求参考，不再作为当前主入口直接扩写
 
-2. `current/`
+2. `archive/v0.2/`
+已归档的第二轮版本迭代需求。
+
+包含：
+- `SINGLE-COMMAND-ROOM-DEPLOYMENT.md`
+
+定位：
+- 作为“单命令房间部署”需求的冻结归档
+- 供后续部署入口产品化、CLI、CI/CD 接入时引用
+
+3. `current/`
 当前需求工作区。
 
 定位：
@@ -44,14 +54,19 @@ Owner: `Matrix post-v1`
 
 ## 归档说明
 
-`archive/v0.1/` 对应的是已经完成的一轮迭代设计，核心主题是：
+`archive/v0.1/` 对应的是第一轮迭代设计，核心主题是：
 
 - `RoomBundle`
 - `asset versioning`
 - `publish workflow`
 - `development execution`
 
-这批文档已经完成其阶段性使命，现归档保存。
+`archive/v0.2/` 对应的是第二轮实现需求，核心主题是：
+
+- `single-command room deployment`
+- `seo_engine bundle as first deployable room sample`
+
+以上文档已完成其阶段性使命，现归档保存。
 
 后续若需要引用其中结论，应在新文档中显式引用归档版本，而不是直接在归档文档上继续改写。
 
@@ -76,5 +91,6 @@ Owner: `Matrix post-v1`
 ## 当前状态
 
 - `v0.1` 版本迭代文档已归档
-- 当前目录已清空为新需求入口
-- 下一步应在 `current/` 下建立新需求文档，而不是继续改历史文档
+- `v0.2` 单命令房间部署需求已归档
+- `current/` 已恢复为空工作区
+- 下一步应在 `current/` 下建立新的需求文档，而不是继续改历史文档

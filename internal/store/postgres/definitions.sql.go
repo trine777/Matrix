@@ -698,96 +698,102 @@ func (q *Queries) ListRoomDefinitionsByKey(ctx context.Context, roomKey string) 
 
 const updateCellSpecStatus = `-- name: UpdateCellSpecStatus :exec
 UPDATE cell_specs
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE cell_spec_id = $1
+SET status = $1::asset_status,
+    archived_at = CASE WHEN $1::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE cell_spec_id = $2
 `
 
 type UpdateCellSpecStatusParams struct {
-	CellSpecID string      `json:"cell_spec_id"`
 	Status     AssetStatus `json:"status"`
+	CellSpecID string      `json:"cell_spec_id"`
 }
 
 func (q *Queries) UpdateCellSpecStatus(ctx context.Context, arg UpdateCellSpecStatusParams) error {
-	_, err := q.db.Exec(ctx, updateCellSpecStatus, arg.CellSpecID, arg.Status)
+	_, err := q.db.Exec(ctx, updateCellSpecStatus, arg.Status, arg.CellSpecID)
 	return err
 }
 
 const updateNodeTemplateStatus = `-- name: UpdateNodeTemplateStatus :exec
 UPDATE node_templates
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE node_template_id = $1
+SET status = $1::asset_status,
+    archived_at = CASE WHEN $1::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE node_template_id = $2
 `
 
 type UpdateNodeTemplateStatusParams struct {
-	NodeTemplateID string      `json:"node_template_id"`
 	Status         AssetStatus `json:"status"`
+	NodeTemplateID string      `json:"node_template_id"`
 }
 
 func (q *Queries) UpdateNodeTemplateStatus(ctx context.Context, arg UpdateNodeTemplateStatusParams) error {
-	_, err := q.db.Exec(ctx, updateNodeTemplateStatus, arg.NodeTemplateID, arg.Status)
+	_, err := q.db.Exec(ctx, updateNodeTemplateStatus, arg.Status, arg.NodeTemplateID)
 	return err
 }
 
 const updatePetalStatus = `-- name: UpdatePetalStatus :exec
 UPDATE petals
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE petal_id = $1
+SET status = $1::asset_status,
+    archived_at = CASE WHEN $1::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE petal_id = $2
 `
 
 type UpdatePetalStatusParams struct {
-	PetalID string      `json:"petal_id"`
 	Status  AssetStatus `json:"status"`
+	PetalID string      `json:"petal_id"`
 }
 
 func (q *Queries) UpdatePetalStatus(ctx context.Context, arg UpdatePetalStatusParams) error {
-	_, err := q.db.Exec(ctx, updatePetalStatus, arg.PetalID, arg.Status)
+	_, err := q.db.Exec(ctx, updatePetalStatus, arg.Status, arg.PetalID)
 	return err
 }
 
 const updateRoomDefinitionStatus = `-- name: UpdateRoomDefinitionStatus :exec
 UPDATE room_definitions
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE room_definition_id = $1
+SET status = $1::asset_status,
+    archived_at = CASE WHEN $1::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE room_definition_id = $2
 `
 
 type UpdateRoomDefinitionStatusParams struct {
-	RoomDefinitionID string      `json:"room_definition_id"`
 	Status           AssetStatus `json:"status"`
+	RoomDefinitionID string      `json:"room_definition_id"`
 }
 
 func (q *Queries) UpdateRoomDefinitionStatus(ctx context.Context, arg UpdateRoomDefinitionStatusParams) error {
-	_, err := q.db.Exec(ctx, updateRoomDefinitionStatus, arg.RoomDefinitionID, arg.Status)
+	_, err := q.db.Exec(ctx, updateRoomDefinitionStatus, arg.Status, arg.RoomDefinitionID)
 	return err
 }
 
 const updateSkillSpecStatus = `-- name: UpdateSkillSpecStatus :exec
 UPDATE skill_specs
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE skill_spec_id = $1
+SET status = $1::asset_status,
+    archived_at = CASE WHEN $1::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE skill_spec_id = $2
 `
 
 type UpdateSkillSpecStatusParams struct {
-	SkillSpecID string      `json:"skill_spec_id"`
 	Status      AssetStatus `json:"status"`
+	SkillSpecID string      `json:"skill_spec_id"`
 }
 
 func (q *Queries) UpdateSkillSpecStatus(ctx context.Context, arg UpdateSkillSpecStatusParams) error {
-	_, err := q.db.Exec(ctx, updateSkillSpecStatus, arg.SkillSpecID, arg.Status)
+	_, err := q.db.Exec(ctx, updateSkillSpecStatus, arg.Status, arg.SkillSpecID)
 	return err
 }
 
 const updateWorkflowTemplateStatus = `-- name: UpdateWorkflowTemplateStatus :exec
 UPDATE workflow_templates
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE workflow_template_id = $1
+SET status = $1::asset_status,
+    archived_at = CASE WHEN $1::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE workflow_template_id = $2
 `
 
 type UpdateWorkflowTemplateStatusParams struct {
-	WorkflowTemplateID string      `json:"workflow_template_id"`
 	Status             AssetStatus `json:"status"`
+	WorkflowTemplateID string      `json:"workflow_template_id"`
 }
 
 func (q *Queries) UpdateWorkflowTemplateStatus(ctx context.Context, arg UpdateWorkflowTemplateStatusParams) error {
-	_, err := q.db.Exec(ctx, updateWorkflowTemplateStatus, arg.WorkflowTemplateID, arg.Status)
+	_, err := q.db.Exec(ctx, updateWorkflowTemplateStatus, arg.Status, arg.WorkflowTemplateID)
 	return err
 }

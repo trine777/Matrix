@@ -78,11 +78,36 @@ func (s *SmokeStore) RegisterSmokeAgent(ctx context.Context, agentID, roomDefID,
 func (s *SmokeStore) DeleteSmokeResources(ctx context.Context, prefix string) error {
 	// Escape SQL LIKE wildcards in the prefix to prevent broader-than-intended matches.
 	escaped := strings.NewReplacer("%", "\\%", "_", "\\_").Replace(prefix)
-	pattern := escaped + "%"
-	if _, err := s.pool.Exec(ctx, `DELETE FROM tasks WHERE task_id LIKE $1`, pattern); err != nil {
+	taskPattern := escaped + "%"
+
+	// Delete in FK-dependency order: leaf tables first, then parents.
+	// instances created by smoke have task_id matching the pattern.
+	instanceQ := `SELECT instance_id FROM room_instances WHERE task_id LIKE $1`
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM execution_event_logs WHERE instance_id IN (`+instanceQ+`) OR task_id LIKE $1`, taskPattern); err != nil {
+		return fmt.Errorf("delete smoke event_logs: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM review_records WHERE instance_id IN (`+instanceQ+`)`, taskPattern); err != nil {
+		return fmt.Errorf("delete smoke review_records: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM artifacts WHERE instance_id IN (`+instanceQ+`)`, taskPattern); err != nil {
+		return fmt.Errorf("delete smoke artifacts: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM seats WHERE instance_id IN (`+instanceQ+`)`, taskPattern); err != nil {
+		return fmt.Errorf("delete smoke seats: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx,
+		`DELETE FROM room_instances WHERE task_id LIKE $1`, taskPattern); err != nil {
+		return fmt.Errorf("delete smoke instances: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM tasks WHERE task_id LIKE $1`, taskPattern); err != nil {
 		return fmt.Errorf("delete smoke tasks: %w", err)
 	}
-	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_registry WHERE agent_id LIKE $1`, pattern); err != nil {
+	// Smoke agent uses a fixed ID ("smoke-agent"), delete by exact match.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM auth_registry WHERE agent_id = $1`, "smoke-agent"); err != nil {
 		return fmt.Errorf("delete smoke agents: %w", err)
 	}
 	return nil

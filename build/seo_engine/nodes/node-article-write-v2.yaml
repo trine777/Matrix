@@ -1,0 +1,10 @@
+node_template_id: node-article-write-v2
+node_key: node-article-write
+version: 2
+name: Article Write (Evidence-Aware)
+node_type: production
+main_cell_id: cell-seo-article-writer-v2
+output_required_fields:
+- article_draft
+- final_output
+compile_role: trunk_organ

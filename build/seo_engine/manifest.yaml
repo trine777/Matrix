@@ -14,6 +14,7 @@ assets:
   - skills/seo_article_writer.generate_keyword_map.yaml
   - skills/seo_article_writer.validate_outline_seo.yaml
   - skills/seo_article_writer.write_seo_body.yaml
+  - skills/seo_article_writer.write_seo_body_v2.yaml
   - skills/seo_competitor_analyzer.compare_content_strategies.yaml
   - skills/seo_competitor_analyzer.extract_competitor_signals.yaml
   - skills/seo_competitor_analyzer.find_differentiation_angles.yaml
@@ -25,6 +26,10 @@ assets:
   - skills/seo_keyword_researcher.expand_keyword_universe.yaml
   - skills/seo_keyword_researcher.extract_seed_keywords.yaml
   - skills/seo_keyword_researcher.generate_keyword_strategy.yaml
+  - skills/seo_data_evidence.extract_claims.yaml
+  - skills/seo_data_evidence.research_evidence.yaml
+  - skills/seo_data_evidence.build_citation_map.yaml
+  - skills/seo_data_evidence.compose_evidence_pack.yaml
   - skills/seo_production_line.assemble_delivery.yaml
   - skills/seo_production_line.detect_intent.yaml
   - skills/seo_production_line.ext_competitor_analysis.yaml
@@ -45,21 +50,25 @@ assets:
   - skills/seo_site_auditor.prioritize_actions.yaml
   cells:
   - cells/cell-seo-article-writer.yaml
+  - cells/cell-seo-article-writer-v2.yaml
   - cells/cell-seo-competitor-analyzer.yaml
   - cells/cell-seo-content-optimizer.yaml
   - cells/cell-seo-delivery.yaml
   - cells/cell-seo-internal-linking.yaml
   - cells/cell-seo-keyword-researcher.yaml
+  - cells/cell-seo-data-evidence.yaml
   - cells/cell-seo-programmatic-generator.yaml
   - cells/cell-seo-schema-markup.yaml
   - cells/cell-seo-site-auditor.yaml
   nodes:
   - nodes/node-article-write.yaml
+  - nodes/node-article-write-v2.yaml
   - nodes/node-competitor-analysis.yaml
   - nodes/node-content-optimize.yaml
   - nodes/node-deliver.yaml
   - nodes/node-internal-linking.yaml
   - nodes/node-keyword-research.yaml
+  - nodes/node-data-evidence.yaml
   - nodes/node-programmatic-generate.yaml
   - nodes/node-schema-markup.yaml
   - nodes/node-site-audit.yaml

@@ -1,0 +1,28 @@
+cell_spec_id: cell-seo-article-writer-v2
+cell_key: cell-seo-article-writer
+version: 2
+name: SEO 文章写作家族（v2：消费证据包）
+goal: trunk_organ
+input_schema:
+  type: object
+output_schema:
+  type: object
+skill_refs:
+- seo_article_writer.extract_seo_intent
+- seo_article_writer.generate_keyword_map
+- seo_article_writer.compose_outline
+- seo_article_writer.validate_outline_seo
+- seo_article_writer.write_seo_body_v2
+- seo_article_writer.check_seo_quality
+- seo_article_writer.format_seo_output
+plan:
+  compile_mode: skill_linked
+  source_family: seo_article_writer
+  role: trunk_organ
+  notes:
+  - write_seo_body_v2 supersedes write_seo_body，消费 upstream_artifacts["node-data-evidence"] 的 evidence_pack
+retry_policy:
+  max_retries: 3
+exit_conditions:
+  mode: artifact_emitted
+quality_checks: []

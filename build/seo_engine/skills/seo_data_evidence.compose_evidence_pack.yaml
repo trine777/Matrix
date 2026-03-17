@@ -1,0 +1,64 @@
+skill_spec_id: seo_data_evidence.compose_evidence_pack
+skill_key: seo_data_evidence.compose_evidence_pack
+version: 1
+name: 将论点、证据、引用组装成完整的 evidence_pack
+skeleton:
+  input:
+    type: object
+    properties:
+      claims:
+        type: array
+      evidence_entries:
+        type: array
+      citation_sources:
+        type: array
+      writer_ready_input:
+        type: object
+    required:
+    - claims
+    - evidence_entries
+    - citation_sources
+  output:
+    type: object
+    properties:
+      claim_map:
+        type: array
+      evidence_pack:
+        type: array
+      citation_map:
+        type: object
+      outline_with_claims:
+        type: object
+        description: 带论点和证据标注的大纲建议
+  atom:
+    transform_type: 构
+    method: assemble
+    object: C+E+R -> Pack
+    state_transition: 判 -> 成
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: |
+      你是一个内容证据组装器。将论点、证据、引用整合成一个完整的证据包，
+      同时生成一份带论点标注的大纲建议，供下游写作节点使用。
+
+      大纲建议要求：
+      1. 每个章节标注该节应使用的论点和证据
+      2. critical 论点必须出现在大纲中
+      3. 标注每条证据的建议插入位置
+
+      输出严格 JSON。
+    user: |
+      论点：{claims}
+      证据：{evidence_entries}
+      引用来源：{citation_sources}
+      写作准备输入：{writer_ready_input}
+
+      请组装完整的证据包和带标注的大纲。
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 3000
+constraints:
+  scope: {}
