@@ -2,14 +2,14 @@
 
 Version: `v0.1`
 Date: `2026-03-17`
-Status: `Draft`
+Status: `Implemented — Phase 1 delivered`
 Owner: `Matrix post-v1`
 
 ---
 
 ## 1. Purpose
 
-这份文档定义一个新的产品需求：
+这份文档定义并记录本轮产品需求：
 
 `seo 内容房间升级`
 
@@ -18,6 +18,12 @@ Owner: `Matrix post-v1`
 - 有数据佐证
 - 有视觉增强
 - 不再是单纯文字墙
+
+Phase 1 交付状态：
+
+- 已交付：`data_evidence_node`
+- 已交付：`article_write v2` 消费证据
+- 未交付：`visual_enrichment_node`（保留到后续 phase）
 
 ---
 

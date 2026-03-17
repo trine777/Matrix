@@ -60,6 +60,7 @@ type PluginStore interface {
 	GetWorkflowSteps(ctx context.Context, workflowTemplateID string) ([]WorkflowStep, error)
 	GetNodeTemplate(ctx context.Context, nodeTemplateID string) (*NodeInfo, error)
 	GetCellSpec(ctx context.Context, cellID string) (*CellInfo, error)
+	GetSkillSpec(ctx context.Context, skillSpecID string) (*SkillInfo, error)
 	GetLatestArtifact(ctx context.Context, instanceID, nodeID string) (*ArtifactInfo, error)
 	HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error)
 	MaxRevision(ctx context.Context, taskID string) (int, error)
@@ -147,6 +148,15 @@ type CellInfo struct {
 	RetryPolicy    json.RawMessage
 	ExitConditions json.RawMessage
 	QualityChecks  json.RawMessage
+}
+
+type SkillInfo struct {
+	SkillSpecID string          `json:"skill_spec_id"`
+	Name        string          `json:"name"`
+	Version     int             `json:"version"`
+	Skeleton    json.RawMessage `json:"skeleton"`
+	Expression  json.RawMessage `json:"expression"`
+	Constraints json.RawMessage `json:"constraints"`
 }
 
 type ArtifactInfo struct {
@@ -394,15 +404,27 @@ type TaskContractNode struct {
 }
 
 type TaskContractCell struct {
-	CellID         string          `json:"cell_id"`
-	Goal           string          `json:"goal"`
-	InputSchema    json.RawMessage `json:"input_schema"`
-	OutputSchema   json.RawMessage `json:"output_schema"`
-	SkillRefs      []string        `json:"skill_refs"`
-	Plan           json.RawMessage `json:"plan"`
-	RetryPolicy    json.RawMessage `json:"retry_policy"`
-	ExitConditions json.RawMessage `json:"exit_conditions"`
-	QualityChecks  json.RawMessage `json:"quality_checks,omitempty"`
+	CellID         string              `json:"cell_id"`
+	Goal           string              `json:"goal"`
+	InputSchema    json.RawMessage     `json:"input_schema"`
+	OutputSchema   json.RawMessage     `json:"output_schema"`
+	SkillRefs      []string            `json:"skill_refs"`
+	Skills         []TaskContractSkill `json:"skills"`
+	Plan           json.RawMessage     `json:"plan"`
+	RetryPolicy    json.RawMessage     `json:"retry_policy"`
+	ExitConditions json.RawMessage     `json:"exit_conditions"`
+	QualityChecks  json.RawMessage     `json:"quality_checks,omitempty"`
+}
+
+// TaskContractSkill is a skill's executable definition embedded in the contract.
+// Order matches SkillRefs and defines execution order.
+type TaskContractSkill struct {
+	SkillID     string          `json:"skill_id"`
+	Name        string          `json:"name"`
+	Version     int             `json:"version"`
+	Skeleton    json.RawMessage `json:"skeleton"`
+	Expression  json.RawMessage `json:"expression"`
+	Constraints json.RawMessage `json:"constraints"`
 }
 
 // UpstreamArtifactRef represents a single upstream node's artifact in the contract.
@@ -1396,6 +1418,23 @@ func (s *PluginService) buildContract(
 
 	maxRetries := parseRetryPolicy(cell.RetryPolicy)
 
+	// Load skill definitions for the cell.
+	var skills []TaskContractSkill
+	for _, skillID := range cell.SkillRefs {
+		sk, err := s.store.GetSkillSpec(ctx, skillID)
+		if err != nil {
+			return nil, fmt.Errorf("get skill %s (from cell %s): %w", skillID, cell.CellSpecID, err)
+		}
+		skills = append(skills, TaskContractSkill{
+			SkillID:     sk.SkillSpecID,
+			Name:        sk.Name,
+			Version:     sk.Version,
+			Skeleton:    sk.Skeleton,
+			Expression:  sk.Expression,
+			Constraints: sk.Constraints,
+		})
+	}
+
 	// Get artifact revision for current node.
 	artRev := 0
 	if art, _ := s.store.GetLatestArtifact(ctx, instanceID, currentNodeID); art != nil {
@@ -1439,6 +1478,7 @@ func (s *PluginService) buildContract(
 			InputSchema:    cell.InputSchema,
 			OutputSchema:   cell.OutputSchema,
 			SkillRefs:      cell.SkillRefs,
+			Skills:         skills,
 			Plan:           cell.Plan,
 			RetryPolicy:    cell.RetryPolicy,
 			ExitConditions: cell.ExitConditions,

@@ -6,8 +6,8 @@
 文档管理：
 
 - 分层与编排设计以本文为主
-- 家族分层清单以 `docs/SEO-ENGINE-INVENTORY.yaml` 为主
-- RoomDefinition 草案以 `docs/seo_engine_room_definition.draft.yaml` 为主
+- 家族分层清单以 `docs/version-iteration/archive/v0.3/supporting/SEO-ENGINE-INVENTORY.yaml` 为主
+- RoomDefinition 草案以 `docs/version-iteration/archive/v0.3/supporting/seo_engine_room_definition.draft.yaml` 为主
 - 后续新增家族时，先更新 inventory，再更新本文
 
 ---

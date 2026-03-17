@@ -2,7 +2,7 @@
 
 Version: `v0.1`
 Date: `2026-03-17`
-Status: `Ready for implementation`
+Status: `Completed`
 Owner: `Matrix post-v1`
 Depends on: `DECISION-ROOM-EVOLUTION-PATH.md`, `ROOM-PATCH-MECHANISM.md`, `SEO-ARTICLE-PATH-V2.md`
 
@@ -10,7 +10,7 @@ Depends on: `DECISION-ROOM-EVOLUTION-PATH.md`, `ROOM-PATCH-MECHANISM.md`, `SEO-A
 
 ## 1. Purpose
 
-把 `seo_engine_room` 的本轮演化需求拆成可交付的生产项目排期。
+把 `seo_engine_room` 的本轮演化需求拆成可交付的生产项目排期，并记录交付完成状态。
 
 核心问题：
 
@@ -38,6 +38,10 @@ Depends on: `DECISION-ROOM-EVOLUTION-PATH.md`, `ROOM-PATCH-MECHANISM.md`, `SEO-A
 - `visual_enrichment_node` 正式落地
 - CMS / refresh / performance tracking
 - 多语言 / 本地 / 视频 / 外链专项
+
+当前结论：
+
+`Block A-F 已全部完成，本轮 Phase 1 需求关闭。`
 
 ---
 
@@ -412,4 +416,3 @@ Depends on: `DECISION-ROOM-EVOLUTION-PATH.md`, `ROOM-PATCH-MECHANISM.md`, `SEO-A
 ## 9. One-Sentence Plan
 
 `先把 patch 机制和 upstream artifact 通路打通，再注册 evidence 资产，随后用 room-evolve 做 article_path v2 的 micro-release，并完成 promote/rollback 业务验证。`
-

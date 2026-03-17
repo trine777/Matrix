@@ -2,7 +2,7 @@
 
 Version: `v0.2`
 Date: `2026-03-17`
-Status: `Frozen`
+Status: `Implemented`
 Owner: `Matrix post-v1`
 Depends on: `SEO-CONTENT-ROOM-EVOLUTION.md`, `SEO-ROOM-CAPABILITY-GAPS.md`, `DECISION-ROOM-EVOLUTION-PATH.md`
 
@@ -27,10 +27,16 @@ workflow + room 版本通过 `room-evolve` 一次性切换。每次 patch 产出
 
 ## 1. Purpose
 
-本文档是 `SEO-CONTENT-ROOM-EVOLUTION` 的执行设计。
+本文档是 `SEO-CONTENT-ROOM-EVOLUTION` 的执行设计与交付记录。
 
 目标：定义 `article_path` 从 v1 升级到 v2 所需的全部资产变更，
 使 SEO 文章产物从"纯文本输出"升级为"论证 + 证据"的内容包。
+
+当前状态：
+
+- `article_path v2` Phase 1 已实现并通过交付验收
+- `node-data-evidence` 与 `node-article-write-v2` 已进入 `seo_engine` bundle
+- `room-evolve` / `micro-release` 机制已用于该路径升级
 
 ---
 
@@ -831,7 +837,7 @@ POST /api/admin/room-evolve
 
 ```
 scripts/compile_seo_engine.py        # 编译器（需扩展支持 seo_data_evidence 家族）
-docs/SEO-ENGINE-INVENTORY.yaml       # 家族清单（需追加 seo_data_evidence）
+docs/version-iteration/archive/v0.3/supporting/SEO-ENGINE-INVENTORY.yaml       # 家族清单（需追加 seo_data_evidence）
 ```
 
 但本次升级不走 compile -> deploy，而是走 admin API 逐个注册。

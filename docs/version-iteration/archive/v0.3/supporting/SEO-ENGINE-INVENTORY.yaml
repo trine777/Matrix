@@ -5,7 +5,7 @@ meta:
     seo_engine 源材料清单。用于把瓣式 Room、行技、器官钉、扩展能力和二期能力
     先分层归档，作为后续编译到 Matrix 资产的唯一清单来源。
   source_root: "/Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine"
-  owner_doc: "docs/SEO-ENGINE-ROOM-MAPPING.md"
+  owner_doc: "docs/version-iteration/archive/v0.3/supporting/SEO-ENGINE-ROOM-MAPPING.md"
   rules:
     - "此文件只做分层归类，不直接承载 RoomDefinition schema。"
     - "新增/删除 seo_engine 家族时，优先更新此文件，再更新映射文档。"

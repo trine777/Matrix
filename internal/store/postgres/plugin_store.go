@@ -261,6 +261,25 @@ func (s *PluginStore) GetCellSpec(ctx context.Context, cellID string) (*service.
 	}, nil
 }
 
+func (s *PluginStore) GetSkillSpec(ctx context.Context, skillSpecID string) (*service.SkillInfo, error) {
+	q := New(s.pool)
+	sk, err := q.GetSkillSpec(ctx, skillSpecID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &service.SkillInfo{
+		SkillSpecID: sk.SkillSpecID,
+		Name:        sk.Name,
+		Version:     int(sk.Version),
+		Skeleton:    sk.Skeleton,
+		Expression:  sk.Expression,
+		Constraints: sk.Constraints,
+	}, nil
+}
+
 func (s *PluginStore) GetLatestArtifact(ctx context.Context, instanceID, nodeID string) (*service.ArtifactInfo, error) {
 	q := New(s.pool)
 	a, err := q.GetLatestArtifact(ctx, GetLatestArtifactParams{
