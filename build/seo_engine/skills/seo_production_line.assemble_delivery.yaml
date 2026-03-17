@@ -1,0 +1,100 @@
+skill_spec_id: seo_production_line.assemble_delivery
+skill_key: seo_production_line.assemble_delivery
+version: 1
+name: 合并主干器官钉输出 + 各延伸输出 → 统一交付包
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: object
+        description: article_writer 器官钉输出
+      research:
+        type: object
+        description: keyword_researcher 器官钉输出
+      intent:
+        type: object
+        description: detect_intent 输出
+      ext_outputs:
+        type: object
+        description: 各延伸的输出集合
+      mount_plan:
+        type: array
+        description: 实际执行的延伸计划
+    required:
+    - article
+    - research
+    - intent
+  output:
+    type: object
+    properties:
+      article:
+        type: object
+        properties:
+          title:
+            type: string
+          meta_description:
+            type: string
+          body:
+            type: string
+          word_count:
+            type: number
+      seo_metadata:
+        type: object
+        properties:
+          primary_keyword:
+            type: string
+          secondary_keywords:
+            type: array
+          search_intent:
+            type: string
+          quality_score:
+            type: number
+      extensions_applied:
+        type: array
+        items:
+          type: object
+          properties:
+            ext_id:
+              type: string
+            mount_point:
+              type: string
+            summary:
+              type: string
+      extension_outputs:
+        type: object
+      delivery_info:
+        type: object
+        properties:
+          format:
+            type: string
+          technique:
+            type: string
+          technique_version:
+            type: string
+          production_intent:
+            type: string
+          forged_at:
+            type: string
+  atom:
+    transform_type: 变
+    method: format
+    object: K·t·m + L·t·m → L·t·f
+    state_transition: 成 → 外
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: python_func
+  description: '纯数据组装，不需要 LLM。
+
+    1. 从 article 提取文章核心字段
+
+    2. 从 research 提取 SEO 元数据
+
+    3. 遍历 ext_outputs，为每个非 null 的延伸生成 summary
+
+    4. 打包为统一交付结构
+
+    '
+constraints:
+  scope: {}

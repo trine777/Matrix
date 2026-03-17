@@ -36,6 +36,7 @@ func main() {
 	var adminSvc *service.AdminService
 	var pluginSvc *service.PluginService
 	var reviewSvc *service.ReviewService
+	var deploySvc *service.DeployService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -57,6 +58,22 @@ func main() {
 		reviewStore := pgstore.NewReviewStore(pool, repo)
 		reviewSvc = service.NewReviewService(reviewStore)
 
+		// Deploy pipeline: W1 validator + publish + smoke + promote.
+		publishStore := pgstore.NewPublishStore(pool)
+		publishSvc := service.NewPublishService(adminSvc, publishStore)
+
+		smokeStore := pgstore.NewSmokeStore(pool)
+		smokeSvc := service.NewSmokeTestService(pluginSvc, reviewSvc, smokeStore)
+
+		promoteStore := pgstore.NewPromoteStore(pool)
+		promoteSvc := service.NewPromoteService(promoteStore)
+
+		validator := service.NewW1Validator()
+		if validator.ScriptPath == "" {
+			slog.Warn("W1 validator script not configured, deploy will use default path")
+		}
+		deploySvc = service.NewDeployService(validator, publishSvc, smokeSvc, promoteSvc)
+
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
 		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
@@ -66,7 +83,7 @@ func main() {
 
 		slog.Info("database connected", "reaper_interval", cfg.ReaperInterval)
 	} else {
-		slog.Warn("DATABASE_URL not set, admin/plugin/review API will return 501")
+		slog.Warn("DATABASE_URL not set, API will return 501")
 	}
 
 	mux := http.NewServeMux()
@@ -88,6 +105,7 @@ func main() {
 	handler.RegisterAdminRoutes(mux, adminSvc)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
+	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
@@ -147,6 +165,7 @@ type config struct {
 	ShutdownTimeout time.Duration
 	SeatDefaultTTL  int // seconds, fallback when room seat_policy omits ttl
 	SeatDefaultGrace int // seconds, fallback when room seat_policy omits grace_period
+	DeployToken     string // shared secret for deploy endpoint auth
 }
 
 func loadConfig() config {
@@ -158,6 +177,7 @@ func loadConfig() config {
 		ShutdownTimeout:  envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
 		SeatDefaultTTL:   envInt("SEAT_DEFAULT_TTL", 300),
 		SeatDefaultGrace: envInt("SEAT_DEFAULT_GRACE", 30),
+		DeployToken:      os.Getenv("MATRIX_DEPLOY_TOKEN"),
 	}
 
 	switch envOr("LOG_LEVEL", "info") {

@@ -7,9 +7,17 @@ input_schema:
   type: object
 output_schema:
   type: object
-skill_refs: []
+skill_refs:
+- seo_production_line.detect_intent
+- seo_production_line.assemble_delivery
+- seo_production_line.ext_competitor_analysis
+- seo_production_line.ext_content_optimizer
+- seo_production_line.ext_geo_optimizer
+- seo_production_line.ext_technical_audit
+- seo_production_line.ext_internal_linking
+- seo_production_line.ext_schema_markup
 plan:
-  compile_mode: temporary_workshop_bridge
+  compile_mode: skill_linked
   source_family: seo_production_line
   source_dir: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine/seo_production_line
   role: delivery

@@ -1,0 +1,114 @@
+skill_spec_id: seo_programmatic_generator.build_data_schema
+skill_key: seo_programmatic_generator.build_data_schema
+version: 1
+name: '基于模板骨架，构建结构化数据模型。
+
+  定义变量表（每行一个页面实例）+ 约束规则 + Schema 模板。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      template:
+        type: object
+        description: extract_template_pattern 的输出
+      data_rows:
+        type: array
+        description: 数据行（每行是一个页面实例的变量值）
+        items:
+          type: object
+      batch_size:
+        type: number
+        description: 目标生成页面数（默认 20）
+    required:
+    - template
+  output:
+    type: object
+    properties:
+      data_schema:
+        type: object
+        properties:
+          columns:
+            type: array
+            items:
+              type: object
+              properties:
+                name:
+                  type: string
+                type:
+                  type: string
+                required:
+                  type: boolean
+                validation:
+                  type: string
+          constraints:
+            type: array
+            description: 数据约束（唯一性/格式/范围）
+            items:
+              type: string
+      data_table:
+        type: array
+        description: 填充后的数据表（每行一个页面）
+        items:
+          type: object
+      schema_template:
+        type: object
+        description: Schema.org JSON-LD 模板（含变量占位符）
+      url_map:
+        type: array
+        description: 每个页面的目标 URL
+        items:
+          type: object
+          properties:
+            page_id:
+              type: string
+            url:
+              type: string
+            target_keyword:
+              type: string
+  atom:
+    transform_type: 生
+    method: create
+    object: K·t·m → C·t·m
+    state_transition: 构 → 生
+    bridges:
+    - from: K
+      to: C
+      at: create
+      rule: A5 内容面转换律：K→C 需显式桥接
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是程序化 SEO 数据架构师。构建批量页面的结构化数据模型。\n\n数据模型设计：\n1. 变量列定义：\n   - 每列对应模板中的一个变量槽\n   - 标注类型（string/number/array/enum）\n\
+      \   - 标注是否必填 + 验证规则\n\n2. 数据填充：\n   - 如用户提供了 data_rows，验证并补全\n   - 如未提供，基于页面类型生成示例数据\n   - 确保每行数据唯一（无重复页面）\n\n3. Schema.org\
+      \ 模板：\n   - 基于页面类型选择合适的 Schema type\n   - 用 {variable_name} 占位\n   - 常见：LocalBusiness（城市页）、Product（对比页）、Article（指南页）\n\
+      \n4. URL 映射：\n   - 生成 SEO 友好 URL 模式\n   - 使用 slug 化的关键词变量\n   - 保持 URL 层级扁平（最多 2 级）\n\n5. 关键词蚕食预防：\n   - 每个页面的 target_keyword\
+      \ 不能重复\n   - 相似页面需有明确的关键词差异化\n\n输出严格 JSON。\n"
+    user: '模板骨架：
+
+      {template}
+
+
+      {{#if data_rows}}
+
+      原始数据：
+
+      {data_rows}
+
+      {{/if}}
+
+
+      目标页面数：{batch_size}
+
+
+      请构建数据模型并填充数据表。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 4000
+constraints:
+  scope: {}

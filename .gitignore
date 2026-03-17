@@ -18,5 +18,8 @@ data/
 # Claude Code local settings
 .claude/
 
+# Generated output
+output/
+
 # Temp / experiment
 tmp/

@@ -1,6 +1,6 @@
 validator_version: 0.1.0
 bundle_id: seo-engine-bundle-v1
-validated_at: '2026-03-16T12:29:08.427662+00:00'
+validated_at: '2026-03-17T01:26:25.840592+00:00'
 status: passed
 checks:
 - check_id: L1-01
@@ -17,6 +17,117 @@ checks:
   result: pass
 - check_id: L1-03-workflows
   description: workflows/ directory has YAML files
+  result: pass
+- check_id: L1-04
+  description: skills/ directory present (optional)
+  result: pass
+- check_id: L1-05-seo_article_writer.check_seo_quality
+  description: 'manifest asset file exists: skills/seo_article_writer.check_seo_quality.yaml'
+  result: pass
+- check_id: L1-05-seo_article_writer.compose_outline
+  description: 'manifest asset file exists: skills/seo_article_writer.compose_outline.yaml'
+  result: pass
+- check_id: L1-05-seo_article_writer.extract_seo_intent
+  description: 'manifest asset file exists: skills/seo_article_writer.extract_seo_intent.yaml'
+  result: pass
+- check_id: L1-05-seo_article_writer.format_seo_output
+  description: 'manifest asset file exists: skills/seo_article_writer.format_seo_output.yaml'
+  result: pass
+- check_id: L1-05-seo_article_writer.generate_keyword_map
+  description: 'manifest asset file exists: skills/seo_article_writer.generate_keyword_map.yaml'
+  result: pass
+- check_id: L1-05-seo_article_writer.validate_outline_seo
+  description: 'manifest asset file exists: skills/seo_article_writer.validate_outline_seo.yaml'
+  result: pass
+- check_id: L1-05-seo_article_writer.write_seo_body
+  description: 'manifest asset file exists: skills/seo_article_writer.write_seo_body.yaml'
+  result: pass
+- check_id: L1-05-seo_competitor_analyzer.compare_content_strategies
+  description: 'manifest asset file exists: skills/seo_competitor_analyzer.compare_content_strategies.yaml'
+  result: pass
+- check_id: L1-05-seo_competitor_analyzer.extract_competitor_signals
+  description: 'manifest asset file exists: skills/seo_competitor_analyzer.extract_competitor_signals.yaml'
+  result: pass
+- check_id: L1-05-seo_competitor_analyzer.find_differentiation_angles
+  description: 'manifest asset file exists: skills/seo_competitor_analyzer.find_differentiation_angles.yaml'
+  result: pass
+- check_id: L1-05-seo_competitor_analyzer.format_competitor_report
+  description: 'manifest asset file exists: skills/seo_competitor_analyzer.format_competitor_report.yaml'
+  result: pass
+- check_id: L1-05-seo_competitor_analyzer.identify_serp_competitors
+  description: 'manifest asset file exists: skills/seo_competitor_analyzer.identify_serp_competitors.yaml'
+  result: pass
+- check_id: L1-05-seo_keyword_researcher.assess_keyword_value
+  description: 'manifest asset file exists: skills/seo_keyword_researcher.assess_keyword_value.yaml'
+  result: pass
+- check_id: L1-05-seo_keyword_researcher.cluster_keywords
+  description: 'manifest asset file exists: skills/seo_keyword_researcher.cluster_keywords.yaml'
+  result: pass
+- check_id: L1-05-seo_keyword_researcher.detect_content_gaps
+  description: 'manifest asset file exists: skills/seo_keyword_researcher.detect_content_gaps.yaml'
+  result: pass
+- check_id: L1-05-seo_keyword_researcher.expand_keyword_universe
+  description: 'manifest asset file exists: skills/seo_keyword_researcher.expand_keyword_universe.yaml'
+  result: pass
+- check_id: L1-05-seo_keyword_researcher.extract_seed_keywords
+  description: 'manifest asset file exists: skills/seo_keyword_researcher.extract_seed_keywords.yaml'
+  result: pass
+- check_id: L1-05-seo_keyword_researcher.generate_keyword_strategy
+  description: 'manifest asset file exists: skills/seo_keyword_researcher.generate_keyword_strategy.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.assemble_delivery
+  description: 'manifest asset file exists: skills/seo_production_line.assemble_delivery.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.detect_intent
+  description: 'manifest asset file exists: skills/seo_production_line.detect_intent.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.ext_competitor_analysis
+  description: 'manifest asset file exists: skills/seo_production_line.ext_competitor_analysis.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.ext_content_optimizer
+  description: 'manifest asset file exists: skills/seo_production_line.ext_content_optimizer.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.ext_geo_optimizer
+  description: 'manifest asset file exists: skills/seo_production_line.ext_geo_optimizer.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.ext_internal_linking
+  description: 'manifest asset file exists: skills/seo_production_line.ext_internal_linking.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.ext_schema_markup
+  description: 'manifest asset file exists: skills/seo_production_line.ext_schema_markup.yaml'
+  result: pass
+- check_id: L1-05-seo_production_line.ext_technical_audit
+  description: 'manifest asset file exists: skills/seo_production_line.ext_technical_audit.yaml'
+  result: pass
+- check_id: L1-05-seo_programmatic_generator.build_data_schema
+  description: 'manifest asset file exists: skills/seo_programmatic_generator.build_data_schema.yaml'
+  result: pass
+- check_id: L1-05-seo_programmatic_generator.extract_template_pattern
+  description: 'manifest asset file exists: skills/seo_programmatic_generator.extract_template_pattern.yaml'
+  result: pass
+- check_id: L1-05-seo_programmatic_generator.format_batch_output
+  description: 'manifest asset file exists: skills/seo_programmatic_generator.format_batch_output.yaml'
+  result: pass
+- check_id: L1-05-seo_programmatic_generator.generate_page_batch
+  description: 'manifest asset file exists: skills/seo_programmatic_generator.generate_page_batch.yaml'
+  result: pass
+- check_id: L1-05-seo_programmatic_generator.validate_batch_quality
+  description: 'manifest asset file exists: skills/seo_programmatic_generator.validate_batch_quality.yaml'
+  result: pass
+- check_id: L1-05-seo_site_auditor.assess_content_health
+  description: 'manifest asset file exists: skills/seo_site_auditor.assess_content_health.yaml'
+  result: pass
+- check_id: L1-05-seo_site_auditor.crawl_content_inventory
+  description: 'manifest asset file exists: skills/seo_site_auditor.crawl_content_inventory.yaml'
+  result: pass
+- check_id: L1-05-seo_site_auditor.detect_content_issues
+  description: 'manifest asset file exists: skills/seo_site_auditor.detect_content_issues.yaml'
+  result: pass
+- check_id: L1-05-seo_site_auditor.format_audit_report
+  description: 'manifest asset file exists: skills/seo_site_auditor.format_audit_report.yaml'
+  result: pass
+- check_id: L1-05-seo_site_auditor.prioritize_actions
+  description: 'manifest asset file exists: skills/seo_site_auditor.prioritize_actions.yaml'
   result: pass
 - check_id: L1-05-cell-seo-article-writer
   description: 'manifest asset file exists: cells/cell-seo-article-writer.yaml'
@@ -119,6 +230,571 @@ checks:
   result: pass
 - check_id: L2-20-registration_order
   description: manifest.publish.registration_order present
+  result: pass
+- check_id: L3-skill-seo_article_writer.check_seo_quality-skill_spec_id
+  description: skill seo_article_writer.check_seo_quality has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.check_seo_quality-skill_key
+  description: skill seo_article_writer.check_seo_quality has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.check_seo_quality-version
+  description: skill seo_article_writer.check_seo_quality has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.check_seo_quality-name
+  description: skill seo_article_writer.check_seo_quality has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.check_seo_quality-version-int
+  description: skill seo_article_writer.check_seo_quality version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_article_writer.compose_outline-skill_spec_id
+  description: skill seo_article_writer.compose_outline has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.compose_outline-skill_key
+  description: skill seo_article_writer.compose_outline has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.compose_outline-version
+  description: skill seo_article_writer.compose_outline has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.compose_outline-name
+  description: skill seo_article_writer.compose_outline has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.compose_outline-version-int
+  description: skill seo_article_writer.compose_outline version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_article_writer.extract_seo_intent-skill_spec_id
+  description: skill seo_article_writer.extract_seo_intent has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.extract_seo_intent-skill_key
+  description: skill seo_article_writer.extract_seo_intent has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.extract_seo_intent-version
+  description: skill seo_article_writer.extract_seo_intent has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.extract_seo_intent-name
+  description: skill seo_article_writer.extract_seo_intent has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.extract_seo_intent-version-int
+  description: skill seo_article_writer.extract_seo_intent version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_article_writer.format_seo_output-skill_spec_id
+  description: skill seo_article_writer.format_seo_output has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.format_seo_output-skill_key
+  description: skill seo_article_writer.format_seo_output has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.format_seo_output-version
+  description: skill seo_article_writer.format_seo_output has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.format_seo_output-name
+  description: skill seo_article_writer.format_seo_output has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.format_seo_output-version-int
+  description: skill seo_article_writer.format_seo_output version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_article_writer.generate_keyword_map-skill_spec_id
+  description: skill seo_article_writer.generate_keyword_map has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.generate_keyword_map-skill_key
+  description: skill seo_article_writer.generate_keyword_map has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.generate_keyword_map-version
+  description: skill seo_article_writer.generate_keyword_map has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.generate_keyword_map-name
+  description: skill seo_article_writer.generate_keyword_map has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.generate_keyword_map-version-int
+  description: skill seo_article_writer.generate_keyword_map version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_article_writer.validate_outline_seo-skill_spec_id
+  description: skill seo_article_writer.validate_outline_seo has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.validate_outline_seo-skill_key
+  description: skill seo_article_writer.validate_outline_seo has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.validate_outline_seo-version
+  description: skill seo_article_writer.validate_outline_seo has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.validate_outline_seo-name
+  description: skill seo_article_writer.validate_outline_seo has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.validate_outline_seo-version-int
+  description: skill seo_article_writer.validate_outline_seo version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body-skill_spec_id
+  description: skill seo_article_writer.write_seo_body has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body-skill_key
+  description: skill seo_article_writer.write_seo_body has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body-version
+  description: skill seo_article_writer.write_seo_body has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body-name
+  description: skill seo_article_writer.write_seo_body has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body-version-int
+  description: skill seo_article_writer.write_seo_body version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.compare_content_strategies-skill_spec_id
+  description: skill seo_competitor_analyzer.compare_content_strategies has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.compare_content_strategies-skill_key
+  description: skill seo_competitor_analyzer.compare_content_strategies has skill_key
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.compare_content_strategies-version
+  description: skill seo_competitor_analyzer.compare_content_strategies has version
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.compare_content_strategies-name
+  description: skill seo_competitor_analyzer.compare_content_strategies has name
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.compare_content_strategies-version-int
+  description: skill seo_competitor_analyzer.compare_content_strategies version is
+    integer >= 1
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.extract_competitor_signals-skill_spec_id
+  description: skill seo_competitor_analyzer.extract_competitor_signals has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.extract_competitor_signals-skill_key
+  description: skill seo_competitor_analyzer.extract_competitor_signals has skill_key
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.extract_competitor_signals-version
+  description: skill seo_competitor_analyzer.extract_competitor_signals has version
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.extract_competitor_signals-name
+  description: skill seo_competitor_analyzer.extract_competitor_signals has name
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.extract_competitor_signals-version-int
+  description: skill seo_competitor_analyzer.extract_competitor_signals version is
+    integer >= 1
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.find_differentiation_angles-skill_spec_id
+  description: skill seo_competitor_analyzer.find_differentiation_angles has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.find_differentiation_angles-skill_key
+  description: skill seo_competitor_analyzer.find_differentiation_angles has skill_key
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.find_differentiation_angles-version
+  description: skill seo_competitor_analyzer.find_differentiation_angles has version
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.find_differentiation_angles-name
+  description: skill seo_competitor_analyzer.find_differentiation_angles has name
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.find_differentiation_angles-version-int
+  description: skill seo_competitor_analyzer.find_differentiation_angles version is
+    integer >= 1
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.format_competitor_report-skill_spec_id
+  description: skill seo_competitor_analyzer.format_competitor_report has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.format_competitor_report-skill_key
+  description: skill seo_competitor_analyzer.format_competitor_report has skill_key
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.format_competitor_report-version
+  description: skill seo_competitor_analyzer.format_competitor_report has version
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.format_competitor_report-name
+  description: skill seo_competitor_analyzer.format_competitor_report has name
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.format_competitor_report-version-int
+  description: skill seo_competitor_analyzer.format_competitor_report version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.identify_serp_competitors-skill_spec_id
+  description: skill seo_competitor_analyzer.identify_serp_competitors has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.identify_serp_competitors-skill_key
+  description: skill seo_competitor_analyzer.identify_serp_competitors has skill_key
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.identify_serp_competitors-version
+  description: skill seo_competitor_analyzer.identify_serp_competitors has version
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.identify_serp_competitors-name
+  description: skill seo_competitor_analyzer.identify_serp_competitors has name
+  result: pass
+- check_id: L3-skill-seo_competitor_analyzer.identify_serp_competitors-version-int
+  description: skill seo_competitor_analyzer.identify_serp_competitors version is
+    integer >= 1
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.assess_keyword_value-skill_spec_id
+  description: skill seo_keyword_researcher.assess_keyword_value has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.assess_keyword_value-skill_key
+  description: skill seo_keyword_researcher.assess_keyword_value has skill_key
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.assess_keyword_value-version
+  description: skill seo_keyword_researcher.assess_keyword_value has version
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.assess_keyword_value-name
+  description: skill seo_keyword_researcher.assess_keyword_value has name
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.assess_keyword_value-version-int
+  description: skill seo_keyword_researcher.assess_keyword_value version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.cluster_keywords-skill_spec_id
+  description: skill seo_keyword_researcher.cluster_keywords has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.cluster_keywords-skill_key
+  description: skill seo_keyword_researcher.cluster_keywords has skill_key
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.cluster_keywords-version
+  description: skill seo_keyword_researcher.cluster_keywords has version
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.cluster_keywords-name
+  description: skill seo_keyword_researcher.cluster_keywords has name
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.cluster_keywords-version-int
+  description: skill seo_keyword_researcher.cluster_keywords version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.detect_content_gaps-skill_spec_id
+  description: skill seo_keyword_researcher.detect_content_gaps has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.detect_content_gaps-skill_key
+  description: skill seo_keyword_researcher.detect_content_gaps has skill_key
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.detect_content_gaps-version
+  description: skill seo_keyword_researcher.detect_content_gaps has version
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.detect_content_gaps-name
+  description: skill seo_keyword_researcher.detect_content_gaps has name
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.detect_content_gaps-version-int
+  description: skill seo_keyword_researcher.detect_content_gaps version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.expand_keyword_universe-skill_spec_id
+  description: skill seo_keyword_researcher.expand_keyword_universe has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.expand_keyword_universe-skill_key
+  description: skill seo_keyword_researcher.expand_keyword_universe has skill_key
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.expand_keyword_universe-version
+  description: skill seo_keyword_researcher.expand_keyword_universe has version
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.expand_keyword_universe-name
+  description: skill seo_keyword_researcher.expand_keyword_universe has name
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.expand_keyword_universe-version-int
+  description: skill seo_keyword_researcher.expand_keyword_universe version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.extract_seed_keywords-skill_spec_id
+  description: skill seo_keyword_researcher.extract_seed_keywords has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.extract_seed_keywords-skill_key
+  description: skill seo_keyword_researcher.extract_seed_keywords has skill_key
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.extract_seed_keywords-version
+  description: skill seo_keyword_researcher.extract_seed_keywords has version
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.extract_seed_keywords-name
+  description: skill seo_keyword_researcher.extract_seed_keywords has name
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.extract_seed_keywords-version-int
+  description: skill seo_keyword_researcher.extract_seed_keywords version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.generate_keyword_strategy-skill_spec_id
+  description: skill seo_keyword_researcher.generate_keyword_strategy has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.generate_keyword_strategy-skill_key
+  description: skill seo_keyword_researcher.generate_keyword_strategy has skill_key
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.generate_keyword_strategy-version
+  description: skill seo_keyword_researcher.generate_keyword_strategy has version
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.generate_keyword_strategy-name
+  description: skill seo_keyword_researcher.generate_keyword_strategy has name
+  result: pass
+- check_id: L3-skill-seo_keyword_researcher.generate_keyword_strategy-version-int
+  description: skill seo_keyword_researcher.generate_keyword_strategy version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.assemble_delivery-skill_spec_id
+  description: skill seo_production_line.assemble_delivery has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.assemble_delivery-skill_key
+  description: skill seo_production_line.assemble_delivery has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.assemble_delivery-version
+  description: skill seo_production_line.assemble_delivery has version
+  result: pass
+- check_id: L3-skill-seo_production_line.assemble_delivery-name
+  description: skill seo_production_line.assemble_delivery has name
+  result: pass
+- check_id: L3-skill-seo_production_line.assemble_delivery-version-int
+  description: skill seo_production_line.assemble_delivery version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.detect_intent-skill_spec_id
+  description: skill seo_production_line.detect_intent has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.detect_intent-skill_key
+  description: skill seo_production_line.detect_intent has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.detect_intent-version
+  description: skill seo_production_line.detect_intent has version
+  result: pass
+- check_id: L3-skill-seo_production_line.detect_intent-name
+  description: skill seo_production_line.detect_intent has name
+  result: pass
+- check_id: L3-skill-seo_production_line.detect_intent-version-int
+  description: skill seo_production_line.detect_intent version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_competitor_analysis-skill_spec_id
+  description: skill seo_production_line.ext_competitor_analysis has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_competitor_analysis-skill_key
+  description: skill seo_production_line.ext_competitor_analysis has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_competitor_analysis-version
+  description: skill seo_production_line.ext_competitor_analysis has version
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_competitor_analysis-name
+  description: skill seo_production_line.ext_competitor_analysis has name
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_competitor_analysis-version-int
+  description: skill seo_production_line.ext_competitor_analysis version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_content_optimizer-skill_spec_id
+  description: skill seo_production_line.ext_content_optimizer has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_content_optimizer-skill_key
+  description: skill seo_production_line.ext_content_optimizer has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_content_optimizer-version
+  description: skill seo_production_line.ext_content_optimizer has version
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_content_optimizer-name
+  description: skill seo_production_line.ext_content_optimizer has name
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_content_optimizer-version-int
+  description: skill seo_production_line.ext_content_optimizer version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_geo_optimizer-skill_spec_id
+  description: skill seo_production_line.ext_geo_optimizer has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_geo_optimizer-skill_key
+  description: skill seo_production_line.ext_geo_optimizer has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_geo_optimizer-version
+  description: skill seo_production_line.ext_geo_optimizer has version
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_geo_optimizer-name
+  description: skill seo_production_line.ext_geo_optimizer has name
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_geo_optimizer-version-int
+  description: skill seo_production_line.ext_geo_optimizer version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_internal_linking-skill_spec_id
+  description: skill seo_production_line.ext_internal_linking has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_internal_linking-skill_key
+  description: skill seo_production_line.ext_internal_linking has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_internal_linking-version
+  description: skill seo_production_line.ext_internal_linking has version
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_internal_linking-name
+  description: skill seo_production_line.ext_internal_linking has name
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_internal_linking-version-int
+  description: skill seo_production_line.ext_internal_linking version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_schema_markup-skill_spec_id
+  description: skill seo_production_line.ext_schema_markup has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_schema_markup-skill_key
+  description: skill seo_production_line.ext_schema_markup has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_schema_markup-version
+  description: skill seo_production_line.ext_schema_markup has version
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_schema_markup-name
+  description: skill seo_production_line.ext_schema_markup has name
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_schema_markup-version-int
+  description: skill seo_production_line.ext_schema_markup version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_technical_audit-skill_spec_id
+  description: skill seo_production_line.ext_technical_audit has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_technical_audit-skill_key
+  description: skill seo_production_line.ext_technical_audit has skill_key
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_technical_audit-version
+  description: skill seo_production_line.ext_technical_audit has version
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_technical_audit-name
+  description: skill seo_production_line.ext_technical_audit has name
+  result: pass
+- check_id: L3-skill-seo_production_line.ext_technical_audit-version-int
+  description: skill seo_production_line.ext_technical_audit version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.build_data_schema-skill_spec_id
+  description: skill seo_programmatic_generator.build_data_schema has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.build_data_schema-skill_key
+  description: skill seo_programmatic_generator.build_data_schema has skill_key
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.build_data_schema-version
+  description: skill seo_programmatic_generator.build_data_schema has version
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.build_data_schema-name
+  description: skill seo_programmatic_generator.build_data_schema has name
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.build_data_schema-version-int
+  description: skill seo_programmatic_generator.build_data_schema version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.extract_template_pattern-skill_spec_id
+  description: skill seo_programmatic_generator.extract_template_pattern has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.extract_template_pattern-skill_key
+  description: skill seo_programmatic_generator.extract_template_pattern has skill_key
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.extract_template_pattern-version
+  description: skill seo_programmatic_generator.extract_template_pattern has version
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.extract_template_pattern-name
+  description: skill seo_programmatic_generator.extract_template_pattern has name
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.extract_template_pattern-version-int
+  description: skill seo_programmatic_generator.extract_template_pattern version is
+    integer >= 1
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.format_batch_output-skill_spec_id
+  description: skill seo_programmatic_generator.format_batch_output has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.format_batch_output-skill_key
+  description: skill seo_programmatic_generator.format_batch_output has skill_key
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.format_batch_output-version
+  description: skill seo_programmatic_generator.format_batch_output has version
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.format_batch_output-name
+  description: skill seo_programmatic_generator.format_batch_output has name
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.format_batch_output-version-int
+  description: skill seo_programmatic_generator.format_batch_output version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.generate_page_batch-skill_spec_id
+  description: skill seo_programmatic_generator.generate_page_batch has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.generate_page_batch-skill_key
+  description: skill seo_programmatic_generator.generate_page_batch has skill_key
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.generate_page_batch-version
+  description: skill seo_programmatic_generator.generate_page_batch has version
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.generate_page_batch-name
+  description: skill seo_programmatic_generator.generate_page_batch has name
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.generate_page_batch-version-int
+  description: skill seo_programmatic_generator.generate_page_batch version is integer
+    >= 1
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.validate_batch_quality-skill_spec_id
+  description: skill seo_programmatic_generator.validate_batch_quality has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.validate_batch_quality-skill_key
+  description: skill seo_programmatic_generator.validate_batch_quality has skill_key
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.validate_batch_quality-version
+  description: skill seo_programmatic_generator.validate_batch_quality has version
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.validate_batch_quality-name
+  description: skill seo_programmatic_generator.validate_batch_quality has name
+  result: pass
+- check_id: L3-skill-seo_programmatic_generator.validate_batch_quality-version-int
+  description: skill seo_programmatic_generator.validate_batch_quality version is
+    integer >= 1
+  result: pass
+- check_id: L3-skill-seo_site_auditor.assess_content_health-skill_spec_id
+  description: skill seo_site_auditor.assess_content_health has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_site_auditor.assess_content_health-skill_key
+  description: skill seo_site_auditor.assess_content_health has skill_key
+  result: pass
+- check_id: L3-skill-seo_site_auditor.assess_content_health-version
+  description: skill seo_site_auditor.assess_content_health has version
+  result: pass
+- check_id: L3-skill-seo_site_auditor.assess_content_health-name
+  description: skill seo_site_auditor.assess_content_health has name
+  result: pass
+- check_id: L3-skill-seo_site_auditor.assess_content_health-version-int
+  description: skill seo_site_auditor.assess_content_health version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_site_auditor.crawl_content_inventory-skill_spec_id
+  description: skill seo_site_auditor.crawl_content_inventory has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_site_auditor.crawl_content_inventory-skill_key
+  description: skill seo_site_auditor.crawl_content_inventory has skill_key
+  result: pass
+- check_id: L3-skill-seo_site_auditor.crawl_content_inventory-version
+  description: skill seo_site_auditor.crawl_content_inventory has version
+  result: pass
+- check_id: L3-skill-seo_site_auditor.crawl_content_inventory-name
+  description: skill seo_site_auditor.crawl_content_inventory has name
+  result: pass
+- check_id: L3-skill-seo_site_auditor.crawl_content_inventory-version-int
+  description: skill seo_site_auditor.crawl_content_inventory version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_site_auditor.detect_content_issues-skill_spec_id
+  description: skill seo_site_auditor.detect_content_issues has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_site_auditor.detect_content_issues-skill_key
+  description: skill seo_site_auditor.detect_content_issues has skill_key
+  result: pass
+- check_id: L3-skill-seo_site_auditor.detect_content_issues-version
+  description: skill seo_site_auditor.detect_content_issues has version
+  result: pass
+- check_id: L3-skill-seo_site_auditor.detect_content_issues-name
+  description: skill seo_site_auditor.detect_content_issues has name
+  result: pass
+- check_id: L3-skill-seo_site_auditor.detect_content_issues-version-int
+  description: skill seo_site_auditor.detect_content_issues version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_site_auditor.format_audit_report-skill_spec_id
+  description: skill seo_site_auditor.format_audit_report has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_site_auditor.format_audit_report-skill_key
+  description: skill seo_site_auditor.format_audit_report has skill_key
+  result: pass
+- check_id: L3-skill-seo_site_auditor.format_audit_report-version
+  description: skill seo_site_auditor.format_audit_report has version
+  result: pass
+- check_id: L3-skill-seo_site_auditor.format_audit_report-name
+  description: skill seo_site_auditor.format_audit_report has name
+  result: pass
+- check_id: L3-skill-seo_site_auditor.format_audit_report-version-int
+  description: skill seo_site_auditor.format_audit_report version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_site_auditor.prioritize_actions-skill_spec_id
+  description: skill seo_site_auditor.prioritize_actions has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_site_auditor.prioritize_actions-skill_key
+  description: skill seo_site_auditor.prioritize_actions has skill_key
+  result: pass
+- check_id: L3-skill-seo_site_auditor.prioritize_actions-version
+  description: skill seo_site_auditor.prioritize_actions has version
+  result: pass
+- check_id: L3-skill-seo_site_auditor.prioritize_actions-name
+  description: skill seo_site_auditor.prioritize_actions has name
+  result: pass
+- check_id: L3-skill-seo_site_auditor.prioritize_actions-version-int
+  description: skill seo_site_auditor.prioritize_actions version is integer >= 1
   result: pass
 - check_id: L3-cell-cell-seo-article-writer-cell_spec_id
   description: cell cell-seo-article-writer has cell_spec_id
@@ -573,32 +1249,185 @@ checks:
 - check_id: L3-room-room-seo-engine-v1-version-int
   description: room room-seo-engine-v1 version is integer >= 1
   result: pass
-- check_id: L4-cell-cell-seo-article-writer-skill-refs
-  description: cell cell-seo-article-writer skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.extract_seo_intent
+  description: cell cell-seo-article-writer references skill seo_article_writer.extract_seo_intent
   result: pass
-- check_id: L4-cell-cell-seo-competitor-analyzer-skill-refs
-  description: cell cell-seo-competitor-analyzer skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.generate_keyword_map
+  description: cell cell-seo-article-writer references skill seo_article_writer.generate_keyword_map
   result: pass
-- check_id: L4-cell-cell-seo-content-optimizer-skill-refs
-  description: cell cell-seo-content-optimizer skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.compose_outline
+  description: cell cell-seo-article-writer references skill seo_article_writer.compose_outline
   result: pass
-- check_id: L4-cell-cell-seo-delivery-skill-refs
-  description: cell cell-seo-delivery skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.validate_outline_seo
+  description: cell cell-seo-article-writer references skill seo_article_writer.validate_outline_seo
   result: pass
-- check_id: L4-cell-cell-seo-internal-linking-skill-refs
-  description: cell cell-seo-internal-linking skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.write_seo_body
+  description: cell cell-seo-article-writer references skill seo_article_writer.write_seo_body
   result: pass
-- check_id: L4-cell-cell-seo-keyword-researcher-skill-refs
-  description: cell cell-seo-keyword-researcher skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.check_seo_quality
+  description: cell cell-seo-article-writer references skill seo_article_writer.check_seo_quality
   result: pass
-- check_id: L4-cell-cell-seo-programmatic-generator-skill-refs
-  description: cell cell-seo-programmatic-generator skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.format_seo_output
+  description: cell cell-seo-article-writer references skill seo_article_writer.format_seo_output
   result: pass
-- check_id: L4-cell-cell-seo-schema-markup-skill-refs
-  description: cell cell-seo-schema-markup skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-competitor-analyzer-skill-seo_competitor_analyzer.identify_serp_competitors
+  description: cell cell-seo-competitor-analyzer references skill seo_competitor_analyzer.identify_serp_competitors
   result: pass
-- check_id: L4-cell-cell-seo-site-auditor-skill-refs
-  description: cell cell-seo-site-auditor skill_refs (empty, no dependencies)
+- check_id: L4-cell-cell-seo-competitor-analyzer-skill-seo_competitor_analyzer.extract_competitor_signals
+  description: cell cell-seo-competitor-analyzer references skill seo_competitor_analyzer.extract_competitor_signals
+  result: pass
+- check_id: L4-cell-cell-seo-competitor-analyzer-skill-seo_competitor_analyzer.compare_content_strategies
+  description: cell cell-seo-competitor-analyzer references skill seo_competitor_analyzer.compare_content_strategies
+  result: pass
+- check_id: L4-cell-cell-seo-competitor-analyzer-skill-seo_competitor_analyzer.find_differentiation_angles
+  description: cell cell-seo-competitor-analyzer references skill seo_competitor_analyzer.find_differentiation_angles
+  result: pass
+- check_id: L4-cell-cell-seo-competitor-analyzer-skill-seo_competitor_analyzer.format_competitor_report
+  description: cell cell-seo-competitor-analyzer references skill seo_competitor_analyzer.format_competitor_report
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.detect_intent
+  description: cell cell-seo-content-optimizer references skill seo_production_line.detect_intent
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.assemble_delivery
+  description: cell cell-seo-content-optimizer references skill seo_production_line.assemble_delivery
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_competitor_analysis
+  description: cell cell-seo-content-optimizer references skill seo_production_line.ext_competitor_analysis
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_content_optimizer
+  description: cell cell-seo-content-optimizer references skill seo_production_line.ext_content_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_geo_optimizer
+  description: cell cell-seo-content-optimizer references skill seo_production_line.ext_geo_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_technical_audit
+  description: cell cell-seo-content-optimizer references skill seo_production_line.ext_technical_audit
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_internal_linking
+  description: cell cell-seo-content-optimizer references skill seo_production_line.ext_internal_linking
+  result: pass
+- check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_schema_markup
+  description: cell cell-seo-content-optimizer references skill seo_production_line.ext_schema_markup
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.detect_intent
+  description: cell cell-seo-delivery references skill seo_production_line.detect_intent
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.assemble_delivery
+  description: cell cell-seo-delivery references skill seo_production_line.assemble_delivery
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.ext_competitor_analysis
+  description: cell cell-seo-delivery references skill seo_production_line.ext_competitor_analysis
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.ext_content_optimizer
+  description: cell cell-seo-delivery references skill seo_production_line.ext_content_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.ext_geo_optimizer
+  description: cell cell-seo-delivery references skill seo_production_line.ext_geo_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.ext_technical_audit
+  description: cell cell-seo-delivery references skill seo_production_line.ext_technical_audit
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.ext_internal_linking
+  description: cell cell-seo-delivery references skill seo_production_line.ext_internal_linking
+  result: pass
+- check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.ext_schema_markup
+  description: cell cell-seo-delivery references skill seo_production_line.ext_schema_markup
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.detect_intent
+  description: cell cell-seo-internal-linking references skill seo_production_line.detect_intent
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.assemble_delivery
+  description: cell cell-seo-internal-linking references skill seo_production_line.assemble_delivery
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.ext_competitor_analysis
+  description: cell cell-seo-internal-linking references skill seo_production_line.ext_competitor_analysis
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.ext_content_optimizer
+  description: cell cell-seo-internal-linking references skill seo_production_line.ext_content_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.ext_geo_optimizer
+  description: cell cell-seo-internal-linking references skill seo_production_line.ext_geo_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.ext_technical_audit
+  description: cell cell-seo-internal-linking references skill seo_production_line.ext_technical_audit
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.ext_internal_linking
+  description: cell cell-seo-internal-linking references skill seo_production_line.ext_internal_linking
+  result: pass
+- check_id: L4-cell-cell-seo-internal-linking-skill-seo_production_line.ext_schema_markup
+  description: cell cell-seo-internal-linking references skill seo_production_line.ext_schema_markup
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-seo_keyword_researcher.extract_seed_keywords
+  description: cell cell-seo-keyword-researcher references skill seo_keyword_researcher.extract_seed_keywords
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-seo_keyword_researcher.expand_keyword_universe
+  description: cell cell-seo-keyword-researcher references skill seo_keyword_researcher.expand_keyword_universe
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-seo_keyword_researcher.cluster_keywords
+  description: cell cell-seo-keyword-researcher references skill seo_keyword_researcher.cluster_keywords
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-seo_keyword_researcher.assess_keyword_value
+  description: cell cell-seo-keyword-researcher references skill seo_keyword_researcher.assess_keyword_value
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-seo_keyword_researcher.detect_content_gaps
+  description: cell cell-seo-keyword-researcher references skill seo_keyword_researcher.detect_content_gaps
+  result: pass
+- check_id: L4-cell-cell-seo-keyword-researcher-skill-seo_keyword_researcher.generate_keyword_strategy
+  description: cell cell-seo-keyword-researcher references skill seo_keyword_researcher.generate_keyword_strategy
+  result: pass
+- check_id: L4-cell-cell-seo-programmatic-generator-skill-seo_programmatic_generator.extract_template_pattern
+  description: cell cell-seo-programmatic-generator references skill seo_programmatic_generator.extract_template_pattern
+  result: pass
+- check_id: L4-cell-cell-seo-programmatic-generator-skill-seo_programmatic_generator.build_data_schema
+  description: cell cell-seo-programmatic-generator references skill seo_programmatic_generator.build_data_schema
+  result: pass
+- check_id: L4-cell-cell-seo-programmatic-generator-skill-seo_programmatic_generator.generate_page_batch
+  description: cell cell-seo-programmatic-generator references skill seo_programmatic_generator.generate_page_batch
+  result: pass
+- check_id: L4-cell-cell-seo-programmatic-generator-skill-seo_programmatic_generator.validate_batch_quality
+  description: cell cell-seo-programmatic-generator references skill seo_programmatic_generator.validate_batch_quality
+  result: pass
+- check_id: L4-cell-cell-seo-programmatic-generator-skill-seo_programmatic_generator.format_batch_output
+  description: cell cell-seo-programmatic-generator references skill seo_programmatic_generator.format_batch_output
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.detect_intent
+  description: cell cell-seo-schema-markup references skill seo_production_line.detect_intent
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.assemble_delivery
+  description: cell cell-seo-schema-markup references skill seo_production_line.assemble_delivery
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.ext_competitor_analysis
+  description: cell cell-seo-schema-markup references skill seo_production_line.ext_competitor_analysis
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.ext_content_optimizer
+  description: cell cell-seo-schema-markup references skill seo_production_line.ext_content_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.ext_geo_optimizer
+  description: cell cell-seo-schema-markup references skill seo_production_line.ext_geo_optimizer
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.ext_technical_audit
+  description: cell cell-seo-schema-markup references skill seo_production_line.ext_technical_audit
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.ext_internal_linking
+  description: cell cell-seo-schema-markup references skill seo_production_line.ext_internal_linking
+  result: pass
+- check_id: L4-cell-cell-seo-schema-markup-skill-seo_production_line.ext_schema_markup
+  description: cell cell-seo-schema-markup references skill seo_production_line.ext_schema_markup
+  result: pass
+- check_id: L4-cell-cell-seo-site-auditor-skill-seo_site_auditor.crawl_content_inventory
+  description: cell cell-seo-site-auditor references skill seo_site_auditor.crawl_content_inventory
+  result: pass
+- check_id: L4-cell-cell-seo-site-auditor-skill-seo_site_auditor.assess_content_health
+  description: cell cell-seo-site-auditor references skill seo_site_auditor.assess_content_health
+  result: pass
+- check_id: L4-cell-cell-seo-site-auditor-skill-seo_site_auditor.detect_content_issues
+  description: cell cell-seo-site-auditor references skill seo_site_auditor.detect_content_issues
+  result: pass
+- check_id: L4-cell-cell-seo-site-auditor-skill-seo_site_auditor.prioritize_actions
+  description: cell cell-seo-site-auditor references skill seo_site_auditor.prioritize_actions
+  result: pass
+- check_id: L4-cell-cell-seo-site-auditor-skill-seo_site_auditor.format_audit_report
+  description: cell cell-seo-site-auditor references skill seo_site_auditor.format_audit_report
   result: pass
 - check_id: L4-node-node-article-write-main-cell
   description: node node-article-write main_cell_id cell-seo-article-writer exists

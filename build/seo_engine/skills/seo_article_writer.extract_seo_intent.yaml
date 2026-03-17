@@ -1,0 +1,75 @@
+skill_spec_id: seo_article_writer.extract_seo_intent
+skill_key: seo_article_writer.extract_seo_intent
+version: 1
+name: 从用户给定的主题/关键词中提取 SEO 写作意图、核心关键词、目标受众
+skeleton:
+  input:
+    type: object
+    properties:
+      topic:
+        type: string
+        description: 用户给定的文章主题或核心关键词
+      audience_hint:
+        type: string
+        description: 目标受众提示（可选）
+      language:
+        type: string
+        description: 目标语言
+        default: zh-CN
+    required:
+    - topic
+  output:
+    type: object
+    properties:
+      primary_keyword:
+        type: string
+        description: 核心关键词
+      search_intent:
+        type: string
+        enum:
+        - informational
+        - navigational
+        - transactional
+        - commercial
+        description: 搜索意图类型
+      audience:
+        te: string
+        description: 推断的目标受众
+      tone:
+        type: string
+        description: 推荐的文章语气
+      content_angle:
+        type: string
+        description: 内容切入角度
+      confidence:
+        type: number
+        description: 置信度 0-1
+  atom:
+    transform_type: 构
+    method: extract
+    object: L·a·r → K·s·m
+    state_transition: 无 → 生
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 意图分析器。从用户给定的主题中提取写作所需的核心信息。\n\n分析维度：\n1. 核心关键词：用户真正想排名的词\n2. 搜索意图：informational(求知) / navigational(导航)\
+      \ / transactional(交易) / commercial(商业调研)\n3. 目标受众：谁会搜索这个词\n4. 推荐语气：专业/通俗/权威/亲切\n5. 内容切入角度：从什么角度写最能满足搜索意图\n\n输出严格 JSON：\n\
+      {\n  \"primary_keyword\": \"...\",\n  \"search_intent\": \"informational|navigational|transactional|commercial\",\n\
+      \  \"audience\": \"...\",\n  \"tone\": \"...\",\n  \"content_angle\": \"...\",\n  \"confidence\": 0.0-1.0\n}\n"
+    user: '主题：{topic}
+
+      {{#if audience_hint}}目标受众提示：{audience_hint}{{/if}}
+
+      语言：{language}
+
+
+      请分析此主题的 SEO 写作意图。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 300
+constraints:
+  scope: {}

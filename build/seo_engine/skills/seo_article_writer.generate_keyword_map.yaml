@@ -1,0 +1,82 @@
+skill_spec_id: seo_article_writer.generate_keyword_map
+skill_key: seo_article_writer.generate_keyword_map
+version: 1
+name: 围绕核心关键词生成完整的 SEO 关键词语义图谱，包含长尾词、LSI 语义相关词、问题词
+skeleton:
+  input:
+    type: object
+    properties:
+      primary_keyword:
+        type: string
+        description: 核心关键词
+      search_intent:
+        type: string
+        description: 搜索意图类型
+      language:
+        type: string
+        description: 目标语言
+        default: zh-CN
+    required:
+    - primary_keyword
+    - search_intent
+  output:
+    type: object
+    properties:
+      primary:
+        type: string
+        description: 核心关键词
+      long_tail:
+        type: array
+        description: 长尾关键词列表（5-10个）
+        items:
+          type: string
+      lsi:
+        type: array
+        description: LSI 语义相关词列表（5-10个）
+        items:
+          type: string
+      questions:
+        type: array
+        description: 用户可能搜索的问题（3-5个）
+        items:
+          type: string
+      semantic_clusters:
+        type: array
+        description: 语义聚类，每个聚类含主题和关键词
+        items:
+          type: object
+          properties:
+            theme:
+              type: string
+            keywords:
+              type: array
+              items:
+                type: string
+  atom:
+    transform_type: 生
+    method: generate
+    object: K·s·m → K·g·m
+    state_transition: 生 → 构
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 关键词策略师。围绕核心关键词构建完整的语义图谱。\n\n你需要生成：\n1. long_tail：长尾关键词（更具体、竞争更低的变体），5-10个\n2. lsi：LSI 语义相关词（搜索引擎认为与主词相关的词），5-10个\n\
+      3. questions：用户可能搜索的问题形式（\"如何...\"、\"什么是...\"），3-5个\n4. semantic_clusters：将所有词按语义聚类分组，每组一个主题\n\n原则：\n- 长尾词要有真实搜索量潜力，不要生造\n\
+      - LSI 词要与主词有语义关联，不是简单同义词\n- 问题词要反映真实用户搜索习惯\n- 聚类要有逻辑，便于后续组织文章结构\n\n输出严格 JSON：\n{\n  \"primary\": \"核心词\",\n  \"long_tail\"\
+      : [\"...\"],\n  \"lsi\": [\"...\"],\n  \"questions\": [\"...\"],\n  \"semantic_clusters\": [{\"theme\": \"...\", \"\
+      keywords\": [\"...\"]}]\n}\n"
+    user: '核心关键词：{primary_keyword}
+
+      搜索意图：{search_intent}：{language}
+
+
+      请生成关键词语义图谱。
+
+      '
+  output_parser: json
+  temperature: 0.4
+  max_tokens: 800
+constraints:
+  scope: {}

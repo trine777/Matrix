@@ -1,0 +1,125 @@
+skill_spec_id: seo_competitor_analyzer.extract_competitor_signals
+skill_key: seo_competitor_analyzer.extract_competitor_signals
+version: 1
+name: '对已识别的竞品列表，提取每个竞品的 SEO 信号。
+
+  含内容结构、关键词策略、技术信号、Schema 使用等。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      competitors:
+        type: array
+        description: identify_serp_competitors 的输出
+      competitor_content:
+        type: array
+        description: 竞品页面内容（若有爬取结果可传入）
+        items:
+          type: object
+          properties:
+            url:
+              type: string
+            html:
+              type: string
+            text:
+              type: string
+    required:
+    - competitors
+  output:
+    type: object
+    properties:
+      competitor_signals:
+        type: array
+        items:
+          type: object
+          properties:
+            url:
+              type: string
+            domain:
+              type: string
+            content_signals:
+              type: object
+              properties:
+                word_count:
+                  type: number
+                heading_structure:
+                  type: array
+                  items:
+                    type: string
+                content_type:
+                  type: string
+                readability_level:
+                  type: string
+                media_usage:
+                  type: string
+            keyword_signals:
+              type: object
+              properties:
+                title_keywords:
+                  type: array
+                  items:
+                    type: string
+                h1_keywords:
+                  type: array
+                meta_description_keywords:
+                  type: array
+                estimated_keyword_density:
+                  type: object
+            technical_signals:
+              type: object
+              properties:
+                has_schema:
+                  type: boolean
+                schema_types:
+                  type: array
+                has_canonical:
+                  type: boolean
+                mobile_friendly:
+                  type: string
+            authority_signals:
+              type: object
+              properties:
+                estimated_da:
+                  type: string
+                backlink_indicators:
+                  type: string
+                social_signals:
+                  type: string
+  atom:
+    transform_type: 构
+    method: parse
+    object: K·t·m → K·t·m
+    state_transition: 构 → 构
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是 SEO 信号分析师。从竞品页面提取 SEO 信号。\n\n提取维度：\n1. 内容信号：\n   - 字数、标题结构（H1/H2/H3 层级）\n   - 内容类型（指南/列表/评测/教程）\n   - 可读性水平（专业/中等/入门）\n\
+      \   - 多媒体使用（图片/视频/信息图/表格）\n\n2. 关键词信号：\n   - Title 中的关键词\n   - H1 中的关键词\n   - Meta Description 中的关键词\n   - 估算的关键词密度\n\
+      \n3. 技术信号：\n   - Schema.org 使用（类型）\n   - Canonical 标签\n   - 移动端友好度推断\n\n4. 权威信号：\n   - 域名权威度估计\n   - 反链指标推断\n   - 社交信号推断\n\
+      \n注意：\n- 如有实际页面内容，做精确分析\n- 如无，基于 URL/标题/竞品类型做合理推断，标注 [推断]\n- 每个信号标注数据来源\n\n输出严格 JSON。\n"
+    user: '竞品列表：
+
+      {competitors}
+
+
+      {{#if competitor_content}}
+
+      竞品页面内容：
+
+      {competitor_content}
+
+      {{/if}}
+
+
+      请提取 SEO 信号。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 4000
+constraints:
+  scope: {}

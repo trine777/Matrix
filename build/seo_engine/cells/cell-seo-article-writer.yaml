@@ -7,9 +7,16 @@ input_schema:
   type: object
 output_schema:
   type: object
-skill_refs: []
+skill_refs:
+- seo_article_writer.extract_seo_intent
+- seo_article_writer.generate_keyword_map
+- seo_article_writer.compose_outline
+- seo_article_writer.validate_outline_seo
+- seo_article_writer.write_seo_body
+- seo_article_writer.check_seo_quality
+- seo_article_writer.format_seo_output
 plan:
-  compile_mode: temporary_workshop_bridge
+  compile_mode: skill_linked
   source_family: seo_article_writer
   source_dir: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine/seo_article_writer
   role: trunk_organ

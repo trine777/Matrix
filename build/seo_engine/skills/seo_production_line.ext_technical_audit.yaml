@@ -1,0 +1,144 @@
+skill_spec_id: seo_production_line.ext_technical_audit
+skill_key: seo_production_line.ext_technical_audit
+version: 1
+name: '9 维技术 SEO 审计（基于文章内容 + 站点上下文）。
+
+  输出审计报告附加到交付包。只判，不改。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: object
+        description: 文章
+      site_context:
+        type: object
+        description: 站点上下文（可选）
+    required:
+    - article
+  output:
+    type: object
+    properties:
+      audit_score:
+        type: number
+        description: 综合技术 SEO 得分 0-100
+      dimensions:
+        type: object
+        properties:
+          crawlability:
+            type: object
+            properties:
+              score:
+                type: number
+              issues:
+                type: array
+          indexability:
+            type: object
+          url_structure:
+            type: object
+          mobile_friendliness:
+            type: object
+          core_web_vitals:
+            type: object
+          security_headers:
+            type: object
+          structured_data:
+            type: object
+          javascript_seo:
+            type: object
+          internationalization:
+            type: object
+      critical_issues:
+        type: array
+        items:
+          type: string
+      recommendations:
+        type: array
+        items:
+          type: object
+          properties:
+            priority:
+              type: string
+              enum:
+              - high
+              - medium
+              - low
+            issue:
+              type: string
+            fix:
+              type: string
+  atom:
+    transform_type: 判
+    method: check
+    object: K·t·m → D·b·m
+    state_transition: 构 → 判
+    sub_atoms:
+    - 构(extract, L·t·m → K·t·m) 提取文章技术 SEO 信号
+    - 判(check, K·t·m → D·b·m)   9 维技术 SEO 审计
+  effect: 纯函数，只判不做
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是技术 SEO 审计师。对文章及其目标发布环境做 9 维技术 SEO 审计。只判，不做。
+
+
+      审计维度（每项 0-100）：
+
+      1. Crawlability（爬取性）：robots.txt、canonical、noindex 风险
+
+      2. Indexability（索引性）：内容长度、重复内容风险、thin content
+
+      3. URL Structure（URL 结构）：是否 SEO 友好、层级合理
+
+      4. Mobile Friendliness（移动端友好）：响应式、触控目标、字体大小
+
+      5. Core Web Vitals（CWV）：LCP/FID/CLS 风险评估
+
+      6. Security Headers（安全头）：HTTPS、CSP、HSTS
+
+      7. Structured Data（结构化数据）：是否缺失 Schema 标注
+
+      8. JavaScript SEO：JS 渲染风险、动态内容可爬性
+
+      9. Internationalization（国际化）：hreflang、语言标记
+
+
+      注意：
+
+      - 基于文章内容 + 提供的站点上下文推断
+
+      - 无法访问实际 URL 时，标注 [需验证]
+
+      - 按 high/medium/low 优先级排列建议
+
+
+      输出严格 JSON。
+
+      '
+    user: '文章标题：{article.title}
+
+      文章正文（前 500 字）：
+
+      {article.body}
+
+
+      {{#if site_context}}
+
+      站点上下文：
+
+      {site_context}
+
+      {{/if}}
+
+
+      请做 9 维技术 SEO 审计。
+
+      '
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 1500
+constraints:
+  scope: {}

@@ -7,9 +7,14 @@ input_schema:
   type: object
 output_schema:
   type: object
-skill_refs: []
+skill_refs:
+- seo_programmatic_generator.extract_template_pattern
+- seo_programmatic_generator.build_data_schema
+- seo_programmatic_generator.generate_page_batch
+- seo_programmatic_generator.validate_batch_quality
+- seo_programmatic_generator.format_batch_output
 plan:
-  compile_mode: temporary_workshop_bridge
+  compile_mode: skill_linked
   source_family: seo_programmatic_generator
   source_dir: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine/seo_programmatic_generator
   role: alternate_trunk_organ

@@ -1,0 +1,76 @@
+skill_spec_id: seo_keyword_researcher.extract_seed_keywords
+skill_key: seo_keyword_researcher.extract_seed_keywords
+version: 1
+name: 从用户给定的种子词或领域描述中提取核心关键词种子、领域边界、目标受众
+skeleton:
+  input:
+    type: object
+    properties:
+      seed_input:
+        type: string
+        description: 种子词或领域描述（如"跨境电商独立站"）
+      language:
+        type: string
+        description: 目标语言
+        default: zh-CN
+      market:
+        type: string
+        description: 目标市场（可选）
+    required:
+    - seed_input
+  output:
+    type: object
+    properties:
+      seed_keywords:
+        type: array
+        description: 提取的核心种子关键词（3-8个）
+        items:
+          type: string
+      domain:
+        type: string
+        description: 识别的领域/行业
+      audience:
+        type: string
+        description: 推断的目标受众
+      search_intents:
+        type: array
+        description: 可能的搜索意图类型
+        items:
+          type: string
+          enum:
+          - informational
+          - navigational
+          - transactional
+          - commercial
+      confidence:
+        type: number
+        description: 置信度 0-1
+  atom:
+    transform_type: 构
+    method: extract
+    object: L·a·r → K·s·m
+    state_transition: 无 → 生
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 关键词种子提取器。从用户给定的种子词或领域描述中提取核心关键词种子。\n\n分析维度：\n1. 核心种子关键词：3-8 个最能代表该领域的关键词\n2. 领域识别：属于什么行业/垂直领域\n3. 目标受众：谁会搜索这些词\n\
+      4. 搜索意图：这些词背后的主要意图类型\n\n提取原则：\n- 种子词要有足够的搜索量潜力\n- 覆盖领域的核心概念，不要过于细分\n- 包含行业术语和通俗表达两种形式\n- 考虑目标市场的语言习惯\n\n输出严格 JSON：\n\
+      {\n  \"seed_keywords\": [\"关键词1\", \"关键词2\", ...],\n  \"domain\": \"领域名称\",\n  \"audience\": \"目标受众描述\",\n  \"search_intents\"\
+      : [\"informational\", ...],\n  \"confidence\": 0.0-1.0\n}\n"
+    user: '种子输入：{seed_input}
+
+      语言：{language}
+
+      {{#if market}}目标市场：{market}{{/if}}
+
+
+      请提取核心关键词种子。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 400
+constraints:
+  scope: {}

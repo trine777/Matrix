@@ -13,9 +13,9 @@ import (
 
 // DeployRoomReq is the request to deploy a room bundle end-to-end.
 type DeployRoomReq struct {
-	BundleDir string
-	TargetEnv string
-	ReleaseID string
+	BundleDir string `json:"bundle_dir"`
+	TargetEnv string `json:"target_env"`
+	ReleaseID string `json:"release_id"`
 }
 
 // DeployStepResult records the outcome of a single deployment step.
@@ -72,13 +72,16 @@ func NewW1Validator() *W1Validator {
 
 // Validate runs the W1 Python validator and returns the structured result.
 func (v *W1Validator) Validate(ctx context.Context, bundleDir string) (*BundleValidationResult, error) {
+	// Remove any stale report before running so we never read a leftover result.
+	reportPath := filepath.Join(bundleDir, "validation", "bundle-validation.yaml")
+	os.Remove(reportPath)
+
 	cmd := exec.CommandContext(ctx, "python3", v.ScriptPath, bundleDir)
 	_, runErr := cmd.CombinedOutput()
 
 	// The script writes validation/bundle-validation.yaml regardless of pass/fail
 	// (exit 0 = passed, exit 1 = failed). Only a hard execution error with no
 	// report is fatal.
-	reportPath := filepath.Join(bundleDir, "validation", "bundle-validation.yaml")
 	data, readErr := os.ReadFile(reportPath)
 	if readErr != nil {
 		if runErr != nil {

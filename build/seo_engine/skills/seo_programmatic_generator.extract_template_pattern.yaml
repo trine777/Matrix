@@ -1,0 +1,179 @@
+skill_spec_id: seo_programmatic_generator.extract_template_pattern
+skill_key: seo_programmatic_generator.extract_template_pattern
+version: 1
+name: '从示例页面或模式描述中提取模板骨架。
+
+  识别固定部分 vs 变量部分，定义页面模板。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      page_type:
+        type: string
+        description: 页面类型（城市页/产品对比页/工具列表页/术语表页）
+        enum:
+        - city_landing
+        - product_comparison
+        - tool_directory
+        - glossary
+        - service_area
+        - review_roundup
+      example_pages:
+        type: array
+        description: 示例页面 URL 或内容（1-3 个）
+        items:
+          type: string
+      pattern_description:
+        type: string
+        description: 模式描述（"每个城市一页，包含本地服务信息"）
+      target_keyword_pattern:
+        type: string
+        description: 关键词模式（"最佳 {service} in {city}"）
+      data_source:
+        type: string
+        description: 数据来源描述（CSV/API/手动列表）
+    required:
+    - page_type
+    - pattern_description
+  output:
+    type: object
+    properties:
+      template:
+        type: object
+        properties:
+          page_type:
+            type: string
+          fixed_sections:
+            type: array
+            description: 固定结构（每页都有）
+            items:
+              type: object
+              properties:
+                section:
+                  type: string
+                content_type:
+                  type: string
+                word_count_range:
+                  type: string
+          variable_slots:
+            type: array
+            description: 变量槽位
+            items:
+              type: object
+              properties:
+                slot_name:
+                  type: string
+                data_type:
+                  type: string
+                example_values:
+                  type: array
+                  items:
+                    type: string
+                seo_role:
+                  type: string
+                  description: 在 SEO 中的角色（title/h1/body/meta）
+          seo_elements:
+            type: object
+            properties:
+              title_pattern:
+                type: string
+              meta_description_pattern:
+                type: string
+              h1_pattern:
+                type: string
+              url_pattern:
+                type: string
+      uniqueness_strategy:
+        type: string
+        description: 如何确保每页唯一（避免 thin content）
+  atom:
+    transform_type: 构
+    method: extract
+    object: L·a·r → K·t·m
+    state_transition: 无 → 构
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是程序化 SEO 模板架构师。从需求中提取可批量复制的页面模板。
+
+
+      程序化 SEO 页面类型：
+
+      1. 城市登陆页："{service} in {city}" 模式
+
+      2. 产品对比页："{product_A} vs {product_B}" 模式
+
+      3. 工具目录页："{category} 最佳 {type} 工具" 模式
+
+      4. 术语表页："{term} 是什么？" 模式
+
+      5. 服务区域页："{area} {service} 指南" 模式
+
+      6. 评测汇总页："{year} 最佳 {product} 排行" 模式
+
+
+      模板设计原则：
+
+      1. 固定骨架 + 变量填充：固定结构确保一致性，变量确保唯一性
+
+      2. 每页必须有 200+ 字唯一内容（避免 Google thin content 惩罚）
+
+      3. 变量不只是替换名称——每个变量位置需要上下文化的内容
+
+      4. SEO 元素模式：title/meta/h1/url 都需要包含目标关键词变量
+
+      5. 内链策略：同类页面之间的自动交叉链接模式
+
+
+      唯一性策略（critical）：
+
+      - 纯模板替换 = 重复内容风险 → 每页需要 LLM 生成独特段落
+
+      - 本地数据注入（城市人口/气候/特色）
+
+      - 动态统计/评分差异化
+
+
+      输出严格 JSON。
+
+      '
+    user: '页面类型：{page_type}
+
+      模式描述：{pattern_description}
+
+
+      {{#if target_keyword_pattern}}
+
+      关键词模式：{target_keyword_pattern}
+
+      {{/if}}
+
+
+      {{#if example_pages}}
+
+      示例页面：
+
+      {example_pages}
+
+      {{/if}}
+
+
+      {{#if data_source}}
+
+      数据来源：{data_source}
+
+      {{/if}}
+
+
+      请提取模板骨架。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 2500
+constraints:
+  scope: {}

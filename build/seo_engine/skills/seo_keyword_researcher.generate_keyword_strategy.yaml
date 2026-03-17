@@ -1,0 +1,116 @@
+skill_spec_id: seo_keyword_researcher.generate_keyword_strategy
+skill_key: seo_keyword_researcher.generate_keyword_strategy
+version: 1
+name: 综合评估结果和内容缺口，生成完整的关键词策略报告，含优先级排序和下游写作钉的 writer_ready_input
+skeleton:
+  input:
+    type: object
+    properties:
+      assessed_clusters:
+        type: array
+        description: 带评估标注的聚类列表
+        items:
+          type: object
+      content_gaps:
+        type: array
+        description: 内容缺口列表
+        items:
+          type: object
+      seed_input:
+        type: string
+        description: 原始种子输入（用于报告标题）
+      language:
+        type: string
+        description: 目标语言
+        default: zh-CN
+    required:
+    - assessed_clusters
+    - content_gaps
+    - seed_input
+  output:
+    type: object
+    properties:
+      strategy_report:
+        type: string
+        description: 完整策略报告（Markdown 格式）
+      priority_ranking:
+        type: array
+        description: 按优先级排序的内容计划
+        items:
+          type: object
+          properties:
+            rank:
+              type: number
+            cluster_theme:
+              type: string
+            suggested_topic:
+              type: string
+            content_type:
+              type: string
+            target_keywords:
+              type: array
+              items:
+                type: string
+            expected_impact:
+              type: string
+      writer_ready_input:
+        type: object
+        description: 直接匹配 seo_article_writer 输入格式的字段（首篇推荐）
+        properties:
+          topic:
+            type: string
+          keywords:
+            type: array
+            items:
+              type: string
+          audience_hint:
+            type: string
+      summary:
+        type: object
+        description: 策略摘要
+        properties:
+          total_keywords:
+            type: number
+          total_clusters:
+            type: number
+          high_priority_topics:
+            type: number
+          estimated_content_pieces:
+            type: number
+  atom:
+    transform_type: 生
+    method: create
+    object: K·t·m → L·t·f
+    state_transition: 判 → 外
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 内容策略师。综合关键词评估和内容缺口分析，生成完整的关键词策略报告。\n\n报告结构：\n1. 策略概览：领域概况、关键词宇宙规模、核心发现\n2. 优先级排序：按机会分数从高到低排列内容计划\n3.\
+      \ 内容缺口分析：哪些高价值领域尚未覆盖\n4. 执行建议：先做什么、后做什么、预期效果\n5. writer_ready_input：为排名第一的内容主题生成可直接传给写作钉的输入\n\n优先级排序原则：\n- 高优先级 + 大缺口\
+      \ = 最先执行\n- 低难度 + 高价值 = 快速见效\n- 高难度 + 高价值 = 长期布局\n\nwriter_ready_input 格式要求：\n- topic: 具体的文章主题（不是关键词，是可以直接写的标题方向）\n\
+      - keywords: 该文章应覆盖的关键词列表（5-10个）\n- audience_hint: 目标受众描述\n\nstrategy_report 用 Markdown 格式输出，结构清晰，可直接阅读。\n\n输出 JSON（strategy_report\
+      \ 字段为 Markdown 字符串）：\n{\n  \"strategy_report\": \"# 关键词策略报告\\n\\n...\",\n  \"priority_ranking\": [\n    {\n      \"\
+      rank\": 1,\n      \"cluster_theme\": \"...\",\n      \"suggested_topic\": \"...\",\n      \"content_type\": \"...\"\
+      ,\n      \"target_keywords\": [\"...\"],\n      \"expected_impact\": \"...\"\n    }\n  ],\n  \"writer_ready_input\"\
+      : {\n    \"topic\": \"...\",\n    \"keywords\": [\"...\"],\n    \"audience_hint\": \"...\"\n  },\n  \"summary\": {\n\
+      \    \"total_keywords\": N,\n    \"total_clusters\": N,\n    \"high_priority_topics\": N,\n    \"estimated_content_pieces\"\
+      : N\n  }\n}\n"
+    user: '原始种子输入：{seed_input}
+
+      评估后的关键词聚类：{assessed_clusters}
+
+      内容缺口：{content_gaps}
+
+      语言：{language}
+
+
+      请生成完整的关键词策略报告。
+
+      '
+  output_parser: json
+  temperature: 0.5
+  max_tokens: 2500
+constraints:
+  scope: {}

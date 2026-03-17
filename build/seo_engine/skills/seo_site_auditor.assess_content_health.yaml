@@ -1,0 +1,114 @@
+skill_spec_id: seo_site_auditor.assess_content_health
+skill_key: seo_site_auditor.assess_content_health
+version: 1
+name: '对每个页面评估内容健康度。
+
+  5 维打分：质量/新鲜度/SEO 优化/流量表现/用户信号。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      content_inventory:
+        type: array
+        description: crawl_content_inventory 的输出
+      gsc_data:
+        type: object
+        description: GSC 流量数据（可选）
+    required:
+    - content_inventory
+  output:
+    type: object
+    properties:
+      page_health:
+        type: array
+        items:
+          type: object
+          properties:
+            url:
+              type: string
+            health_score:
+              type: number
+              description: 综合健康分 0-100
+            dimensions:
+              type: object
+              properties:
+                quality:
+                  type: number
+                  description: 内容质量（深度/原创/E-E-A-T）
+                freshness:
+                  type: number
+                  description: 新鲜度（发布时间/信息时效性）
+                seo_optimization:
+                  type: number
+                  description: SEO 优化度（标题/结构/关键词）
+                traffic_performance:
+                  type: number
+                  description: 流量表现（有数据时用实际值，否则推断）
+                engagement:
+                  type: number
+                  description: 用户参与度（推断）
+            health_status:
+              type: string
+              enum:
+              - healthy
+              - needs_refresh
+              - declining
+              - critical
+              - dead
+      distribution:
+        type: object
+        properties:
+          healthy:
+            type: number
+          needs_refresh:
+            type: number
+          declining:
+            type: number
+          critical:
+            type: number
+          dead:
+            type: number
+  atom:
+    transform_type: 判
+    method: evaluate
+    object: K·t·m → D·b·m
+    state_transition: 构 → 判
+    bridges:
+    - from: K
+      to: D
+      at: evaluate
+      rule: A5 内容面转换律：K→D 需显式桥接
+  effect: 纯函数，只判不做
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是内容健康评估师。对站点每个页面做 5 维健康体检。\n\n评估维度（每项 0-100）：\n1. 质量（30%）：\n   - 内容深度（字数/章节/覆盖面）\n   - 原创度推断\n   - E-E-A-T 信号\n\
+      \n2. 新鲜度（25%）：\n   - 发布距今时长\n   - 信息时效性（含日期/版本号/数据的内容更易过时）\n   - 行业变化速度（技术类 > 常青类）\n\n3. SEO 优化度（20%）：\n   - 标题含关键词\n\
+      \   - URL 结构合理\n   - 有无 meta description\n\n4. 流量表现（15%）：\n   - 有 GSC 数据 → 用点击/展现/CTR\n   - 无数据 → 基于关键词竞争度推断，标注 [推断]\n\
+      \n5. 用户参与度（10%）：\n   - 推断阅读体验（长度/格式/多媒体）\n   - 标注 [推断]\n\n健康状态分级：\n- healthy (>75): 无需处理\n- needs_refresh (50-75): 需要更新/扩充\n\
+      - declining (30-50): 流量/质量下滑，需重写\n- critical (<30): 严重问题，需合并或删除\n- dead: 404/无索引/零流量\n\n输出严格 JSON。\n"
+    user: '内容清单：
+
+      {content_inventory}
+
+
+      {{#if gsc_data}}
+
+      GSC 数据：
+
+      {gsc_data}
+
+      {{/if}}
+
+
+      请评估每页健康度。
+
+      '
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 4000
+constraints:
+  scope: {}

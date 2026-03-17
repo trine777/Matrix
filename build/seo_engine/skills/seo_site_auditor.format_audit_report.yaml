@@ -1,0 +1,62 @@
+skill_spec_id: seo_site_auditor.format_audit_report
+skill_key: seo_site_auditor.format_audit_report
+version: 1
+name: '将审计全流程输出合并为交付级报告。
+
+  同时输出 strategist_input 和 existing_coverage 供下游消费。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      content_inventory:
+        type: array
+      distribution:
+        type: object
+      page_health:
+        type: array
+      issues:
+        type: array
+      action_plan:
+        type: array
+      quick_wins:
+        type: array
+      strategist_input:
+        type: object
+      existing_coverage:
+        type: object
+    required:
+    - content_inventory
+    - action_plan
+  output:
+    type: object
+    properties:
+      report:
+        type: string
+        description: Markdown 格式审计报告
+      strategist_input:
+        type: object
+        description: 透传给 seo_content_strategist
+      existing_coverage:
+        type: object
+        description: 透传给 seo_keyword_researcher
+  atom:
+    transform_type: 变
+    method: format
+    object: K·t·m → L·t·f
+    state_transition: 生 → 成
+    bridges:
+    - from: K
+      to: L
+      at: format
+      rule: A5 内容面转换律：K→L 需显式桥接
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: python_func
+  logic: "组装逻辑（无需 LLM）：\n1. 拼接 Markdown 报告：\n   - 站点概览（总页面/类型分布/年龄分布）\n   - 健康度总览（饼图数据：healthy/refresh/declining/critical/dead）\n\
+    \   - 问题清单（按严重度排序）\n   - 蚕食集群详情\n   - 优先行动计划（按 ICE 排序）\n   - Quick Wins 清单\n2. 透传 strategist_input（来自 prioritize_actions）\n\
+    3. 透传 existing_coverage（来自 prioritize_actions）\n"
+constraints:
+  scope: {}

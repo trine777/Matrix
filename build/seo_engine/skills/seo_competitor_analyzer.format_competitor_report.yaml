@@ -1,0 +1,58 @@
+skill_spec_id: seo_competitor_analyzer.format_competitor_report
+skill_key: seo_competitor_analyzer.format_competitor_report
+version: 1
+name: '将竞品信号 + 对比矩阵 + 差异化角度合并为交付级报告。
+
+  同时输出 writer_context 和 landscape_data 供下游消费。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      competitors:
+        type: array
+      competitor_signals:
+        type: array
+      competitive_matrix:
+        type: object
+      content_gaps:
+        type: array
+      differentiation_angles:
+        type: array
+      writer_context:
+        type: object
+    required:
+    - competitors
+    - differentiation_angles
+  output:
+    type: object
+    properties:
+      report:
+        type: string
+        description: Markdown 格式竞品分析报告
+      writer_context:
+        type: object
+        description: 可直传给 seo_article_writer 的差异化上下文
+      landscape_data:
+        type: object
+        description: 可传给 seo_content_strategist 的竞争格局数据
+  atom:
+    transform_type: 变
+    method: format
+    object: K·t·m → L·t·f
+    state_transition: 生 → 成
+    bridges:
+    - from: K
+      to: L
+      at: format
+      rule: A5 内容面转换律：K→L 需显式桥接
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: python_func
+  logic: "组装逻辑（无需 LLM）：\n1. 拼接 Markdown 报告：\n   - 竞品概览表（域名/类型/SERP位置）\n   - 信号对比矩阵\n   - 内容缺口清单\n   - 差异化建议（按影响力排序）\n2. 透传\
+    \ writer_context（来自 find_differentiation_angles）\n3. 构建 landscape_data：\n   - market_concentration\n   - top_competitor_domains\n\
+    \   - content_gaps_summary\n"
+constraints:
+  scope: {}

@@ -1,0 +1,145 @@
+skill_spec_id: seo_article_writer.check_seo_quality
+skill_key: seo_article_writer.check_seo_quality
+version: 1
+name: 对成品文章做 SEO 质量终检——只判，不改
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: string
+        description: 完整文章正文（Markdown）
+      title:
+        type: string
+        description: 文章标题
+      meta_description:
+        type: string
+        description: Meta description
+      keyword_map:
+        type: object
+        description: 关键词图谱（用于验证覆盖率）
+      search_intent:
+        type: string
+        description: 搜索意图类型
+    required:
+    - article
+    - keyword_map
+  output:
+    type: object
+    properties:
+      passed:
+        type: boolean
+        description: 是否通过质检
+      overall_score:
+        type: number
+        description: 综合 SEO 得分 0-100
+      checks:
+        type: object
+        properties:
+          keyword_density:
+            type: object
+            properties:
+              score:
+                type: number
+              primary_density_pct:
+                type: number
+                description: 核心关键词密度百分比
+              verdict:
+                type: string
+          readability:
+            type: object
+            properties:
+              score:
+                type: number
+              avg_paragraph_length:
+                type: number
+              verdict:
+                type: string
+          structure:
+            type: object
+            properties:
+              score:
+                type: number
+              has_h2:
+                type: boolean
+              has_h3:
+                type: boolean
+              has_lists:
+                type: boolean
+              has_bold:
+                type: boolean
+              verdict:
+                type: string
+          intent_match:
+            type: object
+            properties:
+              score:
+                type: number
+              verdict:
+                type: string
+          meta_quality:
+            type: object
+            properties:
+              score:
+                type: number
+              title_has_keyword:
+                type: boolean
+              meta_length_ok:
+                type: boolean
+              verdict:
+                type: string
+      issues:
+        type: array
+        description: 发现的问题列表
+        items:
+          type: string
+      fix_suggestions:
+        type: array
+        description: 修复建议
+        items:
+          type: string
+  atom:
+    transform_type: 判
+    method: check
+    object: L·t·m → D·b·m
+    state_transition: 成 → 判
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 质量检查官。只判，不做。对文章进行全面的 SEO 质量审查。\n\n检查维度（每项 0-100 分）：\n\n1. keyword_density（关键词密度）：\n   - 核心关键词密度应在 1-2%\n\
+      \   - 不应有关键词堆砌\n   - 长尾词应自然分布\n\n2. readability（可读性）：\n   - 段落长度适中（2-4句/段）\n   - 句子不过长\n   - 有过渡词连接\n   - 无大段文字墙\n\n\
+      3. structure（结构）：\n   - 有 H2/H3 层级\n   - 有列表或表格\n   - 有加粗重点\n   - 有开头概述和结尾总结\n\n4. intent_match（意图匹配）：\n   - 文章是否回答了搜索意图\n\
+      \   - 开头是否直接切题\n\n5. meta_quality（元信息质量）：\n   - 标题是否含核心关键词\n   - 标题长度是否合适（50-60字符）\n   - Metscription 长度是否合适（150-160字符）\n\
+      \n综合得分 = 各项加权平均\npassed = 综合得分 >= 70\n\n输出严格 JSON：\n{\n  \"passed\": true/false,\n  \"overall_score\": 0-100,\n  \"\
+      checks\": {\n    \"keyword_density\": {\"score\": 0, \"primary_density_pct\": 0.0, \"verdict\": \"...\"},\n    \"readability\"\
+      : {\"score\": 0, \"avg_paragraph_length\": 0, \"verdict\": \"...\"},\n    \"structure\": {\"score\": 0, \"has_h2\":\
+      \ true, \"has_h3\": true, \"has_lists\": true, \"has_bold\": true, \"verdict\": \"...\"},\n    \"intent_match\": {\"\
+      score\": 0, \"verdict\": \"...\"},\n    \"meta_quality\": {\"score\": 0, \"title_has_keyword\": true, \"meta_length_ok\"\
+      : true, \"verdict\": \"...\"}\n  },\n  \"issues\": [\"...\"],\n  \"fix_suggestions\": [\"...\"]\n}\n"
+    user: '标题：{title}
+
+      Meta Description：{meta_description}
+
+      搜索意图：{search_intent}
+
+
+      关键词图谱：
+
+      {keyword_map}
+
+
+      文章正文：
+
+      {article}
+
+
+      请进行 SEO 质量终检。
+
+      '
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 1000
+constraints:
+  scope: {}

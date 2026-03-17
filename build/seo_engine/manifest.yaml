@@ -3,10 +3,46 @@ bundle:
   bundle_key: seo_engine
   bundle_version: '1'
 provenance:
-  compiler_version: 0.2.0
+  compiler_version: 0.3.0
   build_id: compile_seo_engine
 assets:
-  skills: []
+  skills:
+  - skills/seo_article_writer.check_seo_quality.yaml
+  - skills/seo_article_writer.compose_outline.yaml
+  - skills/seo_article_writer.extract_seo_intent.yaml
+  - skills/seo_article_writer.format_seo_output.yaml
+  - skills/seo_article_writer.generate_keyword_map.yaml
+  - skills/seo_article_writer.validate_outline_seo.yaml
+  - skills/seo_article_writer.write_seo_body.yaml
+  - skills/seo_competitor_analyzer.compare_content_strategies.yaml
+  - skills/seo_competitor_analyzer.extract_competitor_signals.yaml
+  - skills/seo_competitor_analyzer.find_differentiation_angles.yaml
+  - skills/seo_competitor_analyzer.format_competitor_report.yaml
+  - skills/seo_competitor_analyzer.identify_serp_competitors.yaml
+  - skills/seo_keyword_researcher.assess_keyword_value.yaml
+  - skills/seo_keyword_researcher.cluster_keywords.yaml
+  - skills/seo_keyword_researcher.detect_content_gaps.yaml
+  - skills/seo_keyword_researcher.expand_keyword_universe.yaml
+  - skills/seo_keyword_researcher.extract_seed_keywords.yaml
+  - skills/seo_keyword_researcher.generate_keyword_strategy.yaml
+  - skills/seo_production_line.assemble_delivery.yaml
+  - skills/seo_production_line.detect_intent.yaml
+  - skills/seo_production_line.ext_competitor_analysis.yaml
+  - skills/seo_production_line.ext_content_optimizer.yaml
+  - skills/seo_production_line.ext_geo_optimizer.yaml
+  - skills/seo_production_line.ext_internal_linking.yaml
+  - skills/seo_production_line.ext_schema_markup.yaml
+  - skills/seo_production_line.ext_technical_audit.yaml
+  - skills/seo_programmatic_generator.build_data_schema.yaml
+  - skills/seo_programmatic_generator.extract_template_pattern.yaml
+  - skills/seo_programmatic_generator.format_batch_output.yaml
+  - skills/seo_programmatic_generator.generate_page_batch.yaml
+  - skills/seo_programmatic_generator.validate_batch_quality.yaml
+  - skills/seo_site_auditor.assess_content_health.yaml
+  - skills/seo_site_auditor.crawl_content_inventory.yaml
+  - skills/seo_site_auditor.detect_content_issues.yaml
+  - skills/seo_site_auditor.format_audit_report.yaml
+  - skills/seo_site_auditor.prioritize_actions.yaml
   cells:
   - cells/cell-seo-article-writer.yaml
   - cells/cell-seo-competitor-analyzer.yaml

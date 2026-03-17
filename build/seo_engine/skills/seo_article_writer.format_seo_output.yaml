@@ -1,0 +1,101 @@
+skill_spec_id: seo_article_writer.format_seo_output
+skill_key: seo_article_writer.format_seo_output
+version: 1
+name: 将文章正文、元信息、SEO 质检报告组装为最终交付包
+skeleton:
+  input:
+    type: object
+    properties:
+      title:
+        type: string
+        description: 文章标题
+      meta_description:
+        type: string
+        description: Meta description
+      body:
+        type: string
+        description: 文章正文（Markdown）
+      word_count:
+        type: number
+        description: 字数
+      keyword_map:
+        type: object
+        description: 关键词图谱
+      quality_report:
+        type: object
+        description: SEO 质检报告
+    required:
+    - title
+    - body
+    - keyword_map
+    - quality_report
+  output:
+    type: object
+    properties:
+      article:
+        type: object
+        description: 完整文章
+        properties:
+          title:
+            type: string
+          meta_description:
+            type: string
+          body:
+            type: string
+          word_count:
+            type: number
+      seo_metadata:
+        type: object
+        description: SEO 元数据
+        properties:
+          primary_keyword:
+            type: string
+          secondary_keywords:
+            type: array
+            items:
+              type: string
+          search_intent:
+            type: string
+          quality_score:
+            type: number
+      delivery_info:
+        type: object
+        description: 交付信息
+        properties:
+          format:
+            type: string
+          forged_by:
+            type: string
+          forged_at:
+            type: string
+          nail_version:
+            type: string
+  atom:
+    transform_type: 变
+    method: format
+    object: L·t·m → L·t·f
+    state_transition: 判 → 外
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: python_func
+  description: '纯数据组装，不需要 LLM。将各步骤产出打包为标准交付格式。
+
+    实际运行时由 nail_runtime 的 python_func 执行器处理。
+
+    '
+  module: null
+  function: null
+  note: '此钉子的实现是确定性的数据组装：
+
+    1. 从 input 中提取各字段
+
+    2. 组装为标准交付包结构
+
+    3. 附加锻造元信息（来源、时间、版本）
+
+    无需 LLM 介入，可由简单函数完成。
+
+    '
+constraints:
+  scope: {}

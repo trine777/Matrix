@@ -1,0 +1,170 @@
+skill_spec_id: seo_site_auditor.prioritize_actions
+skill_key: seo_site_auditor.prioritize_actions
+version: 1
+name: '基于健康评估 + 问题检测，生成优先行动计划。
+
+  按 ICE 框架（Impact × Confidence × Ease）排序。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      page_health:
+        type: array
+      issues:
+        type: array
+      distribution:
+        type: object
+    required:
+    - page_health
+    - issues
+  output:
+    type: object
+    properties:
+      action_plan:
+        type: array
+        items:
+          type: object
+          properties:
+            priority:
+              type: number
+              description: 1 = 最高优先
+            action:
+              type: string
+              enum:
+              - refresh
+              - rewrite
+              - merge
+              - redirect
+              - delete
+              - expand
+              - create_new
+              - add_links
+            target_urls:
+              type: array
+              items:
+                type: string
+            reason:
+              type: string
+            expected_impact:
+              type: string
+              enum:
+              - high
+              - medium
+              - low
+            effort:
+              type: string
+              enum:
+              - low
+              - medium
+              - high
+            ice_score:
+              type: number
+              description: Impact × Confidence × Ease (1-10 each)
+      quick_wins:
+        type: array
+        description: 高影响低成本的速赢项
+        items:
+          type: string
+      strategist_input:
+        type: object
+        description: 供 content_strategist 消费
+        properties:
+          content_gaps:
+            type: array
+            items:
+              type: string
+          refresh_candidates:
+            type: array
+            items:
+              type: string
+          merge_candidates:
+            type: array
+            items:
+              type: object
+      existing_coverage:
+        type: object
+        description: 供 keyword_researcher 消费
+        properties:
+          covered_keywords:
+            type: array
+            items:
+              type: string
+          weak_coverage:
+            type: array
+            items:
+              type: string
+  atom:
+    transform_type: 生
+    method: create
+    object: D·b·m → K·t·m
+    state_transition: 判 → 生
+    bridges:
+    - from: D
+      to: K
+      at: create
+      rule: A5 内容面转换律：D→K 需显式桥接
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是内容行动规划师。将审计发现转化为优先行动计划。
+
+
+      ICE 排序框架：
+
+      - Impact (1-10)：修复后对流量/排名的预期影响
+
+      - Confidence (1-10)：对效果的信心度
+
+      - Ease (1-10)：执行难度（10=最易）
+
+      - ICE 分 = I × C × E
+
+
+      行动类型优先级参考：
+
+      1. 蚕食合并（高影响、中难度）→ 常在前列
+
+      2. 衰减内容刷新（高影响、低难度）→ quick win
+
+      3. 薄内容扩充（中影响、低难度）→ quick win
+
+      4. 孤儿页添加内链（中影响、极低难度）→ quick win
+
+      5. 新内容创建（高影响、高难度）→ 长期项
+
+
+      Quick Win 标准：ICE >= 500 且 effort = low
+
+
+      为下游输出两个接口：
+
+      - strategist_input：内容缺口 + 刷新候选 + 合并候选
+
+      - existing_coverage：已覆盖关键词 + 弱覆盖关键词
+
+
+      输出严格 JSON。
+
+      '
+    user: '健康评估：
+
+      {page_health}
+
+
+      检测到的问题：
+
+      {issues}
+
+
+      请生成优先行动计划。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 3000
+constraints:
+  scope: {}

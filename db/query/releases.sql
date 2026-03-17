@@ -15,10 +15,10 @@ SELECT * FROM releases WHERE release_id = $1;
 
 -- name: UpdateReleaseStatus :one
 UPDATE releases
-SET status = $2, updated_at = now(),
-    activated_at = CASE WHEN $2 = 'active' THEN now() ELSE activated_at END,
-    failure_reason = $3
-WHERE release_id = $1
+SET status = @status, updated_at = now(),
+    activated_at = CASE WHEN @status::release_status = 'active'::release_status THEN now() ELSE activated_at END,
+    failure_reason = @failure_reason
+WHERE release_id = @release_id
 RETURNING *;
 
 -- name: GetActiveRelease :one

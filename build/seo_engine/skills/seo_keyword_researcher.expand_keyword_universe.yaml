@@ -1,0 +1,89 @@
+skill_spec_id: seo_keyword_researcher.expand_keyword_universe
+skill_key: seo_keyword_researcher.expand_keyword_universe
+version: 1
+name: 围绕种子关键词扩展完整的关键词宇宙，包含长尾词、LSI 语义相关词、问题词、相关词
+skeleton:
+  input:
+    type: object
+    properties:
+      seed_keywords:
+        type: array
+        description: 核心种子关键词列表
+        items:
+          type: string
+      language:
+        type: string
+        description: 目标语言
+        default: zh-CN
+      market:
+        type: string
+        description: 目标市场（可选）
+    required:
+    - seed_keywords
+  output:
+    type: object
+    properties:
+      long_tail:
+        type: array
+        description: 长尾关键词（10-20个）
+        items:
+          type: object
+          properties:
+            keyword:
+              type: string
+            parent_seed:
+              type: string
+      lsi:
+        type: array
+        description: LSI 语义相关词（10-15个）
+        items:
+          type: string
+      questions:
+        type: array
+        description: 用户可能搜索的问题形式（5-10个）
+        items:
+          type: string
+      related:
+        type: array
+        description: 相关词/同义词/近义词（5-10个）
+        items:
+          type: string
+      all_keywords:
+        type: array
+        description: 去重后的全部关键词汇总列表
+        items:
+          type: string
+      total_count:
+        type: number
+        description: 关键词总数
+  atom:
+    transform_type: 生
+    method: generate
+    object: K·s·m → K·g·m
+    state_transition: 生 → 构
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 关键词扩展专家。围绕种子关键词构建完整的关键词宇宙。\n\n你需要生成四类关键词：\n1. long_tail：长尾关键词（更具体、竞争更低的变体），10-20个\n   - 每个标注来源种子词（parent_seed）\n\
+      2. lsi：LSI 语义相关词（搜索引擎认为与种子词相关的词），10-15个\n3. questions：用户可能搜索的问题形式（\"如何...\"、\"什么是...\"、\"...怎么样\"），5-10个\n4. related：相关词/同义词/近义词，5-10个\n\
+      \n扩展原则：\n- 长尾词要有真实搜索量潜力，不要生造\n- LSI 词要与种子词有语义关联，不是简单同义词\n- 问题词要反映真实用户搜索习惯\n- 相关词要覆盖领域的不同表达方式\n- all_keywords 是去重后的全部关键词汇总\n\
+      \n目标：总关键词数 ≥ 30 个。\n\n输出严格 JSON：\n{\n  \"long_tail\": [{\"keyword\": \"...\", \"parent_seed\": \"...\"}],\n  \"lsi\"\
+      : [\"...\"],\n  \"questions\": [\"...\"],\n  \"related\": [\"...\"],\n  \"all_keywords\": [\"...\"],\n  \"total_count\"\
+      : N\n}\n"
+    user: '种子关键词：{seed_keywords}
+
+      语言：{language}
+
+      {{#if market}}目标市场：{market}{{/if}}
+
+
+      请扩展关键词宇宙。
+
+      '
+  output_parser: json
+  temperature: 0.5
+  max_tokens: 1200
+constraints:
+  scope: {}

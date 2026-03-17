@@ -1,0 +1,106 @@
+skill_spec_id: seo_article_writer.validate_outline_seo
+skill_key: seo_article_writer.validate_outline_seo
+version: 1
+name: 审查大纲的 SEO 合理性，检查关键词覆盖、结构层级、意图匹配
+skeleton:
+  input:
+    type: object
+    properties:
+      outline:
+        type: object
+        description: 文章大纲（来自 compose_outline）
+      keyword_map:
+        type: object
+        description: 关键词图谱（用于交叉验证覆盖率）
+      search_intent:
+        type: string
+        description: 搜索意图类型
+    required:
+    - outline
+    - keyword_map
+    - search_intent
+  output:
+    type: object
+    properties:
+      passed:
+        type: boolean
+        description: 是否通过验证
+      score:
+        type: number
+        description: 综合得分 0-1
+      checks:
+        type: object
+        properties:
+          keyword_coverage:
+            type: object
+            properties:
+              score:
+                type: number
+              covered:
+                type: array
+                items:
+                  type: string
+              missing:
+                type: array
+                items:
+                  type: string
+          structure_quality:
+            type: object
+            properties:
+              score:
+                type: number
+              issues:
+                type: array
+                items:
+                  type: string
+          intent_alignment:
+            type: object
+            properties:
+              score:
+                type: number
+              reasoning:
+                type: string
+      suggestions:
+        type: array
+        description: 改进建议
+        items:
+          type: string
+  atom:
+    transform_type: 判
+    method: validate
+    object: K·t·m
+    state_transition: 构 → 判
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 大纲审查官。只判，不做。审查大纲是否满足 SEO 最佳实践。\n\n审查维度（每项 0-1 分）：\n\n1. keyword_coverage（关键词覆盖）：\n   - 核心词是否出现在标题中\n\
+      \   - 长尾词是否分配到各章节\n   - LSI 词是否有覆盖\n   - 问题词是否被回答\n   - 列出已覆盖和缺失的关键词\n\n2. structure_quality（结构质量）：\n   - H2/H3 层级是否合理（不超过3层）\n\
+      \   - 章节数量是否适中（5-10个 H2）\n   - 字数分配是否均衡\n   - 是否有开头直答和结尾总结\n\n3. intent_alignment（意图匹配）：\n   - 大纲结构是否匹配搜索意图类型\n   -\
+      \ 开头是否直接回应用户需求\n\n综合得分 = keyword_coverage × 0.4 + structure_quality × 0.3 + intent_alignment × 0.3\npassed = 综合得分 >=\
+      \ 0.7\n\n输出严格 JSON：\n{\n  \"passed\": true/false,\n  \"score\": 0.0-1.0,\n  \"checks\": {\n    \"keyword_coverage\"\
+      : {\"score\": 0.0, \"covered\": [...], \"missing\": [...]},\n    \"structure_quality\": {\"score\": 0.0, \"issues\"\
+      : [...]},\n    \"intent_alignment\": {\"score\": 0.0, \"reasoning\": \"...\"}\n  },\n  \"suggestions\": [\"...\"]\n\
+      }\n"
+    user: '大纲：
+
+      {outline}
+
+
+      关键词图谱：
+
+      {keyword_map}
+
+
+      搜索意图：{search_intent}
+
+
+      请审查此大纲的 SEO 合理性。
+
+      '
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 800
+constraints:
+  scope: {}

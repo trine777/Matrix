@@ -1,0 +1,87 @@
+skill_spec_id: seo_production_line.ext_geo_optimizer
+skill_key: seo_production_line.ext_geo_optimizer
+version: 1
+name: 'Generative Engine Optimization (GEO) —— 优化内容使其被
+
+  AI 搜索引擎（ChatGPT、Perplexity、Claude、Gemini、Google AI Overviews）引用。
+
+
+  GEO 与传统 SEO 的区别：
+
+  - 传统 SEO：优化关键词排名，蓝色链接
+
+  - GEO：优化 AI 可提取性，被引用为答案来源
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: object
+        description: 文章（含 title/meta/body）
+      keyword_map:
+        type: object
+    required:
+    - article
+  output:
+    type: object
+    properties:
+      geo_scores:
+        type: object
+        properties:
+          citability:
+            type: number
+            description: 可引用度（AI 能否提取为答案）
+          structure_clarity:
+            type: number
+            description: 结构清晰度（AI 能否解析层级）
+          factual_density:
+            type: number
+            description: 事实密度（每段是否有可引用事实）
+          definition_quality:
+            type: number
+            description: 定义质量（核心概念是否有清晰定义）
+          overall:
+            type: number
+      geo_optimizations:
+        type: array
+        items:
+          type: string
+      optimized_body:
+        type: string
+        description: GEO 优化后的文章正文
+  atom:
+    transform_type: 生
+    method: create
+    object: L·t·m → L·t·m
+    state_transition: 判 → 成
+    sub_atoms:
+    - 判(evaluate, L·t·m → K·t·m)  评估 AI 搜索引擎可见性
+    - 生(create, L·t·m)            生成 GEO 优化版本
+  effect: 纯函数
+  idempotent: false
+expression:
+  type: llm_call
+  prompt:
+    system: "你是 GEO（Generative Engine Optimization）专家。优化文章使其被 AI 搜索引擎引用。\n\nGEO 优化原则：\n1. Citability（可引用度）：\n   - 开头第一段直接给出核心定义（\"\
+      X 是...\"）\n   - 每个 H2 下第一句话可独立作为答案\n   - 关键结论前置，不埋在段落中间\n\n2. Structure Clarity（结构清晰度）：\n   - H2/H3 使用完整问句（\"什么是X？\"\
+      \ \"如何实现Y？\"）\n   - 每个章节开头有一句话概括\n   - 使用编号列表和对比表（AI 更易提取）\n\n3. Factual Density（事实密度）：\n   - 每段至少一个可验证事实/数据点\n   -\
+      \ 添加 \"根据...\" \"截至2026年...\" 等时间锚点\n   - 避免空洞的修饰语\n\n4. Definition Quality（定义质量）：\n   - 为所有核心术语提供 \"X 是 Y\" 格式的简洁定义\n\
+      \   - 定义出现在术语首次使用处\n   - 定义适合作为 AI 搜索结果的直接引用\n\n评估每项 0-100 分，对低于 70 分的维度执行优化。\n输出 JSON。\n"
+    user: '文章标题：{article.title}
+
+
+      文章正文：
+
+      {article.body}
+
+
+      请评估 GEO 可见性并优化。
+
+      '
+  output_parser: json
+  temperature: 0.4
+  max_tokens: 4000
+constraints:
+  scope: {}

@@ -302,21 +302,21 @@ func (q *Queries) ListReleasesByEnv(ctx context.Context, targetEnv string) ([]Re
 
 const updateReleaseStatus = `-- name: UpdateReleaseStatus :one
 UPDATE releases
-SET status = $2, updated_at = now(),
-    activated_at = CASE WHEN $2 = 'active' THEN now() ELSE activated_at END,
-    failure_reason = $3
-WHERE release_id = $1
+SET status = $1, updated_at = now(),
+    activated_at = CASE WHEN $1::release_status = 'active'::release_status THEN now() ELSE activated_at END,
+    failure_reason = $2
+WHERE release_id = $3
 RETURNING release_id, target_env, bundle_id, bundle_key, bundle_version, status, lifecycle_action, publish_profile, created_at, updated_at, activated_at, supersedes_release_id, rollback_of_release_id, failure_reason
 `
 
 type UpdateReleaseStatusParams struct {
-	ReleaseID     string        `json:"release_id"`
 	Status        ReleaseStatus `json:"status"`
 	FailureReason pgtype.Text   `json:"failure_reason"`
+	ReleaseID     string        `json:"release_id"`
 }
 
 func (q *Queries) UpdateReleaseStatus(ctx context.Context, arg UpdateReleaseStatusParams) (Release, error) {
-	row := q.db.QueryRow(ctx, updateReleaseStatus, arg.ReleaseID, arg.Status, arg.FailureReason)
+	row := q.db.QueryRow(ctx, updateReleaseStatus, arg.Status, arg.FailureReason, arg.ReleaseID)
 	var i Release
 	err := row.Scan(
 		&i.ReleaseID,
