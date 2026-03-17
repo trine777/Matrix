@@ -1,0 +1,115 @@
+skill_spec_id: seo_production_line.ext_competitor_analysis
+skill_key: seo_production_line.ext_competitor_analysis
+version: 1
+name: '分析目标关键词的 SERP 竞品，提取：
+
+  - 竞品文章结构（标题层级、段落分布、内容类型）
+
+  - 竞品关键词覆盖（vs 我方策略的差异）
+
+  - 内容缺口与差异化机会
+
+  - 建议注入写作上下文
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      keyword_strategy:
+        type: object
+        description: keyword_researcher 器官钉输出
+      topic:
+        type: string
+      language:
+        type: string
+    required:
+    - keyword_strategy
+    - topic
+  output:
+    type: object
+    properties:
+      top_competitors:
+        type: array
+        description: SERP 前 5-10 竞品分析
+        items:
+          type: object
+          properties:
+            title:
+              type: string
+            estimated_word_count:
+              type: number
+            heading_structure:
+              type: array
+            content_type:
+              type: string
+            keyword_coverage:
+              type: array
+      content_gaps:
+        type: array
+        description: 竞品未覆盖的内容缺口
+        items:
+          type: string
+      differentiation_angles:
+        type: array
+        description: 差异化角度建议
+        items:
+          type: string
+      writer_context:
+        type: string
+        description: 注入写作器官钉的竞品上下文摘要
+  atom:
+    transform_type: 构
+    method: extract
+    object: L·s·m → K·t·m
+    state_transition: 生 → 构
+    sub_atoms:
+    - 保(query, D·b·p)        模拟 SERP 查询（当前为 LLM 推演）
+    - 构(extract, L·s·m → K·t·m) 提取竞品内容结构/词频/覆盖
+    - 判(compare, K·t·m)      对比竞品 vs 我方关键词策略
+    - 生(create, K·t·m)       生成差异化洞察报告
+  effect: 纯函数（当前为 LLM 推演，未来接入 SERP API 后有副作用）
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是 SEO 竞品分析专家。基于给定的关键词策略，推演 SERP 前 10 名竞品的内容特征。
+
+
+      分析维度：
+
+      1. 竞品文章结构：估算字数、标题层级、内容类型（教程/列表/对比/案例）
+
+      2. 关键词覆盖：竞品可能覆盖的主词/长尾/LSI vs 我方策略差异
+
+      3. 内容缺口：竞品普遍缺失的角度
+
+      4. 差异化建议：我方文章如何超越竞品的具体策略
+
+
+      注意：当前基于 LLM 知识推演，非实时 SERP 数据。
+
+      输出中标注 [推演] 表示非实时数据。
+
+
+      输出严格 JSON。
+
+      '
+    user: '主题：{topic}
+
+      语言：{language}
+
+
+      关键词策略：
+
+      {keyword_strategy}
+
+
+      请分析 SERP 竞品并给出差异化建议。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 1500
+constraints:
+  scope: {}

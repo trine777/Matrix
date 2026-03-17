@@ -1,0 +1,150 @@
+skill_spec_id: seo_competitor_analyzer.find_differentiation_angles
+skill_key: seo_competitor_analyzer.find_differentiation_angles
+version: 1
+name: '基于竞品缺口分析，生成具体的差异化角度和可执行建议。
+
+  输出可直接注入 article_writer 的 writer_context。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      content_gaps:
+        type: array
+      strategy_patterns:
+        type: array
+      weakness_map:
+        type: object
+      target_keywords:
+        type: array
+    required:
+    - content_gaps
+  output:
+    type: object
+    properties:
+      differentiation_angles:
+        type: array
+        items:
+          type: object
+          properties:
+            angle:
+              type: string
+              description: 差异化角度名称
+            description:
+              type: string
+            implementation:
+              type: string
+              description: 如何在内容中体现
+            expected_impact:
+              type: string
+              enum:
+              - high
+              - medium
+              - low
+            example:
+              type: string
+      writer_context:
+        type: object
+        description: 可直传给 seo_article_writer 的上下文
+        properties:
+          must_include:
+            type: array
+            description: 文章必须包含的差异化元素
+            items:
+              type: string
+          must_avoid:
+            type: array
+            description: 竞品都在做但效果差的模式
+            items:
+              type: string
+          unique_value_props:
+            type: array
+            items:
+              type: string
+      content_hooks:
+        type: array
+        description: 吸引点/钩子（标题/开头可用）
+        items:
+          type: string
+  atom:
+    transform_type: 生
+    method: create
+    object: D·b·m → K·t·m
+    state_transition: 判 → 生
+    bridges:
+    - from: D
+      to: K
+      at: create
+      rule: A5 内容面转换律：D→K 需显式桥接
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是内容差异化策略师。基于竞品缺口，生成可执行的差异化角度。
+
+
+      差异化维度：
+
+      1. 信息差异化：独家数据/第一手经验/最新研究
+
+      2. 格式差异化：可视化/互动工具/视频/模板
+
+      3. 深度差异化：更详尽的步骤/更多案例/专家访谈
+
+      4. 视角差异化：反常识观点/行业内部视角/跨领域类比
+
+      5. 时效差异化：最新数据/2026趋势/实时更新
+
+      6. E-E-A-T 差异化：专家背书/实际经验证据/信任信号
+
+
+      每个角度需提供：
+
+      - 具体的实施方法（不是空泛建议）
+
+      - 预期影响评估
+
+      - 示例（标题/段落格式）
+
+
+      输出 writer_context 时确保可被文章写作钉直接消费：
+
+      - must_include：3-5 个必须融入的差异化元素
+
+      - must_avoid：竞品都在做但没效果的套路
+
+      - unique_value_props：独特价值主张
+
+
+      输出严格 JSON。
+
+      '
+    user: '内容缺口：
+
+      {content_gaps}
+
+
+      竞品策略模式：
+
+      {strategy_patterns}
+
+
+      {{#if weakness_map}}
+
+      竞品弱点：
+
+      {weakness_map}
+
+      {{/if}}
+
+
+      请生成差异化角度。
+
+      '
+  output_parser: json
+  temperature: 0.5
+  max_tokens: 3000
+constraints:
+  scope: {}

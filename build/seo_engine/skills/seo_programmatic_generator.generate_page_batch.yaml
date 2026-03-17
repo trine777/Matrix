@@ -1,0 +1,124 @@
+skill_spec_id: seo_programmatic_generator.generate_page_batch
+skill_key: seo_programmatic_generator.generate_page_batch
+version: 1
+name: '基于模板 + 数据表，批量生成 N 个页面。
+
+  每页包含唯一的 LLM 生成内容（非纯模板替换）。
+
+  单次调用生成 1-5 页，大批量需循环调用。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      template:
+        type: object
+      data_table:
+        type: array
+        description: 本批次的数据行（1-5 行）
+        items:
+          type: object
+      schema_template:
+        type: object
+      batch_index:
+        type: number
+        description: 当前批次序号
+    required:
+    - template
+    - data_table
+  output:
+    type: object
+    properties:
+      pages:
+        type: array
+        items:
+          type: object
+          properties:
+            page_id:
+              type: string
+            title:
+              type: string
+            meta_description:
+              type: string
+            h1:
+              type: string
+            url:
+              type: string
+            body:
+              type: string
+              description: Markdown 格式正文
+            schema_json_ld:
+              type: string
+            word_count:
+              type: number
+            target_keyword:
+              type: string
+            internal_links:
+              type: array
+              items:
+                type: object
+                properties:
+                  anchor:
+                    type: string
+                  target_page_id:
+                    type: string
+      batch_stats:
+        type: object
+        properties:
+          pages_generated:
+            type: number
+          avg_word_count:
+            type: number
+          unique_content_ratio:
+            type: number
+  atom:
+    transform_type: 生
+    method: generate
+    object: C·t·m + K·t·m → L·t·m[]
+    state_transition: 生 → 生
+    bridges:
+    - from: C
+      to: L
+      at: generate
+      rule: A5 内容面转换律：C→L 需显式桥接
+  effect: 纯函数
+  idempotent: false
+expression:
+  type: llm_call
+  prompt:
+    system: "你是程序化 SEO 内容生成专家。按模板 + 数据批量生成 SEO 页面。\n\n生成规则（Critical）：\n1. 唯一性第一：\n   - 每页至少 200 字完全唯一的 LLM 原创内容\n   - 不能只替换变量名——段落需要语境化改写\n\
+      \   - 每页的开头段落必须不同\n\n2. SEO 优化：\n   - Title: 含目标关键词，<60 字符\n   - Meta Description: 含目标关键词，120-160 字符，含 CTA\n   - H1:\
+      \ 与 Title 略不同但含核心关键词\n   - 正文：关键词自然出现 3-5 次\n   - URL: slug 化，简短，含关键词\n\n3. 内容质量：\n   - 每页 800-2000 字（视页面类型）\n   - 结构清晰：H2/H3\
+      \ 层级分明\n   - 包含至少 1 个列表或表格\n   - 结尾有 CTA\n\n4. 内链策略：\n   - 每页 2-4 个内链到同类页面\n   - 锚文本自然，含相关关键词\n   - 避免同一锚文本链接到不同页面\n\
+      \n5. Schema.org：\n   - 用模板填充变量生成 JSON-LD\n   - 确保数据与页面内容一致\n\n输出 JSON 数组，每个元素是一个完整页面。\n"
+    user: '模板骨架：
+
+      {template}
+
+
+      数据行：
+
+      {data_table}
+
+
+      {{#if schema_template}}
+
+      Schema 模板：
+
+      {schema_template}
+
+      {{/if}}
+
+
+      批次序号：{batch_index}
+
+
+      请按模板生成页面。每页确保内容唯一。
+
+      '
+  output_parser: json
+  temperature: 0.6
+  max_tokens: 8000
+constraints:
+  scope: {}

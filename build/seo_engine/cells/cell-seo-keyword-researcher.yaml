@@ -7,9 +7,15 @@ input_schema:
   type: object
 output_schema:
   type: object
-skill_refs: []
+skill_refs:
+- seo_keyword_researcher.extract_seed_keywords
+- seo_keyword_researcher.expand_keyword_universe
+- seo_keyword_researcher.cluster_keywords
+- seo_keyword_researcher.assess_keyword_value
+- seo_keyword_researcher.detect_content_gaps
+- seo_keyword_researcher.generate_keyword_strategy
 plan:
-  compile_mode: temporary_workshop_bridge
+  compile_mode: skill_linked
   source_family: seo_keyword_researcher
   source_dir: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine/seo_keyword_researcher
   role: trunk_organ

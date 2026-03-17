@@ -1,0 +1,98 @@
+skill_spec_id: seo_article_writer.compose_outline
+skill_key: seo_article_writer.compose_outline
+version: 1
+name: 将关键词图谱组织为 SEO 友好的文章大纲，含标题层级、关键词分配、预估字数
+skeleton:
+  input:
+    type: object
+    properties:
+      keyword_map:
+        type: object
+        description: 关键词语义图谱（来自 generate_keyword_map）
+      search_intent:
+        type: string
+        description: 搜索意图类型
+      content_angle:
+        type: string
+        description: 内容切入角度
+      target_word_count:
+        type: number
+        description: 目标总字数
+        default: 2000
+    required:
+    - keyword_map
+    - search_intent
+  output:
+    type: object
+    properties:
+      title:
+        type: string
+        description: SEO 优化的文章标题（含核心关键词）
+      meta_description:
+        type: string
+        description: Meta description（150-160字符）
+      sections:
+        type: array
+        description: 文章章节列表
+        items:
+          type: object
+          properties:
+            heading:
+              type: string
+              description: 章节标题（H2/H3）
+            level:
+              type: number
+              description: 标题层级（2或3）
+            target_keywords:
+              type: array
+              description: 本节应覆盖的关键词
+              items:
+                type: string
+            estimated_words:
+              type: number
+              description: 预估字数
+            content_brief:
+              type: string
+              description: 本节内容要点提示
+      internal_link_suggestions:
+        type: array
+        description: 建议的内链锚文本
+        items:
+          type: string
+  atom:
+    transform_type: 构
+    method: compose
+    object: K·g·m → K·t·m
+    state_transition: 构 → 构
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 内容架构师。将关键词图谱转化为结构化的文章大纲。\n\n大纲原则：\n1. 标题（H1）必须包含核心关键词，吸引点击\n2. H2 章节覆盖主要语义聚类，每个 H2 分配 1-2 个长尾词\n3. H3\
+      \ 子章节回答用户问题（来自 questions 列表）\n4. 关键词自然分配，不堆砌\n5. 开头章节直接回答搜索意图（featured snippet 友好）\n6. 结尾章节引导行动或总结\n\n结构模式（按搜索意图调整）：\n\
+      - informational：定义 → 详解 → 方法 → 常见问题 → 总结\n- commercial：概述 → 对比 → 优劣 → 推荐 → 结论\n- transactional：价值主张 → 特性 → 使用方法 → 案例\
+      \ → 行动号召\n- navigational：直接信息 → 详细指南 → 相关资源\n\n输出严格 JSON：\n{\n  \"title\": \"...\",\n  \"meta_description\": \"...\"\
+      ,\n  \"sections\": [\n    {\n      \"heading\": \"...\",\n      \"level\": 2,\n      \"target_keywords\": [\"...\"],\n\
+      \      \"estimated_words\": 300,\n      \"content_brief\": \"...\"\n    }\n  ],\n  \"internal_link_suggestions\": [\"\
+      ...\"]\n}\n"
+    user: '关键词图谱：
+
+      {keyword_map}
+
+
+      搜索意图：{search_intent}
+
+      内容角度：{content_angle}
+
+      目标字数：{target_word_count}
+
+
+      请生成 SEO 优化的文章大纲。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 1200
+constraints:
+  scope: {}

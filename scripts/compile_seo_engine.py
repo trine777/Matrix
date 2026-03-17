@@ -78,7 +78,67 @@ def family_name(source_dir: Path, fallback: str) -> str:
     return fallback
 
 
-def build_cell(item: dict, source_root: Path) -> dict:
+# ---------------------------------------------------------------------------
+# Skill compilation: read action nails from 灵钉冶坊, convert to Matrix format
+# ---------------------------------------------------------------------------
+
+def compile_skills_for_family(source_dir: Path, family_id: str) -> tuple[list[dict], list[str]]:
+    """Read action nails from a family directory and return (skill_dicts, skill_ref_ids)."""
+    family_map_path = source_dir / "family_map.yaml"
+    if not family_map_path.exists():
+        return [], []
+
+    family_data = load_yaml(family_map_path) or {}
+    family = family_data.get("family") or {}
+    member_nails = family.get("member_nails") or {}
+    action_nail_ids = member_nails.get("action_nails") or []
+    if not action_nail_ids:
+        return [], []
+
+    primary_version = (family.get("versioning") or {}).get("primary_version", "S0.1-E0-A0-L1")
+    versions_dir = source_dir / "versions"
+
+    skills = []
+    skill_refs = []
+
+    for nail_id in action_nail_ids:
+        nail_file = versions_dir / f"{nail_id}.{primary_version}.yaml"
+        if not nail_file.exists():
+            continue
+
+        nail_data = load_yaml(nail_file) or {}
+        nail = nail_data.get("nail") or {}
+
+        skill_spec_id = f"{family_id}.{nail_id}"
+        signature = nail.get("signature") or {}
+        implementation = nail.get("implementation") or {}
+        atom = nail.get("atom") or {}
+        scope = nail.get("scope") or {}
+
+        skill = {
+            "skill_spec_id": skill_spec_id,
+            "skill_key": f"{family_id}.{nail_id}",
+            "version": 1,
+            "name": signature.get("description", slug_to_title(nail_id)),
+            "skeleton": {
+                "input": signature.get("input", {}),
+                "output": signature.get("output", {}),
+                "atom": atom,
+                "effect": signature.get("effect"),
+                "idempotent": signature.get("idempotent"),
+            },
+            "expression": implementation,
+            "constraints": {
+                "scope": scope,
+            },
+        }
+        skills.append(skill)
+        skill_refs.append(skill_spec_id)
+
+    return skills, skill_refs
+
+
+def build_cell(item: dict, source_root: Path, skill_refs: list[str]) -> dict:
     source_name = item.get("source") or item.get("source_family") or item["id"]
     source_dir = source_root / source_name
     readable_name = family_name(source_dir, slug_to_title(item["id"]))
@@ -101,9 +161,9 @@ def build_cell(item: dict, source_root: Path) -> dict:
         "goal": item.get("role", "compiled capability"),
         "input_schema": {"type": "object"},
         "output_schema": {"type": "object"},
-        "skill_refs": [],
+        "skill_refs": skill_refs,
         "plan": {
-            "compile_mode": "temporary_workshop_bridge",
+            "compile_mode": "skill_linked",
             "source_family": source_name,
             "source_dir": str(source_dir),
             "role": item.get("role"),
@@ -170,11 +230,16 @@ def main() -> None:
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    skills_dir = out_dir / "skills"
     cells_dir = out_dir / "cells"
     nodes_dir = out_dir / "nodes"
     workflows_dir = out_dir / "workflows"
     room_dir = out_dir / "room"
     sources_dir = out_dir / "sources"
+
+    # --- Phase 1: Compile skills from all families ---
+    # Map: family source_name -> (skills, skill_refs)
+    family_skills: dict[str, tuple[list[dict], list[str]]] = {}
 
     cell_items = []
     cell_items.extend(inventory.get("trunk_organs", []))
@@ -189,15 +254,33 @@ def main() -> None:
         }
     )
 
+    all_skills = []
+    for item in cell_items:
+        source_name = item.get("source") or item.get("source_family") or item["id"]
+        if source_name in family_skills:
+            continue
+        source_dir = source_root / source_name
+        skills, refs = compile_skills_for_family(source_dir, source_name)
+        family_skills[source_name] = (skills, refs)
+        all_skills.extend(skills)
+
+    # Write skill files
+    for skill in all_skills:
+        dump_yaml(skills_dir / f"{skill['skill_spec_id']}.yaml", skill)
+
+    # --- Phase 2: Build cells with skill_refs ---
     seen_cells = set()
     for item in cell_items:
         cell_id = item["target_cell"]
         if cell_id in seen_cells:
             continue
         seen_cells.add(cell_id)
-        cell = build_cell(item, source_root)
+        source_name = item.get("source") or item.get("source_family") or item["id"]
+        _, refs = family_skills.get(source_name, ([], []))
+        cell = build_cell(item, source_root, refs)
         dump_yaml(cells_dir / f"{cell_id}.yaml", cell)
 
+    # --- Phase 3: Build nodes ---
     node_to_cell = {}
     for section in ("trunk_organs", "core_organs"):
         for item in inventory.get(section, []):
@@ -211,15 +294,18 @@ def main() -> None:
     for node_id, (cell_id, role) in node_to_cell.items():
         dump_yaml(nodes_dir / f"{node_id}.yaml", build_node(node_id, cell_id, role))
 
+    # --- Phase 4: Build workflows ---
     for path in room_draft["workflow_paths"]:
         workflow_id = path["workflow_template_id"]
         workflow = build_workflow(workflow_id, path["path_id"])
         dump_yaml(workflows_dir / f"{workflow_id}.yaml", workflow)
 
+    # --- Phase 5: Room + sources ---
     dump_yaml(room_dir / f"{room_draft['room_definition_id']}.yaml", room_draft)
     dump_yaml(sources_dir / INVENTORY_PATH.name, inventory)
     dump_yaml(sources_dir / ROOM_DRAFT_PATH.name, room_draft)
 
+    # --- Phase 6: Manifest ---
     manifest = {
         "bundle": {
             "bundle_id": "seo-engine-bundle-v1",
@@ -227,11 +313,11 @@ def main() -> None:
             "bundle_version": "1",
         },
         "provenance": {
-            "compiler_version": "0.2.0",
+            "compiler_version": "0.3.0",
             "build_id": "compile_seo_engine",
         },
         "assets": {
-            "skills": [],
+            "skills": sorted([f"skills/{p.name}" for p in skills_dir.glob("*.yaml")]) if skills_dir.exists() else [],
             "cells": sorted([f"cells/{p.name}" for p in cells_dir.glob("*.yaml")]),
             "nodes": sorted([f"nodes/{p.name}" for p in nodes_dir.glob("*.yaml")]),
             "workflows": sorted([f"workflows/{p.name}" for p in workflows_dir.glob("*.yaml")]),
@@ -248,6 +334,7 @@ def main() -> None:
     dump_yaml(out_dir / "manifest.yaml", manifest)
 
     print(f"compiled seo_engine draft package -> {out_dir}")
+    print(f"skills: {len(all_skills)}")
     print(f"cells: {len(list(cells_dir.glob('*.yaml')))}")
     print(f"nodes: {len(list(nodes_dir.glob('*.yaml')))}")
     print(f"workflows: {len(list(workflows_dir.glob('*.yaml')))}")

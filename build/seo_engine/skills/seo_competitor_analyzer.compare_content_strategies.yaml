@@ -1,0 +1,148 @@
+skill_spec_id: seo_competitor_analyzer.compare_content_strategies
+skill_key: seo_competitor_analyzer.compare_content_strategies
+version: 1
+name: '横向对比多个竞品的内容策略模式。
+
+  检测内容缺口（竞品覆盖而我方未覆盖的话题）。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      competitor_signals:
+        type: array
+        description: extract_competitor_signals 的输出
+      target_keywords:
+        type: array
+    required:
+    - competitor_signals
+  output:
+    type: object
+    properties:
+      strategy_patterns:
+        type: array
+        description: 竞品间共同的策略模式
+        items:
+          type: object
+          properties:
+            pattern:
+              type: string
+            prevalence:
+              type: string
+              description: 多少竞品在用
+            effectiveness:
+              type: string
+              enum:
+              - proven
+              - likely
+              - unproven
+      content_gaps:
+        type: array
+        description: 竞品普遍缺失的内容机会
+        items:
+          type: object
+          properties:
+            gap:
+              type: string
+            opportunity_size:
+              type: string
+              enum:
+              - large
+              - medium
+              - small
+            difficulty:
+              type: string
+              enum:
+              - low
+              - medium
+              - high
+      competitive_matrix:
+        type: object
+        description: 竞品对比矩阵（维度 × 竞品）
+        properties:
+          dimensions:
+            type: array
+            items:
+              type: string
+          scores:
+            type: object
+      weakness_map:
+        type: object
+        description: 每个竞品的弱点
+      overall_verdict:
+        type: string
+  atom:
+    transform_type: 判
+    method: compare
+    object: K·t·m → D·b·m
+    state_transition: 构 → 判
+    bridges:
+    - from: K
+      to: D
+      at: compare
+      rule: A5 内容面转换律：K→D 需显式桥接
+  effect: 纯函数，只判不做
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是竞品策略对比分析师。横向对比多个竞品的 SEO 策略。
+
+
+      对比维度：
+
+      1. 内容深度：字数、专业度、原创度
+
+      2. 内容广度：话题覆盖面、长尾覆盖
+
+      3. 结构优化：标题层级、内链密度、多媒体
+
+      4. 技术 SEO：Schema、Core Web Vitals、移动端
+
+      5. 权威积累：域名权重、反链质量
+
+
+      对比方法：
+
+      - 对每个维度，给每个竞品打分（1-10）
+
+      - 识别共同模式（>50% 竞品采用的策略）
+
+      - 识别差异化机会（<20% 竞品覆盖的角度）
+
+
+      缺口分析：
+
+      - 话题缺口：竞品都没覆盖的子话题
+
+      - 格式缺口：视频/工具/模板/数据可视化
+
+      - 视角缺口：第一手经验/案例研究/数据分析
+
+      - 时效缺口：信息过期的领域
+
+
+      输出严格 JSON。
+
+      '
+    user: '竞品 SEO 信号：
+
+      {competitor_signals}
+
+
+      {{#if target_keywords}}
+
+      目标关键词：{target_keywords}
+
+      {{/if}}
+
+
+      请横向对比并找出内容缺口。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 3000
+constraints:
+  scope: {}

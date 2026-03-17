@@ -1394,6 +1394,19 @@ func (s *PluginService) buildContract(
 		artRev = art.ArtifactRevision
 	}
 
+	// Get upstream artifacts: content from the previous node in the workflow.
+	var upstreamArtifacts json.RawMessage
+	if currentStep.Position > 0 {
+		for _, st := range steps {
+			if st.Position == currentStep.Position-1 {
+				if prevArt, _ := s.store.GetLatestArtifact(ctx, instanceID, st.NodeTemplateID); prevArt != nil {
+					upstreamArtifacts = prevArt.Content
+				}
+				break
+			}
+		}
+	}
+
 	return &TaskContract{
 		TaskID:           taskID,
 		InstanceID:       instanceID,
@@ -1416,7 +1429,8 @@ func (s *PluginService) buildContract(
 			QualityChecks:  cell.QualityChecks,
 		},
 		Input: TaskContractInput{
-			TaskInput: taskInput,
+			TaskInput:         taskInput,
+			UpstreamArtifacts: upstreamArtifacts,
 		},
 		Constraints: TaskContractConstr{
 			OutputRequiredFields: node.OutputRequiredFields,

@@ -1,0 +1,112 @@
+skill_spec_id: seo_production_line.ext_internal_linking
+skill_key: seo_production_line.ext_internal_linking
+version: 1
+name: '基于站点上下文（已有页面列表/站点地图），在文章中策略性插入内部链接。
+
+  需要 site_context 才能挂载。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: object
+      site_context:
+        type: object
+        description: 必须包含 existing_pages 或 sitemap_url
+    required:
+    - article
+    - site_context
+  output:
+    type: object
+    properties:
+      links_inserted:
+        type: array
+        items:
+          type: object
+          properties:
+            anchor_text:
+              type: string
+            target_url:
+              type: string
+            position:
+              type: string
+              description: 插入位置描述
+            relevance:
+              type: string
+      optimized_body:
+        type: string
+        description: 注入内链后的文章正文
+      topic_cluster_map:
+        type: object
+        description: 本文在 topic cluster 中的位置
+  atom:
+    transform_type: 变
+    method: transform
+    object: L·t·m → L·t·m
+    state_transition: 判 → 成
+    sub_atoms:
+    - 构(extract, L·t·m → K·g·m) 提取文章主题实体，构建主题图
+    - 判(match, K·g·m)           匹配站点已有页面（topic cluster 关联）
+    - 变(transform, L·t·m)       在正文合适位置注入内链
+  effect: 纯函数
+  idempotent: false
+expression:
+  type: llm_call
+  prompt:
+    system: '你是内链策略专家。在 SEO 文章中策略性插入内部链接。
+
+
+      内链原则：
+
+      1. 每篇文章 3-8 个内链，不要过多
+
+      2. 锚文本自然，不生硬插入
+
+      3. 链接出现在上下文相关的位置
+
+      4. 优先链接到 topic cluster 的支柱页（pillar page）
+
+      5. 用描述性锚文本，避免"点击这里"
+
+      6. 在正文前 1/3 处插入最重要的内链
+
+      7. 不在同一段落插入多个内链
+
+
+      操作：
+
+      1. 从文章中提取核心主题实体
+
+      2. 与站点已有页面匹配
+
+      3. 在正文中找到最自然的插入点
+
+      4. 生成带内链的 Markdown 正文
+
+
+      输出 JSON，含 links_inserted + optimized_body。
+
+      '
+    user: '文章标题：{article.title}
+
+
+      站点已有页面：
+
+      {site_context.existing_pages}
+
+
+      文章正文：
+
+      {article.body}
+
+
+      请插入内链。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 4000
+constraints:
+  scope: {}

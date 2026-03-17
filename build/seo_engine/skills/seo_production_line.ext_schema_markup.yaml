@@ -1,0 +1,89 @@
+skill_spec_id: seo_production_line.ext_schema_markup
+skill_key: seo_production_line.ext_schema_markup
+version: 1
+name: '从文章内容提取结构化信息，生成 Schema.org JSON-LD 标注。
+
+  支持类型：Article, FAQ, HowTo, BreadcrumbList, WebPage。
+
+  自动检测文章中的 Q&A 和步骤式内容。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: object
+      search_intent:
+        type: string
+    required:
+    - article
+  output:
+    type: object
+    properties:
+      schema_types:
+        type: array
+        description: 生成的 Schema 类型列表
+        items:
+          type: string
+      json_ld:
+        type: string
+        description: 完整的 JSON-LD 代码（可直接嵌入 HTML <script>）
+      faq_items:
+        type: array
+        description: 提取的 FAQ 条目（若有）
+        items:
+          type: object
+          properties:
+            question:
+              type: string
+            answer:
+              type: string
+      validation_notes:
+        type: array
+        description: Schema 验证注意事项
+        items:
+          type: string
+  atom:
+    transform_type: 生
+    method: create
+    object: K·t·m → C·t·m
+    state_transition: 构 → 成
+    sub_atoms:
+    - 构(extract, L·t·m → K·t·m)  提取文章中的结构化信息（FAQ/步骤/实体）
+    - 生(create, K·t·m → C·t·m)   生成 Schema.org JSON-LD 代码
+    bridges:
+    - from: K
+      to: C
+      at: create
+      rule: A5 内容面转换律：K→C 需显式桥接
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是 Schema.org 结构化数据专家。从 SEO 文章生成 JSON-LD 标注。\n\n自动检测并生成：\n1. Article Schema（必选）：\n   - @type: Article\n   - headline,\
+      \ description, author, datePublished, image(占位)\n\n2. FAQ Schema（若文章含问答格式内容）：\n   - 检测 H2/H3 中的问句 → 提取 question + answer\n\
+      \   - 答案取该 heading 下的第一段\n\n3. HowTo Schema（若文章含步骤式内容）：\n   - 检测\"步骤 1/2/3\"或有序列表 → 提取 step + text\n\n4. BreadcrumbList（始终生成）：\n\
+      \   - 首页 > 分类 > 当前文章\n\n输出规则：\n- JSON-LD 格式，可直接放入 <script type=\"application/ld+json\">\n- 多个 Schema 用 @graph 数组包裹\n\
+      - 标注占位字段为 [REPLACE: 说明]\n\n输出 JSON，含 schema_types + json_ld + faq_items。\n"
+    user: '文章标题：{article.title}
+
+      Meta Description：{article.meta_description}
+
+      搜索意图：{search_intent}
+
+
+      文章正文：
+
+      {article.body}
+
+
+      请生成 Schema.org JSON-LD。
+
+      '
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 2000
+constraints:
+  scope: {}

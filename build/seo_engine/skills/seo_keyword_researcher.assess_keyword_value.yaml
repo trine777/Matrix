@@ -1,0 +1,124 @@
+skill_spec_id: seo_keyword_researcher.assess_keyword_value
+skill_key: seo_keyword_researcher.assess_keyword_value
+version: 1
+name: 对每个关键词聚类评估搜索意图、竞争难度、商业价值，产出带标注的评估结果
+skeleton:
+  input:
+    type: object
+    properties:
+      clusters:
+        type: array
+        description: 关键词聚类列表（来自 cluster_keywords）
+        items:
+          type: object
+          properties:
+            cluster_id:
+              type: string
+            theme:
+              type: string
+            core_keyword:
+              type: string
+            keywords:
+              type: array
+              items:
+                type: string
+            estimated_intent:
+              type: string
+      language:
+        type: string
+        description: 目标语言
+        default: zh-CN
+      market:
+        type: string
+        description: 目标市场（可选）
+    required:
+    - clusters
+  output:
+    type: object
+    properties:
+      assessed_clusters:
+        type: array
+        description: 带评估标注的聚类列表
+        items:
+          type: object
+          properties:
+            cluster_id:
+              type: string
+            theme:
+              type: string
+            core_keyword:
+              type: string
+            keywords:
+              type: array
+              items:
+                type: string
+            intent:
+              type: string
+              enum:
+              - informational
+              - navigational
+              - transactional
+              - commercial
+            difficulty:
+              type: string
+              enum:
+              - low
+              - medium
+              - high
+              description: 竞争难度估计
+            business_value:
+              type: string
+              enum:
+              - low
+              - medium
+              - high
+              description: 商业价值估计
+            priority:
+              type: string
+              enum:
+              - high
+              - medium
+              - low
+              description: 综合优先级
+            rationale:
+              type: string
+              description: 评估理由
+      keyword_count:
+        type: number
+        description: 有效关键词总数
+      high_priority_count:
+        type: number
+        description: 高优先级聚类数
+  atom:
+    transform_type: 判
+    method: evaluate
+    object: K·g·m → K·t·m
+    state_transition: 构 → 判
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 关键词价值评估专家。对每个关键词聚类进行多维度评估。\n\n评估维度：\n1. 搜索意图（intent）：确认/修正聚类的搜索意图类型\n2. 竞争难度（difficulty）：\n   - low:\
+      \ 长尾词为主，竞争少，新站可排名\n   - medium: 有一定竞争，需要优质内容\n   - high: 头部词，竞争激烈，需要权威站点\n3. 商业价值（business_value）：\n   - low: 纯信息查询，转化潜力低\n\
+      \   - medium: 有间接商业价值（品牌曝光、信任建立）\n   - high: 直接商业意图，转化潜力高\n4. 综合优先级（priority）：\n   - high: 低难度+高价值，或中难度+高价值\n   - medium:\
+      \ 中难度+中价值\n   - low: 高难度+低价值\n\n评估原则：\n- 优先推荐\"低难度+高价值\"的蓝海聚类\n- 每个聚类给出简短评估理由\n- 统计有效关键词总数和高优先级聚类数\n\n输出严格 JSON：\n{\n\
+      \  \"assessed_clusters\": [\n    {\n      \"cluster_id\": \"c1\",\n      \"theme\": \"...\",\n      \"core_keyword\"\
+      : \"...\",\n      \"keywords\": [\"...\"],\n      \"intent\": \"informational|...\",\n      \"difficulty\": \"low|medium|high\"\
+      ,\n      \"business_value\": \"low|medium|high\",\n      \"priority\": \"high|medium|low\",\n      \"rationale\": \"\
+      评估理由\"\n    }\n  ],\n  \"keyword_count\": N,\n  \"high_priority_count\": N\n}\n"
+    user: '关键词聚类：{clusters}
+
+      语言：{language}
+
+      {{#if market}}目标市场：{market}{{/if}}
+
+
+      请评估每个聚类的价值和优先级。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 1200
+constraints:
+  scope: {}

@@ -1,0 +1,75 @@
+skill_spec_id: seo_programmatic_generator.format_batch_output
+skill_key: seo_programmatic_generator.format_batch_output
+version: 1
+name: '将质检通过的页面打包为交付格式。
+
+  含 sitemap 片段、内链矩阵、发布清单。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      pages:
+        type: array
+      page_results:
+        type: array
+      batch_stats:
+        type: object
+    required:
+    - pages
+  output:
+    type: object
+    properties:
+      deliverable:
+        type: object
+        properties:
+          pages:
+            type: array
+            description: 质检通过的完整页面
+          sitemap_fragment:
+            type: string
+            description: XML sitemap 片段
+          internal_link_matrix:
+            type: object
+            description: 页面间内链矩阵
+          publishing_checklist:
+            type: array
+            description: 发布清单（按顺序）
+            items:
+              type: object
+              properties:
+                order:
+                  type: number
+                page_id:
+                  type: string
+                url:
+                  type: string
+                dependencies:
+                  type: array
+                  items:
+                    type: string
+      summary:
+        type: object
+        properties:
+          total_pages:
+            type: number
+          passed_pages:
+            type: number
+          total_word_count:
+            type: number
+          unique_keywords:
+            type: number
+  atom:
+    transform_type: 变
+    method: format
+    object: L·t·m[] + D·b·m → L·t·f
+    state_transition: 判 → 成
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: python_func
+  logic: "组装逻辑（无需 LLM）：\n1. 过滤：只保留 page_results.passed == true 的页面\n2. 生成 sitemap 片段：\n   <url><loc>{url}</loc><lastmod>{today}</lastmod><priority>0.7</priority></url>\n\
+    3. 构建内链矩阵：从每页的 internal_links 提取\n4. 生成发布清单：按依赖关系拓扑排序\n5. 汇总统计\n"
+constraints:
+  scope: {}

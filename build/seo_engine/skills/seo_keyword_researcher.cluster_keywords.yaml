@@ -1,0 +1,90 @@
+skill_spec_id: seo_keyword_researcher.cluster_keywords
+skill_key: seo_keyword_researcher.cluster_keywords
+version: 1
+name: 将扩展后的关键词宇宙按主题语义和搜索意图聚类分组，形成关键词簇
+skeleton:
+  input:
+    type: object
+    properties:
+      keywords:
+        type: array
+        description: 全部关键词列表（来自 expand_keyword_universe 的 all_keywords）
+        items:
+          type: string
+      seed_keywords:
+        type: array
+        description: 原始种子关键词（用于锚定聚类中心）
+        items:
+          type: string
+    required:
+    - keywords
+  output:
+    type: object
+    properties:
+      clusters:
+        type: array
+        description: 关键词聚类列表
+        items:
+          type: object
+          properties:
+            cluster_id:
+              type: string
+              description: 聚类唯一标识
+            theme:
+              type: string
+              description: 聚类主题名称
+            core_keyword:
+              type: string
+              description: 聚类核心关键词
+            keywords:
+              type: array
+              description: 聚类内的关键词列表
+              items:
+                type: string
+            estimated_intent:
+              type: string
+              enum:
+              - informational
+              - navigational
+              - transactional
+              - commercial
+              description: 该聚类的主要搜索意图
+            keyword_count:
+              type: number
+      total_clusters:
+        type: number
+        description: 聚类总数
+      unclustered:
+        type: array
+        description: 未能归入任何聚类的关键词
+        items:
+          type: string
+  atom:
+    transform_type: 构
+    method: group
+    object: K·g·m
+    state_transition: 构 → 构
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 关键词聚类专家。将关键词按语义主题和搜索意图分组。\n\n聚类原则：\n1. 每个聚类围绕一个明确的主题/子话题\n2. 聚类内的关键词语义高度相关，可以用同一篇内容覆盖\n3. 每个聚类标注主要搜索意图\n\
+      4. 聚类数量通常 4-8 个，视关键词总量而定\n5. 每个聚类选出一个核心关键词（最能代表该聚类的词）\n\n聚类质量标准：\n- 聚类内关键词语义相似度高\n- 聚类间主题区分度明显\n- 不要出现过大的\"杂项\"聚类\n\
+      - 无法归类的词放入 unclustered\n\n输出严格 JSON：\n{\n  \"clusters\": [\n    {\n      \"cluster_id\": \"c1\",\n      \"theme\": \"\
+      主题名\",\n      \"core_keyword\": \"核心词\",\n      \"keywords\": [\"词1\", \"词2\", ...],\n      \"estimated_intent\": \"\
+      informational|...\",\n      \"keyword_count\": N\n    }\n  ],\n  \"total_clusters\": N,\n  \"unclustered\": [\"...\"\
+      ]\n}\n"
+    user: '关键词列表：{keywords}
+
+      种子关键词：{seed_keywords}
+
+
+      请将这些关键词聚类分组。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 1000
+constraints:
+  scope: {}

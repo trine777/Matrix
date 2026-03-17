@@ -1,0 +1,126 @@
+skill_spec_id: seo_site_auditor.detect_content_issues
+skill_key: seo_site_auditor.detect_content_issues
+version: 1
+name: '检测跨页面内容问题：关键词蚕食、内容衰减、薄内容、孤儿页。
+
+  这些问题无法从单页健康度中发现，需要跨页面关联分析。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      page_health:
+        type: array
+        description: assess_content_health 的输出
+      content_inventory:
+        type: array
+    required:
+    - page_health
+  output:
+    type: object
+    properties:
+      issues:
+        type: array
+        items:
+          type: object
+          properties:
+            issue_type:
+              type: string
+              enum:
+              - cannibalization
+              - content_decay
+              - thin_content
+              - orphan_page
+              - duplicate_intent
+              - topic_gap
+            severity:
+              type: string
+              enum:
+              - critical
+              - high
+              - medium
+              - low
+            affected_urls:
+              type: array
+              items:
+                type: string
+            detail:
+              type: string
+            recommended_action:
+              type: string
+              enum:
+              - merge
+              - redirect
+              - rewrite
+              - expand
+              - delete
+              - add_internal_links
+              - create_new
+      issue_summary:
+        type: object
+        properties:
+          total_issues:
+            type: number
+          critical:
+            type: number
+          high:
+            type: number
+          medium:
+            type: number
+          low:
+            type: number
+      cannibalization_clusters:
+        type: array
+        description: 蚕食集群（竞争同一关键词的页面组）
+        items:
+          type: object
+          properties:
+            keyword:
+              type: string
+            competing_urls:
+              type: array
+              items:
+                type: string
+            winner_url:
+              type: string
+            action:
+              type: string
+  atom:
+    transform_type: 判
+    method: detect
+    object: D·b·m → D·b·m
+    state_transition: 判 → 判
+  effect: 纯函数，只判不做
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是内容问题诊断专家。检测跨页面内容问题。\n\n检测项（按严重度排序）：\n\n1. 关键词蚕食（Cannibalization）：\n   - 多个页面竞争同一关键词 → 都排不好\n   - 检测标准：title/H1/primary_keyword\
+      \ 相似度 > 60%\n   - 处理：合并为一页，其余 301 重定向\n\n2. 内容衰减（Content Decay）：\n   - 曾有流量但持续下滑的页面\n   - 检测标准：发布 > 6 月 + health_status\
+      \ declining/critical\n   - 处理：更新数据/扩充内容/优化关键词\n\n3. 薄内容（Thin Content）：\n   - 低价值、低字数、无实质信息\n   - 检测标准：字数 < 300 或 quality\
+      \ < 30\n   - 处理：扩充或合并\n\n4. 孤儿页（Orphan Pages）：\n   - 无内链指向的页面\n   - 检测标准：content_inventory 中无其他页面链接到它\n   - 处理：添加内链或纳入导航\n\
+      \n5. 重复意图（Duplicate Intent）：\n   - 多个页面满足同一搜索意图但角度不同\n   - 比蚕食轻——可能各有价值\n   - 处理：差异化或合并\n\n6. 话题缺口（Topic Gap）：\n   -\
+      \ 基于已有 topic cluster 推断缺失的内容\n   - 处理：标记为 create_new\n\n输出严格 JSON。\n"
+    user: '页面健康评估：
+
+      {page_health}
+
+
+      {{#if content_inventory}}
+
+      内容清单（补充信息）：
+
+      {content_inventory}
+
+      {{/if}}
+
+
+      请检测跨页面内容问题。
+
+      '
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 3000
+constraints:
+  scope: {}

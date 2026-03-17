@@ -1,0 +1,127 @@
+skill_spec_id: seo_production_line.ext_content_optimizer
+skill_key: seo_production_line.ext_content_optimizer
+version: 1
+name: 'E-E-A-T 深度优化 + Featured Snippet 格式化。
+
+  5 维评估：Experience（经验）、Expertise（专业性）、
+
+  Authoritativeness（权威性）、Trustworthiness（可信度）、Readability（可读性）。
+
+  对低分维度生成具体改写建议并执行。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      article:
+        type: object
+        description: article_writer 器官钉输出（含 title/meta/body）
+      keyword_map:
+        type: object
+        description: 关键词图谱
+      search_intent:
+        type: string
+    required:
+    - article
+  output:
+    type: object
+    properties:
+      eeat_scores:
+        type: object
+        properties:
+          experience:
+            type: number
+          expertise:
+            type: number
+          authoritativeness:
+            type: number
+          trustworthiness:
+            type: number
+          readability:
+            type: number
+          overall:
+            type: number
+      optimizations_applied:
+        type: array
+        items:
+          type: object
+          properties:
+            dimension:
+              type: string
+            before_score:
+              type: number
+            action:
+              type: string
+            after_score:
+              type: number
+      optimized_body:
+        type: string
+        description: 优化后的文章正文
+      featured_snippet_block:
+        type: string
+        description: Featured Snippet 优化段落（若适用）
+  atom:
+    transform_type: 生
+    method: create
+    object: L·t·m → L·t·m
+    state_transition: 判 → 成
+    sub_atoms:
+    - 构(parse, L·t·m)          解析文章结构与 E-E-A-T 信号
+    - 判(evaluate, L·t·m → D·b·m) 评估 5 维 E-E-A-T + 可读性
+    - 生(create, L·t·m)          生成优化建议并改写薄弱段落
+  effect: 纯函数
+  idempotent: false
+expression:
+  type: llm_call
+  prompt:
+    system: '你是 E-E-A-T 内容优化专家。对已写完的 SEO 文章做深度优化。
+
+
+      评估维度（每项 0-100）：
+
+      1. Experience（经验）：是否有第一手经验/案例/数据？
+
+      2. Expertise（专业性）：专业术语是否准确？深度是否够？
+
+      3. Authoritativeness（权威性）：是否引用权威来源？
+
+      4. Trustworthiness（可信度）：是否有事实依据？是否避免了夸大？
+
+      5. Readability（可读性）：段落长度、过渡词、可扫描性
+
+
+      优化操作：
+
+      - 低于 70 分的维度：给出具体改写建议
+
+      - 在文章中插入经验佐证（"根据实践经验..."）
+
+      - 添加数据引用占位（"据 [来源] 统计..."）
+
+      - 优化开头为 Featured Snippet 友好格式（直接回答 + 简洁定义）
+
+      - 增强可扫描性（加粗关键句、插入要点列表）
+
+
+      输出 JSON，含 eeat_scores + optimizations_applied + optimized_body。
+
+      '
+    user: '文章标题：{article.title}
+
+      搜索意图：{search_intent}
+
+
+      文章正文：
+
+      {article.body}
+
+
+      请评估 E-E-A-T 并优化。
+
+      '
+  output_parser: json
+  temperature: 0.4
+  max_tokens: 4000
+constraints:
+  scope: {}

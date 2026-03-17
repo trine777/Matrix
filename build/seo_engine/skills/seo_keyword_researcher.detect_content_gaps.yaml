@@ -1,0 +1,107 @@
+skill_spec_id: seo_keyword_researcher.detect_content_gaps
+skill_key: seo_keyword_researcher.detect_content_gaps
+version: 1
+name: 检测高价值关键词簇中尚未被已有内容覆盖的缺口，识别内容机会
+skeleton:
+  input:
+    type: object
+    properties:
+      assessed_clusters:
+        type: array
+        description: 带评估标注的聚类列表（来自 assess_keyword_value）
+        items:
+          type: object
+          properties:
+            cluster_id:
+              type: string
+            theme:
+              type: string
+            core_keyword:
+              type: string
+            keywords:
+              type: array
+              items:
+                type: string
+            intent:
+              type: string
+            difficulty:
+              type: string
+            business_value:
+              type: string
+            priority:
+              type: string
+      existing_content:
+        type: array
+        description: 已有内容覆盖的关键词列表（可选，为空则视为全新站点）
+        items:
+          type: string
+    required:
+    - assessed_clusters
+  output:
+    type: object
+    properties:
+      content_gaps:
+        type: array
+        description: 内容缺口列表
+        items:
+          type: object
+          properties:
+            cluster_id:
+              type: string
+            cluster_theme:
+              type: string
+            gap_type:
+              type: string
+              enum:
+              - uncovered
+              - partial
+              - outdated
+              description: 缺口类型（未覆盖/部分覆盖/内容过时）
+            uncovered_keywords:
+              type: array
+              description: 未被覆盖的关键词
+              items:
+                type: string
+            opportunity_score:
+              type: number
+              description: 机会评分 0-100（综合优先级和缺口程度）
+            suggested_content_type:
+              type: string
+              description: 建议的内容类型（如"深度指南"、"对比文章"、"FAQ 页面"）
+      total_gaps:
+        type: number
+        description: 缺口总数
+      coverage_rate:
+        type: number
+        description: 已有内容覆盖率 0-1
+  atom:
+    transform_type: 判
+    method: detect
+    object: K·t·m
+    state_transition: 判 → 判
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是一个 SEO 内容缺口分析专家。检测关键词聚类中的内容覆盖缺口。\n\n分析逻辑：\n1. 如果提供了 existing_content（已有内容关键词），对比每个聚类的覆盖情况\n2. 如果 existing_content\
+      \ 为空，视为全新站点，所有聚类均为缺口\n3. 对每个缺口评估机会分数（opportunity_score）\n\n缺口类型：\n- uncovered: 该聚类完全未被已有内容覆盖\n- partial: 聚类中部分关键词已覆盖，但核心词或高价值词未覆盖\n\
+      - outdated: 已有内容可能过时，需要更新（基于主题特征判断）\n\n机会评分（opportunity_score）计算逻辑：\n- 高优先级 + 未覆盖 = 80-100\n- 高优先级 + 部分覆盖 = 60-80\n\
+      - 中优先级 + 未覆盖 = 50-70\n- 低优先级 = 20-50\n\n建议内容类型：\n- informational 意图 → \"深度指南\"、\"教程\"、\"知识百科\"\n- commercial 意图 → \"\
+      对比文章\"、\"评测\"、\"选购指南\"\n- transactional 意图 → \"产品页面\"、\"落地页\"\n- 问题类关键词 → \"FAQ 页面\"、\"问答合集\"\n\n输出严格 JSON：\n{\n  \"\
+      content_gaps\": [\n    {\n      \"cluster_id\": \"c1\",\n      \"cluster_theme\": \"...\",\n      \"gap_type\": \"uncovered|partial|outdated\"\
+      ,\n      \"uncovered_keywords\": [\"...\"],\n      \"opportunity_score\": 0-100,\n      \"suggested_content_type\":\
+      \ \"...\"\n    }\n  ],\n  \"total_gaps\": N,\n  \"coverage_rate\": 0.0-1.0\n}\n"
+    user: '评估后的关键词聚类：{assessed_clusters}
+
+      {{#if existing_content}}已有内容关键词：{existing_content}{{else}}（全新站点，无已有内容）{{/if}}
+
+
+      请检测内容缺口。
+
+      '
+  output_parser: json
+  temperature: 0.3
+  max_tokens: 1000
+constraints:
+  scope: {}

@@ -1,0 +1,120 @@
+skill_spec_id: seo_production_line.detect_intent
+skill_key: seo_production_line.detect_intent
+version: 1
+name: '行技路由核心。分析用户输入，产出：
+
+  1. production_intent: 生产模式（full/optimize/audit）
+
+  2. mount_plan: 需要挂载的延伸列表 + 挂载点 + 原因
+
+  3. search_intent: 搜索意图（informational/commercial/transactional/navigational）
+
+  4. market: 目标市场
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      topic:
+        type: string
+      audience_hint:
+        type: string
+      language:
+        type: string
+      force_extensions:
+        type: array
+        items:
+          type: string
+      skip_extensions:
+        type: array
+        items:
+          type: string
+      site_context:
+        type: object
+    required:
+    - topic
+  output:
+    type: object
+    properties:
+      production_intent:
+        type: string
+        enum:
+        - full_production
+        - optimize_existing
+        - audit_only
+        description: 生产模式
+      search_intent:
+        type: string
+        enum:
+        - informational
+        - navigational
+        - transactional
+        - commercial
+      market:
+        type: string
+        description: 目标市场
+      mount_plan:
+        type: array
+        description: 延伸挂载计划
+        items:
+          type: object
+          properties:
+            ext_id:
+              type: string
+              enum:
+              - ext_competitor_analysis
+              - ext_content_optimizer
+              - ext_geo_optimizer
+              - ext_technical_audit
+              - ext_internal_linking
+              - ext_schema_markup
+            mount_point:
+              type: string
+              enum:
+              - post_research
+              - post_write
+              - pre_deliver
+            reason:
+              type: string
+      confidence:
+        type: number
+  atom:
+    transform_type: 构
+    method: extract
+    object: L·a·r → K·t·m
+    state_transition: 无 → 生
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: "你是 SEO 生产线的意图路由器。分析用户输入，决定：\n\n1. production_intent（生产模式）：\n   - full_production：从零开始写新文章（默认）\n   - optimize_existing：优化已有文章\n\
+      \   - audit_only：只做技术审计\n\n2. mount_plan（延伸挂载计划）——根据用户意图决定启用哪些：\n\n   | ext_id | mount_point | 触发条件 |\n   |--------|-------------|---------|\n\
+      \   | ext_competitor_analysis | post_research | 提到竞品、竞争、打败对手、超越 |\n   | ext_content_optimizer | post_write | 提到高质量、深度、优化、E-E-A-T、权威\
+      \ |\n   | ext_geo_optimizer | post_write | 提到AI搜索、ChatGPT引用、Perplexity、GEO |\n   | ext_technical_audit | pre_deliver\
+      \ | 提到审计、技术检查、网站健康、Core Web Vitals |\n   | ext_internal_linking | post_write | 提到内链、站内链接、topic cluster + 提供了 site_context\
+      \ |\n   | ext_schema_markup | post_write | 提到结构化数据、富摘要、FAQ、Schema |\n\n3. search_intent：搜索意图类型\n4. market：目标市场\n\n规则：\n\
+      - 没有明确触发条件时不挂载（宁缺勿滥）\n- force_extensions 中的延伸必须挂载\n- skip_extensions 中的延伸必须跳过\n- 没有 site_context 时不挂载 ext_internal_linking\
+      \ 和 ext_technical_audit\n\n输出严格 JSON。\n"
+    user: '主题：{topic}
+
+      {{#if audience_hint}}受众提示：{audience_hint}{{/if}}
+
+      语言：{language}
+
+      {{#if force_extensions}}强制挂载：{force_extensions}{{/if}}
+
+      {{#if skip_extensions}}强制跳过：{skip_extensions}{{/if}}
+
+      {{#if site_context}}站点上下文：{site_context}{{/if}}
+
+
+      分析意图并规划延伸挂载。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 500
+constraints:
+  scope: {}

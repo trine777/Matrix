@@ -7,9 +7,14 @@ input_schema:
   type: object
 output_schema:
   type: object
-skill_refs: []
+skill_refs:
+- seo_competitor_analyzer.identify_serp_competitors
+- seo_competitor_analyzer.extract_competitor_signals
+- seo_competitor_analyzer.compare_content_strategies
+- seo_competitor_analyzer.find_differentiation_angles
+- seo_competitor_analyzer.format_competitor_report
 plan:
-  compile_mode: temporary_workshop_bridge
+  compile_mode: skill_linked
   source_family: seo_competitor_analyzer
   source_dir: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine/seo_competitor_analyzer
   role: analysis_organ

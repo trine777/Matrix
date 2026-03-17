@@ -1,0 +1,156 @@
+skill_spec_id: seo_site_auditor.crawl_content_inventory
+skill_key: seo_site_auditor.crawl_content_inventory
+version: 1
+name: '盘点站点现有内容资产。
+
+  输入站点地图或页面列表，输出结构化内容清单。
+
+  '
+skeleton:
+  input:
+    type: object
+    properties:
+      sitemap_url:
+        type: string
+        description: 站点地图 URL（优先）
+      page_list:
+        type: array
+        description: 页面 URL 列表（手动提供时用）
+        items:
+          type: string
+      site_domain:
+        type: string
+        description: 站点域名
+      gsc_data:
+        type: object
+        description: Google Search Console 数据（若有）
+    required:
+    - site_domain
+  output:
+    type: object
+    properties:
+      content_inventory:
+        type: array
+        items:
+          type: object
+          properties:
+            url:
+              type: string
+            title:
+              type: string
+            publish_date:
+              type: string
+            last_modified:
+              type: string
+            word_count:
+              type: number
+            content_type:
+              type: string
+              enum:
+              - blog_post
+              - landing_page
+              - product_page
+              - category_page
+              - resource_page
+              - other
+            primary_keyword:
+              type: string
+            status:
+              type: string
+              enum:
+              - live
+              - redirect
+              - 404
+              - noindex
+      total_pages:
+        type: number
+      content_type_distribution:
+        type: object
+      age_distribution:
+        type: object
+        description: 按发布时间分布（<3月/3-6月/6-12月/>12月）
+  atom:
+    transform_type: 构
+    method: extract
+    object: L·a·r → K·t·m
+    state_transition: 无 → 构
+  effect: 纯函数
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: '你是站点内容盘点专家。从站点信息中构建内容资产清单。
+
+
+      盘点规则：
+
+      1. 如有 sitemap 或 page_list → 逐页提取元信息
+
+      2. 如只有 domain → 基于领域推断典型页面结构，标注 [推断]
+
+      3. 如有 GSC 数据 → 合并真实流量/展现数据
+
+
+      每页提取：
+
+      - URL、标题、发布时间、最后修改时间
+
+      - 估算字数、内容类型分类
+
+      - 推断主目标关键词
+
+      - 页面状态（live/redirect/404/noindex）
+
+
+      分类标准：
+
+      - blog_post：/blog/ 或日期型 URL
+
+      - landing_page：短 URL、高商业意图
+
+      - product_page：含产品名/价格信号
+
+      - category_page：列表型、含子页面
+
+      - resource_page：工具/模板/白皮书
+
+
+      输出严格 JSON。
+
+      '
+    user: '站点域名：{site_domain}
+
+
+      {{#if sitemap_url}}
+
+      站点地图：{sitemap_url}
+
+      {{/if}}
+
+
+      {{#if page_list}}
+
+      页面列表：
+
+      {page_list}
+
+      {{/if}}
+
+
+      {{#if gsc_data}}
+
+      GSC 数据：
+
+      {gsc_data}
+
+      {{/if}}
+
+
+      请盘点内容资产。
+
+      '
+  output_parser: json
+  temperature: 0.2
+  max_tokens: 4000
+constraints:
+  scope: {}
