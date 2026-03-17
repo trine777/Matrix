@@ -4,14 +4,18 @@ Date: 2026-03-17
 Severity: High
 Phase: 需求分析
 Related PR: #6 (execution contract — embed skills + closure validation)
+Fix PR: #7 (create-task + accept-task endpoints, T1 guard)
 
 ---
 
 ## 1. 事实
 
+> 以下描述的是 **PR #6 评审时的系统状态**（2026-03-17），不是当前仓库状态。
+> 修复已在 PR #7 中完成。
+
 用户需求："agent 是员工，在 seat 能执行 task"。
 
-完整调用链（7 步）：
+完整调用链（7 步，PR #6 评审时快照）：
 
 ```
 create-task → accept-task → request-plugin → enter-room → get-contract → submit-artifact → finish-node
@@ -82,7 +86,7 @@ create-task → accept-task → request-plugin → enter-room → get-contract �
 - [x] 补 `create-task` + `accept-task` 端点 — 已纳入 `EXECUTION-CONTRACT-GAP.md` v0.4.3 返工，作为交付件 D
 - [x] 需求文档增加"完整调用链走查"环节 — `EXECUTION-CONTRACT-GAP.md` §0 已补充
 - [x] 本 retro 存档，需求文档和实现文档均已引用
-- [ ] 交付件 D 实现并通过端到端验收
+- [x] 交付件 D 实现（PR #7）：service、store、HTTP handler、15 个测试全部通过，待端到端集成验收
 
 ## 6. 检查清单（后续需求分析必过）
 
