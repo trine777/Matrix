@@ -727,7 +727,7 @@ func TestIntegration_ArticlePathV2_E2E(t *testing.T) {
 	{
 		ctBody, _ := json.Marshal(service.CreateTaskReq{
 			TaskID:         taskID,
-			TaskType:       "seo_article",
+			TaskType:       "seo_content",
 			RequesterID:    "e2e-test",
 			IdempotencyKey: "e2e-v2-idem",
 			InputPayload:   json.RawMessage(`{"topic":"SEO article path v2 test","target_site":"example.com"}`),
