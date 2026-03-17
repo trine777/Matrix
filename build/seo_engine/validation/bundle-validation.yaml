@@ -1,6 +1,6 @@
 validator_version: 0.1.0
 bundle_id: seo-engine-bundle-v1
-validated_at: '2026-03-17T01:26:25.840592+00:00'
+validated_at: '2026-03-17T07:28:55.401844+00:00'
 status: passed
 checks:
 - check_id: L1-01
@@ -42,6 +42,9 @@ checks:
 - check_id: L1-05-seo_article_writer.write_seo_body
   description: 'manifest asset file exists: skills/seo_article_writer.write_seo_body.yaml'
   result: pass
+- check_id: L1-05-seo_article_writer.write_seo_body_v2
+  description: 'manifest asset file exists: skills/seo_article_writer.write_seo_body_v2.yaml'
+  result: pass
 - check_id: L1-05-seo_competitor_analyzer.compare_content_strategies
   description: 'manifest asset file exists: skills/seo_competitor_analyzer.compare_content_strategies.yaml'
   result: pass
@@ -74,6 +77,18 @@ checks:
   result: pass
 - check_id: L1-05-seo_keyword_researcher.generate_keyword_strategy
   description: 'manifest asset file exists: skills/seo_keyword_researcher.generate_keyword_strategy.yaml'
+  result: pass
+- check_id: L1-05-seo_data_evidence.extract_claims
+  description: 'manifest asset file exists: skills/seo_data_evidence.extract_claims.yaml'
+  result: pass
+- check_id: L1-05-seo_data_evidence.research_evidence
+  description: 'manifest asset file exists: skills/seo_data_evidence.research_evidence.yaml'
+  result: pass
+- check_id: L1-05-seo_data_evidence.build_citation_map
+  description: 'manifest asset file exists: skills/seo_data_evidence.build_citation_map.yaml'
+  result: pass
+- check_id: L1-05-seo_data_evidence.compose_evidence_pack
+  description: 'manifest asset file exists: skills/seo_data_evidence.compose_evidence_pack.yaml'
   result: pass
 - check_id: L1-05-seo_production_line.assemble_delivery
   description: 'manifest asset file exists: skills/seo_production_line.assemble_delivery.yaml'
@@ -132,6 +147,9 @@ checks:
 - check_id: L1-05-cell-seo-article-writer
   description: 'manifest asset file exists: cells/cell-seo-article-writer.yaml'
   result: pass
+- check_id: L1-05-cell-seo-article-writer-v2
+  description: 'manifest asset file exists: cells/cell-seo-article-writer-v2.yaml'
+  result: pass
 - check_id: L1-05-cell-seo-competitor-analyzer
   description: 'manifest asset file exists: cells/cell-seo-competitor-analyzer.yaml'
   result: pass
@@ -147,6 +165,9 @@ checks:
 - check_id: L1-05-cell-seo-keyword-researcher
   description: 'manifest asset file exists: cells/cell-seo-keyword-researcher.yaml'
   result: pass
+- check_id: L1-05-cell-seo-data-evidence
+  description: 'manifest asset file exists: cells/cell-seo-data-evidence.yaml'
+  result: pass
 - check_id: L1-05-cell-seo-programmatic-generator
   description: 'manifest asset file exists: cells/cell-seo-programmatic-generator.yaml'
   result: pass
@@ -158,6 +179,9 @@ checks:
   result: pass
 - check_id: L1-05-node-article-write
   description: 'manifest asset file exists: nodes/node-article-write.yaml'
+  result: pass
+- check_id: L1-05-node-article-write-v2
+  description: 'manifest asset file exists: nodes/node-article-write-v2.yaml'
   result: pass
 - check_id: L1-05-node-competitor-analysis
   description: 'manifest asset file exists: nodes/node-competitor-analysis.yaml'
@@ -173,6 +197,9 @@ checks:
   result: pass
 - check_id: L1-05-node-keyword-research
   description: 'manifest asset file exists: nodes/node-keyword-research.yaml'
+  result: pass
+- check_id: L1-05-node-data-evidence
+  description: 'manifest asset file exists: nodes/node-data-evidence.yaml'
   result: pass
 - check_id: L1-05-node-programmatic-generate
   description: 'manifest asset file exists: nodes/node-programmatic-generate.yaml'
@@ -338,6 +365,21 @@ checks:
 - check_id: L3-skill-seo_article_writer.write_seo_body-version-int
   description: skill seo_article_writer.write_seo_body version is integer >= 1
   result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body_v2-skill_spec_id
+  description: skill seo_article_writer.write_seo_body_v2 has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body_v2-skill_key
+  description: skill seo_article_writer.write_seo_body_v2 has skill_key
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body_v2-version
+  description: skill seo_article_writer.write_seo_body_v2 has version
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body_v2-name
+  description: skill seo_article_writer.write_seo_body_v2 has name
+  result: pass
+- check_id: L3-skill-seo_article_writer.write_seo_body_v2-version-int
+  description: skill seo_article_writer.write_seo_body_v2 version is integer >= 1
+  result: pass
 - check_id: L3-skill-seo_competitor_analyzer.compare_content_strategies-skill_spec_id
   description: skill seo_competitor_analyzer.compare_content_strategies has skill_spec_id
   result: pass
@@ -417,6 +459,67 @@ checks:
 - check_id: L3-skill-seo_competitor_analyzer.identify_serp_competitors-version-int
   description: skill seo_competitor_analyzer.identify_serp_competitors version is
     integer >= 1
+  result: pass
+- check_id: L3-skill-seo_data_evidence.build_citation_map-skill_spec_id
+  description: skill seo_data_evidence.build_citation_map has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_data_evidence.build_citation_map-skill_key
+  description: skill seo_data_evidence.build_citation_map has skill_key
+  result: pass
+- check_id: L3-skill-seo_data_evidence.build_citation_map-version
+  description: skill seo_data_evidence.build_citation_map has version
+  result: pass
+- check_id: L3-skill-seo_data_evidence.build_citation_map-name
+  description: skill seo_data_evidence.build_citation_map has name
+  result: pass
+- check_id: L3-skill-seo_data_evidence.build_citation_map-version-int
+  description: skill seo_data_evidence.build_citation_map version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_data_evidence.compose_evidence_pack-skill_spec_id
+  description: skill seo_data_evidence.compose_evidence_pack has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_data_evidence.compose_evidence_pack-skill_key
+  description: skill seo_data_evidence.compose_evidence_pack has skill_key
+  result: pass
+- check_id: L3-skill-seo_data_evidence.compose_evidence_pack-version
+  description: skill seo_data_evidence.compose_evidence_pack has version
+  result: pass
+- check_id: L3-skill-seo_data_evidence.compose_evidence_pack-name
+  description: skill seo_data_evidence.compose_evidence_pack has name
+  result: pass
+- check_id: L3-skill-seo_data_evidence.compose_evidence_pack-version-int
+  description: skill seo_data_evidence.compose_evidence_pack version is integer >=
+    1
+  result: pass
+- check_id: L3-skill-seo_data_evidence.extract_claims-skill_spec_id
+  description: skill seo_data_evidence.extract_claims has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_data_evidence.extract_claims-skill_key
+  description: skill seo_data_evidence.extract_claims has skill_key
+  result: pass
+- check_id: L3-skill-seo_data_evidence.extract_claims-version
+  description: skill seo_data_evidence.extract_claims has version
+  result: pass
+- check_id: L3-skill-seo_data_evidence.extract_claims-name
+  description: skill seo_data_evidence.extract_claims has name
+  result: pass
+- check_id: L3-skill-seo_data_evidence.extract_claims-version-int
+  description: skill seo_data_evidence.extract_claims version is integer >= 1
+  result: pass
+- check_id: L3-skill-seo_data_evidence.research_evidence-skill_spec_id
+  description: skill seo_data_evidence.research_evidence has skill_spec_id
+  result: pass
+- check_id: L3-skill-seo_data_evidence.research_evidence-skill_key
+  description: skill seo_data_evidence.research_evidence has skill_key
+  result: pass
+- check_id: L3-skill-seo_data_evidence.research_evidence-version
+  description: skill seo_data_evidence.research_evidence has version
+  result: pass
+- check_id: L3-skill-seo_data_evidence.research_evidence-name
+  description: skill seo_data_evidence.research_evidence has name
+  result: pass
+- check_id: L3-skill-seo_data_evidence.research_evidence-version-int
+  description: skill seo_data_evidence.research_evidence version is integer >= 1
   result: pass
 - check_id: L3-skill-seo_keyword_researcher.assess_keyword_value-skill_spec_id
   description: skill seo_keyword_researcher.assess_keyword_value has skill_spec_id
@@ -796,6 +899,21 @@ checks:
 - check_id: L3-skill-seo_site_auditor.prioritize_actions-version-int
   description: skill seo_site_auditor.prioritize_actions version is integer >= 1
   result: pass
+- check_id: L3-cell-cell-seo-article-writer-v2-cell_spec_id
+  description: cell cell-seo-article-writer-v2 has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-v2-cell_key
+  description: cell cell-seo-article-writer-v2 has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-v2-version
+  description: cell cell-seo-article-writer-v2 has version
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-v2-goal
+  description: cell cell-seo-article-writer-v2 has goal
+  result: pass
+- check_id: L3-cell-cell-seo-article-writer-v2-version-int
+  description: cell cell-seo-article-writer-v2 version is integer >= 1
+  result: pass
 - check_id: L3-cell-cell-seo-article-writer-cell_spec_id
   description: cell cell-seo-article-writer has cell_spec_id
   result: pass
@@ -840,6 +958,21 @@ checks:
   result: pass
 - check_id: L3-cell-cell-seo-content-optimizer-version-int
   description: cell cell-seo-content-optimizer version is integer >= 1
+  result: pass
+- check_id: L3-cell-cell-seo-data-evidence-cell_spec_id
+  description: cell cell-seo-data-evidence has cell_spec_id
+  result: pass
+- check_id: L3-cell-cell-seo-data-evidence-cell_key
+  description: cell cell-seo-data-evidence has cell_key
+  result: pass
+- check_id: L3-cell-cell-seo-data-evidence-version
+  description: cell cell-seo-data-evidence has version
+  result: pass
+- check_id: L3-cell-cell-seo-data-evidence-goal
+  description: cell cell-seo-data-evidence has goal
+  result: pass
+- check_id: L3-cell-cell-seo-data-evidence-version-int
+  description: cell cell-seo-data-evidence version is integer >= 1
   result: pass
 - check_id: L3-cell-cell-seo-delivery-cell_spec_id
   description: cell cell-seo-delivery has cell_spec_id
@@ -931,6 +1064,30 @@ checks:
 - check_id: L3-cell-cell-seo-site-auditor-version-int
   description: cell cell-seo-site-auditor version is integer >= 1
   result: pass
+- check_id: L3-node-node-article-write-v2-node_template_id
+  description: node node-article-write-v2 has node_template_id
+  result: pass
+- check_id: L3-node-node-article-write-v2-node_key
+  description: node node-article-write-v2 has node_key
+  result: pass
+- check_id: L3-node-node-article-write-v2-version
+  description: node node-article-write-v2 has version
+  result: pass
+- check_id: L3-node-node-article-write-v2-name
+  description: node node-article-write-v2 has name
+  result: pass
+- check_id: L3-node-node-article-write-v2-node_type
+  description: node node-article-write-v2 has node_type
+  result: pass
+- check_id: L3-node-node-article-write-v2-main_cell_id
+  description: node node-article-write-v2 has main_cell_id
+  result: pass
+- check_id: L3-node-node-article-write-v2-version-int
+  description: node node-article-write-v2 version is integer >= 1
+  result: pass
+- check_id: L3-node-node-article-write-v2-node-type-enum
+  description: node node-article-write-v2 node_type is valid
+  result: pass
 - check_id: L3-node-node-article-write-node_template_id
   description: node node-article-write has node_template_id
   result: pass
@@ -1002,6 +1159,30 @@ checks:
   result: pass
 - check_id: L3-node-node-content-optimize-node-type-enum
   description: node node-content-optimize node_type is valid
+  result: pass
+- check_id: L3-node-node-data-evidence-node_template_id
+  description: node node-data-evidence has node_template_id
+  result: pass
+- check_id: L3-node-node-data-evidence-node_key
+  description: node node-data-evidence has node_key
+  result: pass
+- check_id: L3-node-node-data-evidence-version
+  description: node node-data-evidence has version
+  result: pass
+- check_id: L3-node-node-data-evidence-name
+  description: node node-data-evidence has name
+  result: pass
+- check_id: L3-node-node-data-evidence-node_type
+  description: node node-data-evidence has node_type
+  result: pass
+- check_id: L3-node-node-data-evidence-main_cell_id
+  description: node node-data-evidence has main_cell_id
+  result: pass
+- check_id: L3-node-node-data-evidence-version-int
+  description: node node-data-evidence version is integer >= 1
+  result: pass
+- check_id: L3-node-node-data-evidence-node-type-enum
+  description: node node-data-evidence node_type is valid
   result: pass
 - check_id: L3-node-node-deliver-node_template_id
   description: node node-deliver has node_template_id
@@ -1249,6 +1430,27 @@ checks:
 - check_id: L3-room-room-seo-engine-v1-version-int
   description: room room-seo-engine-v1 version is integer >= 1
   result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.extract_seo_intent
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.extract_seo_intent
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.generate_keyword_map
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.generate_keyword_map
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.compose_outline
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.compose_outline
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.validate_outline_seo
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.validate_outline_seo
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.write_seo_body_v2
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.write_seo_body_v2
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.check_seo_quality
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.check_seo_quality
+  result: pass
+- check_id: L4-cell-cell-seo-article-writer-v2-skill-seo_article_writer.format_seo_output
+  description: cell cell-seo-article-writer-v2 references skill seo_article_writer.format_seo_output
+  result: pass
 - check_id: L4-cell-cell-seo-article-writer-skill-seo_article_writer.extract_seo_intent
   description: cell cell-seo-article-writer references skill seo_article_writer.extract_seo_intent
   result: pass
@@ -1308,6 +1510,18 @@ checks:
   result: pass
 - check_id: L4-cell-cell-seo-content-optimizer-skill-seo_production_line.ext_schema_markup
   description: cell cell-seo-content-optimizer references skill seo_production_line.ext_schema_markup
+  result: pass
+- check_id: L4-cell-cell-seo-data-evidence-skill-seo_data_evidence.extract_claims
+  description: cell cell-seo-data-evidence references skill seo_data_evidence.extract_claims
+  result: pass
+- check_id: L4-cell-cell-seo-data-evidence-skill-seo_data_evidence.research_evidence
+  description: cell cell-seo-data-evidence references skill seo_data_evidence.research_evidence
+  result: pass
+- check_id: L4-cell-cell-seo-data-evidence-skill-seo_data_evidence.build_citation_map
+  description: cell cell-seo-data-evidence references skill seo_data_evidence.build_citation_map
+  result: pass
+- check_id: L4-cell-cell-seo-data-evidence-skill-seo_data_evidence.compose_evidence_pack
+  description: cell cell-seo-data-evidence references skill seo_data_evidence.compose_evidence_pack
   result: pass
 - check_id: L4-cell-cell-seo-delivery-skill-seo_production_line.detect_intent
   description: cell cell-seo-delivery references skill seo_production_line.detect_intent
@@ -1429,6 +1643,10 @@ checks:
 - check_id: L4-cell-cell-seo-site-auditor-skill-seo_site_auditor.format_audit_report
   description: cell cell-seo-site-auditor references skill seo_site_auditor.format_audit_report
   result: pass
+- check_id: L4-node-node-article-write-v2-main-cell
+  description: node node-article-write-v2 main_cell_id cell-seo-article-writer-v2
+    exists
+  result: pass
 - check_id: L4-node-node-article-write-main-cell
   description: node node-article-write main_cell_id cell-seo-article-writer exists
   result: pass
@@ -1439,6 +1657,9 @@ checks:
 - check_id: L4-node-node-content-optimize-main-cell
   description: node node-content-optimize main_cell_id cell-seo-content-optimizer
     exists
+  result: pass
+- check_id: L4-node-node-data-evidence-main-cell
+  description: node node-data-evidence main_cell_id cell-seo-data-evidence exists
   result: pass
 - check_id: L4-node-node-deliver-main-cell
   description: node node-deliver main_cell_id cell-seo-delivery exists

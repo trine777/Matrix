@@ -1,0 +1,61 @@
+skill_spec_id: seo_data_evidence.build_citation_map
+skill_key: seo_data_evidence.build_citation_map
+version: 1
+name: 将证据来源整理为引用索引
+skeleton:
+  input:
+    type: object
+    properties:
+      evidence_entries:
+        type: array
+        description: research_evidence 输出的证据列表
+    required:
+    - evidence_entries
+  output:
+    type: object
+    properties:
+      sources:
+        type: array
+        items:
+          type: object
+          properties:
+            source_id:
+              type: string
+            name:
+              type: string
+            url:
+              type: string
+            type:
+              type: string
+              enum: [research_report, industry_data, government_stat, expert_opinion, case_study]
+            credibility:
+              type: string
+              enum: [high, medium, low]
+  atom:
+    transform_type: 构
+    method: organize
+    object: E.s.m -> R.s.m
+    state_transition: 成 -> 判
+  effect: 纯函数，无副作用
+  idempotent: true
+expression:
+  type: llm_call
+  prompt:
+    system: |
+      你是一个引用管理器。将证据条目中的来源去重、分类、评估可信度。
+
+      可信度标准：
+      - high: 政府统计、顶级研究机构、权威行业报告
+      - medium: 行业媒体、知名企业发布的数据、专家博客
+      - low: 无法验证来源、自媒体、未标注年份
+
+      输出严格 JSON。
+    user: |
+      证据列表：{evidence_entries}
+
+      请整理引用索引。
+  output_parser: json
+  temperature: 0.1
+  max_tokens: 1000
+constraints:
+  scope: {}

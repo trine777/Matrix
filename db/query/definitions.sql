@@ -19,8 +19,9 @@ LIMIT 1;
 
 -- name: UpdateSkillSpecStatus :exec
 UPDATE skill_specs
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE skill_spec_id = $1;
+SET status = @status::asset_status,
+    archived_at = CASE WHEN @status::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE skill_spec_id = @skill_spec_id;
 
 -- === CellSpec ===
 
@@ -45,8 +46,9 @@ LIMIT 1;
 
 -- name: UpdateCellSpecStatus :exec
 UPDATE cell_specs
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE cell_spec_id = $1;
+SET status = @status::asset_status,
+    archived_at = CASE WHEN @status::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE cell_spec_id = @cell_spec_id;
 
 -- === NodeTemplate ===
 
@@ -70,8 +72,9 @@ LIMIT 1;
 
 -- name: UpdateNodeTemplateStatus :exec
 UPDATE node_templates
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE node_template_id = $1;
+SET status = @status::asset_status,
+    archived_at = CASE WHEN @status::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE node_template_id = @node_template_id;
 
 -- === WorkflowTemplate ===
 
@@ -94,8 +97,9 @@ LIMIT 1;
 
 -- name: UpdateWorkflowTemplateStatus :exec
 UPDATE workflow_templates
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE workflow_template_id = $1;
+SET status = @status::asset_status,
+    archived_at = CASE WHEN @status::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE workflow_template_id = @workflow_template_id;
 
 -- === Petal ===
 
@@ -112,8 +116,9 @@ SELECT * FROM petals WHERE petal_id = $1;
 
 -- name: UpdatePetalStatus :exec
 UPDATE petals
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE petal_id = $1;
+SET status = @status::asset_status,
+    archived_at = CASE WHEN @status::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE petal_id = @petal_id;
 
 -- === RoomDefinition ===
 
@@ -139,8 +144,9 @@ LIMIT 1;
 
 -- name: UpdateRoomDefinitionStatus :exec
 UPDATE room_definitions
-SET status = $2, archived_at = CASE WHEN $2 = 'archived' THEN now() ELSE archived_at END
-WHERE room_definition_id = $1;
+SET status = @status::asset_status,
+    archived_at = CASE WHEN @status::asset_status = 'archived' THEN now() ELSE archived_at END
+WHERE room_definition_id = @room_definition_id;
 
 -- name: ListRoomDefinitionsByKey :many
 SELECT * FROM room_definitions

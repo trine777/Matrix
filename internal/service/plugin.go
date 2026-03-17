@@ -405,9 +405,17 @@ type TaskContractCell struct {
 	QualityChecks  json.RawMessage `json:"quality_checks,omitempty"`
 }
 
+// UpstreamArtifactRef represents a single upstream node's artifact in the contract.
+type UpstreamArtifactRef struct {
+	ArtifactID       string          `json:"artifact_id"`
+	ArtifactType     string          `json:"artifact_type"`
+	ArtifactRevision int             `json:"artifact_revision"`
+	Content          json.RawMessage `json:"content"`
+}
+
 type TaskContractInput struct {
-	TaskInput         json.RawMessage `json:"task_input"`
-	UpstreamArtifacts json.RawMessage `json:"upstream_artifacts,omitempty"`
+	TaskInput         json.RawMessage                `json:"task_input"`
+	UpstreamArtifacts map[string]UpstreamArtifactRef  `json:"upstream_artifacts,omitempty"`
 }
 
 type TaskContractConstr struct {
@@ -1394,16 +1402,24 @@ func (s *PluginService) buildContract(
 		artRev = art.ArtifactRevision
 	}
 
-	// Get upstream artifacts: content from the previous node in the workflow.
-	var upstreamArtifacts json.RawMessage
+	// Get upstream artifacts: collect all previous nodes' artifacts, indexed by node_id.
+	var upstreamArtifacts map[string]UpstreamArtifactRef
 	if currentStep.Position > 0 {
+		upstreamArtifacts = make(map[string]UpstreamArtifactRef)
 		for _, st := range steps {
-			if st.Position == currentStep.Position-1 {
-				if prevArt, _ := s.store.GetLatestArtifact(ctx, instanceID, st.NodeTemplateID); prevArt != nil {
-					upstreamArtifacts = prevArt.Content
+			if st.Position < currentStep.Position {
+				if art, _ := s.store.GetLatestArtifact(ctx, instanceID, st.NodeTemplateID); art != nil {
+					upstreamArtifacts[st.NodeTemplateID] = UpstreamArtifactRef{
+						ArtifactID:       art.ArtifactID,
+						ArtifactType:     art.ArtifactType,
+						ArtifactRevision: art.ArtifactRevision,
+						Content:          art.Content,
+					}
 				}
-				break
 			}
+		}
+		if len(upstreamArtifacts) == 0 {
+			upstreamArtifacts = nil
 		}
 	}
 

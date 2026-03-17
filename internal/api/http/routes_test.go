@@ -28,6 +28,7 @@ func setupMux() *http.ServeMux {
 	handler.RegisterPluginRoutes(mux, nil)
 	handler.RegisterReviewRoutes(mux, nil)
 	handler.RegisterDeployRoutes(mux, nil, "")
+	handler.RegisterEvolveRoutes(mux, nil)
 	return mux
 }
 
@@ -73,6 +74,9 @@ func TestAdminStubs(t *testing.T) {
 		"/api/admin/register-node-template",
 		"/api/admin/register-workflow",
 		"/api/admin/register-room",
+		"/api/admin/room-add-node",
+		"/api/admin/room-remove-node",
+		"/api/admin/room-evolve",
 	}
 	mux := setupMux()
 	for _, path := range paths {
