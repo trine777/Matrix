@@ -715,14 +715,47 @@ func TestIntegration_ArticlePathV2_E2E(t *testing.T) {
 	}
 
 	// --- Step 2: Run the full plugin flow through the v2 room ---
-	// Setup: create task + register agent.
+	// Setup: create task via HTTP + accept it, register agent.
 	taskID := "e2e-v2-task-001"
 	agentID := "e2e-v2-agent"
 	credHash := "e2e-v2-cred-hash"
 
-	pool.Exec(ctx, `INSERT INTO tasks (task_id, task_type, requester_id, matched_room_definition_id, input_payload, idempotency_key, status)
-		VALUES ($1, 'seo_article', 'e2e-test', $2, '{"topic":"SEO article path v2 test","target_site":"example.com"}', 'e2e-v2-idem', 'accepted')
-		ON CONFLICT DO NOTHING`, taskID, result.NewRoomID)
+	// Clean up any stale task from previous runs.
+	pool.Exec(ctx, `DELETE FROM tasks WHERE task_id = $1`, taskID)
+
+	// 1a. create-task via HTTP
+	{
+		ctBody, _ := json.Marshal(service.CreateTaskReq{
+			TaskID:         taskID,
+			TaskType:       "seo_article",
+			RequesterID:    "e2e-test",
+			IdempotencyKey: "e2e-v2-idem",
+			InputPayload:   json.RawMessage(`{"topic":"SEO article path v2 test","target_site":"example.com"}`),
+		})
+		r := httptest.NewRequest("POST", "/api/admin/create-task", bytes.NewBuffer(ctBody))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create-task: %d %s", w.Code, w.Body.String())
+		}
+		t.Log("create-task: OK")
+	}
+
+	// 1b. accept-task via HTTP
+	{
+		atBody, _ := json.Marshal(service.AcceptTaskReq{
+			TaskID:           taskID,
+			RoomDefinitionID: result.NewRoomID,
+		})
+		r := httptest.NewRequest("POST", "/api/admin/accept-task", bytes.NewBuffer(atBody))
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("accept-task: %d %s", w.Code, w.Body.String())
+		}
+		t.Log("accept-task: OK")
+	}
+
 	pool.Exec(ctx, `INSERT INTO auth_registry (agent_id, room_definition_id, credential_hash)
 		VALUES ($1, $2, $3)
 		ON CONFLICT DO NOTHING`, agentID, result.NewRoomID, credHash)
