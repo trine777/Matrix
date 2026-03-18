@@ -466,9 +466,10 @@ func TestIntegration_RoomPatch_StagedPromote(t *testing.T) {
 	})
 }
 
-// registerV2Assets inserts the v2 cells and nodes that the evolve tests need.
-// These are not in the bundle manifest — they are registered on-demand by the
-// evolve tests, matching the pattern where v2 assets enter via evolve, not deploy.
+// registerV2Assets inserts v2 cells and nodes as test fixtures.
+// v2 assets are NOT in the v1 bundle manifest and currently have no
+// production registration path — this is a known gap.
+// This fixture allows testing that Evolve works given pre-existing assets.
 func registerV2Assets(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
@@ -539,7 +540,7 @@ func TestIntegration_RoomEvolve_ArticlePathV2(t *testing.T) {
 		t.Logf("setup deploy: %d steps, publish=%s", len(deployResult.Steps), deployResult.Steps[1].Detail)
 	}
 
-	// Register v2 assets separately — they enter via evolve, not the v1 bundle.
+	// Insert v2 assets as test fixtures (no production registration path yet).
 	registerV2Assets(t, pool)
 
 	// Clean up stale patch data.
@@ -699,7 +700,7 @@ func TestIntegration_ArticlePathV2_E2E(t *testing.T) {
 		t.Logf("setup deploy: %d steps, publish=%s", len(deployResult.Steps), deployResult.Steps[1].Detail)
 	}
 
-	// Register v2 assets separately — they enter via evolve, not the v1 bundle.
+	// Insert v2 assets as test fixtures (no production registration path yet).
 	registerV2Assets(t, pool)
 
 	// Clean up stale patch data.
