@@ -1,0 +1,66 @@
+task_type: seo_content
+template_version: v1
+
+room_selector:
+  strategy: room_key
+  value: seo_engine_room
+
+request_schema:
+  topic:
+    type: string
+    required: true
+    description: "文章主题"
+
+  target_site:
+    type: string
+    required: false
+    default: "windborneos.com"
+    description: "目标站点，用于 SEO metadata"
+
+  language:
+    type: string
+    required: false
+    default: "zh-CN"
+
+  tone:
+    type: string
+    required: false
+    default: "technical-authoritative"
+
+  target_audience:
+    type: string
+    required: false
+    default: "AI 基础设施工程师、平台工程师"
+
+  word_count_target:
+    type: integer
+    required: false
+    default: 2500
+
+  keywords:
+    type: "string[]"
+    required: false
+    default: []
+
+  extra_instructions:
+    type: string
+    required: false
+    description: "补充要求，不覆盖模板默认约束、房间流程和验收逻辑"
+
+context_requirements:
+  project_context:
+    ref: project_context
+    required: true
+    inject: fields
+    fields: [product_name, positioning, architecture_summary, target_users]
+
+  brand_constraints:
+    ref: brand_constraints
+    required: false
+    inject: full
+
+attachment_policy:
+  enabled: true
+  allowed_types: [md, txt, yaml, json, pdf]
+  inject_mode: structured_array
+  max_inline_bytes: 50000

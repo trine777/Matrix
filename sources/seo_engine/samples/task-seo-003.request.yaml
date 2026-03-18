@@ -1,0 +1,20 @@
+# Fixed sample request for task-seo-003
+# Repeatable execution:
+#   python3 scripts/task_intake.py --type seo_content \
+#       --request sources/seo_engine/samples/task-seo-003.request.yaml \
+#       --dry-run --dump-payload
+#
+# With attachment:
+#   python3 scripts/task_intake.py --type seo_content \
+#       --request sources/seo_engine/samples/task-seo-003.request.yaml \
+#       --attach sources/seo_engine/samples/competitor-notes.md \
+#       --dry-run --dump-payload
+
+topic: "Matrix TaskContract 机制详解：Agent 为什么只看契约不看房间"
+target_site: windborneos.com
+language: zh-CN
+tone: technical-authoritative
+target_audience: "AI 基础设施工程师、平台工程师"
+word_count_target: 2500
+keywords: "TaskContract,Agent,Room,治理运行时,契约驱动"
+extra_instructions: "重点解释 Agent 为什么只看 TaskContract 而不直接访问 Room 定义，以及这种设计如何实现治理与执行分离"

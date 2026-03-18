@@ -5,7 +5,7 @@ meta:
 
     '
   source_root: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine
-  owner_doc: docs/SEO-ENGINE-ROOM-MAPPING.md
+  owner_doc: docs/version-iteration/archive/v0.3/supporting/SEO-ENGINE-ROOM-MAPPING.md
   rules:
   - 此文件只做分层归类，不直接承载 RoomDefinition schema。
   - 新增/删除 seo_engine 家族时，优先更新此文件，再更新映射文档。

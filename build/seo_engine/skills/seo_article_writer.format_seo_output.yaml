@@ -24,9 +24,6 @@ skeleton:
       quality_report:
         type: object
         description: SEO 质检报告
-      citation_map:
-        type: object
-        description: 引用来源索引（v2 路径传入，含 sources[].url）
     required:
     - title
     - body
@@ -47,20 +44,6 @@ skeleton:
             type: string
           word_count:
             type: number
-          references:
-            type: array
-            description: 参考来源列表（从 citation_map 组装）
-            items:
-              type: object
-              properties:
-                name:
-                  type: string
-                url:
-                  type: string
-                year:
-                  type: string
-                note:
-                  type: string
       seo_metadata:
         type: object
         description: SEO 元数据
@@ -110,8 +93,6 @@ expression:
     2. 组装为标准交付包结构
 
     3. 附加锻造元信息（来源、时间、版本）
-
-    4. 若 citation_map 存在，提取 sources 组装为 references 列表（含 url）
 
     无需 LLM 介入，可由简单函数完成。
 

@@ -1,8 +1,8 @@
 # Execution Contract Gap: 陌生 Agent 无法端到端执行任务
 
-Version: `v0.4.3`
-Date: `2026-03-17`
-Status: `Open`
+Version: `v0.4.4`
+Date: `2026-03-18`
+Status: `Closed — delivered via PR#6 + PR#7`
 Owner: `Matrix post-v1`
 Retro: `../../retro/001-incomplete-requirement-scoping.md`
 
@@ -14,15 +14,15 @@ Retro: `../../retro/001-incomplete-requirement-scoping.md`
 
 | # | 步骤 | API | 状态 | 问题 |
 |---|------|-----|------|------|
-| 1 | 创建任务 | `POST /api/admin/create-task` | **缺失** | sqlc 有 CreateTask 查询，无 service 方法、无 HTTP 端点 |
-| 2 | 接受任务 | `POST /api/admin/accept-task` | **缺失** | 状态机 T1 (`created→accepted`) 已定义，但无 service/HTTP 触发入口 |
+| 1 | 创建任务 | `POST /api/admin/create-task` | **已修(PR#7)** | service/store/HTTP 已补齐 |
+| 2 | 接受任务 | `POST /api/admin/accept-task` | **已修(PR#7)** | T1 触发入口已补齐 |
 | 3 | Agent 认证 | `POST /api/plugin/request-plugin` | 已有 | — |
 | 4 | Agent 进房 | `POST /api/plugin/enter-room` | 已有 | enter-room 要求 task.status ∈ {accepted, assigned} |
 | 5 | 获取合约 | `GET /api/plugin/get-contract` | **已修(PR#6)** | contract 已嵌入 skill 可执行定义 |
 | 6 | 提交产出 | `POST /api/plugin/submit-artifact` | 已有 | — |
 | 7 | 完成节点 | `POST /api/plugin/finish-node` | 已有 | — |
 
-**缺失环节：步骤 1 + 步骤 2。** 没有它们，agent 拿不到合法的 task_id 去 enter-room。
+**当前状态**：步骤 1 + 步骤 2 已补齐；本需求的四个交付件已全部落地。
 
 ### 任务状态机（已实现，缺触发入口）
 
@@ -65,8 +65,8 @@ DB 层和状态机已就绪，但 service 层和 HTTP 层缺失：
 
 | 场景 | 是否受影响 | 原因 |
 |------|-----------|------|
-| 外部管理员创建任务 | **是 (1A)** | 无 create-task 端点 |
-| 任何 agent 通过 enter-room 执行任务 | **是 (1A)** | 无法产生合法 task_id |
+| 外部管理员创建任务 | 否 | `create-task` 端点已补齐 |
+| 任何 agent 通过 enter-room 执行任务 | 否 | 已可通过 `create-task + accept-task` 产生合法 task_id |
 | smoke test 验证 release | 否 | `CreateSmokeTask` 直接写 DB 绕过 |
 | contract 缺 skill 内容 | **否 (已修)** | PR#6 已修复 |
 
@@ -254,7 +254,7 @@ Hard Checks:
 | A: Contract 嵌入 skill 定义 | **已完成** | #6 |
 | B: Closure validation gate | **已完成** | #6 |
 | C: Evolve 路径对齐 | **已完成** | #6 |
-| D: CreateTask + AcceptTask 端点 | **待实现** | — |
+| D: CreateTask + AcceptTask 端点 | **已完成** | #7 |
 
 ## 6. 不在范围内
 

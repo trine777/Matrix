@@ -1,7 +1,7 @@
 # Version Iteration Docs
 
-Version: `v0.4`
-Date: `2026-03-17`
+Version: `v0.6`
+Date: `2026-03-18`
 Status: `Active Index`
 Owner: `Matrix post-v1`
 
@@ -68,6 +68,29 @@ Owner: `Matrix post-v1`
 - 作为 `seo_engine_room article_path v2 Phase 1` 的冻结归档
 - 供后续 room patch、micro-release、SEO 内容房间继续演化时引用
 
+5. `archive/v0.4/`
+已归档的第四轮版本迭代需求。
+
+包含：
+- `EXECUTION-CONTRACT-GAP.md`
+- `EXECUTION-CONTRACT-IMPL.md`
+
+定位：
+- 作为 `Execution Contract` 需求与实现收口的冻结归档
+- 供后续 agent 接入、task ingress、execution readiness 继续演化时引用
+
+6. `archive/v0.5/`
+已归档的第五轮版本迭代需求。
+
+包含：
+- `TASK-INTAKE.md`
+- `TASK-INTAKE-TECH.md`
+- `TASK-INTAKE-DELIVERY-PLAN.md`
+
+定位：
+- 作为 `Task Intake` 需求、技术方案与交付收口的冻结归档
+- 供后续 task ingress、template、context assembly、preview/create 链继续演化时引用
+
 ## 归档说明
 
 `archive/v0.1/` 对应的是第一轮迭代设计，核心主题是：
@@ -89,6 +112,23 @@ Owner: `Matrix post-v1`
 - `upstream_artifacts 2C`
 - `article_path v2`
 - `SEO 内容房间 Phase 1 交付`
+
+`archive/v0.4/` 对应的是第四轮 execution contract 需求，核心主题是：
+
+- `TaskContract` 嵌入完整 skill 定义
+- `closure validation` 进入 release readiness gate
+- `evolve` 路径与 publish 路径对齐
+- `create-task / accept-task` 入口补齐
+- `agent 在 seat 中可端到端执行 task`
+
+`archive/v0.5/` 对应的是第五轮 task intake 需求，核心主题是：
+
+- `task template`
+- `material registry`
+- `context assembly`
+- `payload preview`
+- `create-task + accept-task`
+- 本地与远端 room 执行验证
 
 以上文档已完成其阶段性使命，现归档保存。
 
@@ -117,5 +157,7 @@ Owner: `Matrix post-v1`
 - `v0.1` 版本迭代文档已归档
 - `v0.2` 单命令房间部署需求已归档
 - `v0.3` SEO room evolution Phase 1 已归档
-- `current/` 已恢复为空工作区
-- 下一步应在 `current/` 下建立新的需求文档，而不是继续改历史文档
+- `v0.4` Execution Contract 已归档
+- `v0.5` Task Intake 已归档
+- `current/` 当前仅保留新的质量问题需求
+- 下一步应在 `current/` 下继续推进质量运行时相关文档，而不是继续改历史文档

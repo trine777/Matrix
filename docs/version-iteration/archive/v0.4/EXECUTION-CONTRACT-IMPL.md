@@ -1,8 +1,8 @@
 # Execution Contract Gap — 工程实现文档
 
-Version: `v0.4.3`
-Date: `2026-03-17`
-Status: `Open`
+Version: `v0.4.4`
+Date: `2026-03-18`
+Status: `Completed — A/B/C delivered in PR#6, D delivered in PR#7`
 Owner: `Matrix post-v1`
 Depends on: `EXECUTION-CONTRACT-GAP.md`
 Retro: `../../retro/001-incomplete-requirement-scoping.md`
@@ -18,7 +18,7 @@ Retro: `../../retro/001-incomplete-requirement-scoping.md`
 | **A: Contract 嵌入 skill 定义** | service + store + pgstore | agent 拿到 contract 就能执行 | **已完成 (PR#6)** |
 | **B: Closure validation gate** | publish + evolve service | 闭包不完整的 release 不进 staged | **已完成 (PR#6)** |
 | **C: Evolve 路径对齐** | evolve service + pgstore | activationCheck 验证 expression 可执行性 | **已完成 (PR#6)** |
-| **D: CreateTask + AcceptTask 端点** | admin service + store + HTTP | 管理员可创建任务、agent 可获取合法 task_id | **待实现** |
+| **D: CreateTask + AcceptTask 端点** | admin service + store + HTTP | 管理员可创建任务、agent 可获取合法 task_id | **已完成 (PR#7)** |
 
 ## 1. 交付件 A: Contract 嵌入 skill 定义
 
@@ -274,34 +274,18 @@ func (s *PublishService) validateClosure(ctx context.Context, bundleDir string, 
 }
 ```
 
-### 2.3 PublishStore 接口扩展
+### 2.3 最终实现说明
 
-`validateClosure` 需要调用 `GetNodeTemplate`、`GetCellSpec`、`GetSkillSpec`。当前 `PublishStore` 接口没有这些方法。
+最终没有引入额外的 `PublishLookup` 依赖。
 
-两种选择：
+实际实现采用 `PublishStore` 现有内容读取接口做闭包检查：
 
-**选项 1（推荐）**：`PublishService` 新增一个 `lookupStore` 依赖，复用 `PluginStore` 的只读查询子集。
+- `GetWorkflowContent`
+- `GetNodeTemplateContent`
+- `GetCellContent`
+- `GetSkillContent`
 
-```go
-// PublishLookup 是 publish 阶段闭包检查需要的只读查询。
-type PublishLookup interface {
-	GetNodeTemplate(ctx context.Context, id string) (*NodeInfo, error)
-	GetCellSpec(ctx context.Context, id string) (*CellInfo, error)
-	GetSkillSpec(ctx context.Context, id string) (*SkillInfo, error)
-}
-```
-
-pgstore 的 `PluginStore` 已实现这三个方法，直接传入即可：
-
-```go
-type PublishService struct {
-	store  PublishStore
-	lookup PublishLookup   // ← 新增
-	admin  PublishAdmin
-}
-```
-
-**选项 2**：在 `PublishStore` 接口中直接添加三个方法。侵入性更大。
+这样 `validateClosure()` 直接基于已注册资产内容做验证，不再额外引入一套 lookup 接口。
 
 ### 2.4 插入 StagedPublish 流程
 
@@ -446,17 +430,12 @@ Step 1: 交付件 A（contract 嵌入 skill）           ✅ 已完成 PR#6
 Step 2: 交付件 B（closure validation）             ✅ 已完成 PR#6
 Step 3: 交付件 C（evolve 路径对齐）                ✅ 已完成 PR#6
 
-Step 4: 交付件 D（create-task + accept-task）      ⬜ 待实现
-  4a. 新增 DTO (CreateTaskReq/Resp, AcceptTaskReq/Resp)
-  4b. AdminService.CreateTask + AcceptTask 方法
-  4c. pgstore adapter
-  4d. HTTP handler + 路由注册
-  4e. 单元测试 + 路由测试
-  → 验证：create-task → accept-task → enter-room 全链路
+Step 4: 交付件 D（create-task + accept-task）      ✅ 已完成 PR#7
+  → 已交付 DTO / AdminService / pgstore / HTTP handler / 单元测试 / 路由测试
 
-Step 5: 端到端集成验证
-  → 验证：create-task → accept-task → request-plugin → enter-room
-    → contract 含 skills → submit-artifact → finish-node → complete
+Step 5: 端到端集成验证                            ✅ 已完成 PR#7
+  → 已验证：create-task → accept-task → request-plugin → enter-room
+    → contract 含 skills → submit-artifact → finish-node
 ```
 
 ## 5. 验证矩阵
@@ -471,13 +450,13 @@ Step 5: 端到端集成验证
 | expression 为 null 时 failed | B | 单元测试 | release.status == "failed" | ✅ |
 | expression 为 {} 时 failed | B | 单元测试 | release.status == "failed" | ✅ |
 | evolve activationCheck 验证 expression | C | 编译通过 | GetSkillSpec + isExecutableExpression | ✅ |
-| create-task 返回 201 | D | 单元测试 | status == "created" | ⬜ |
-| create-task 缺字段 → 422 | D | 单元测试 | validation error | ⬜ |
-| create-task 幂等 | D | 单元测试 | 重复 key 返回相同结果 | ⬜ |
-| accept-task 校验 task_type | D | 单元测试 | 不匹配 → 422 | ⬜ |
-| accept-task 设置 matched_room | D | 单元测试 | room_definition_id 已设 | ⬜ |
-| accept → enter-room 链路 | D | 集成测试 | enter-room 成功 | ⬜ |
-| 端到端全链路 | A+B+C+D | 集成测试 | 从 create-task 到 finish-node | ⬜ |
+| create-task 返回 201 | D | 单元测试 | status == "created" | ✅ |
+| create-task 缺字段 → 422 | D | 单元测试 | validation error | ✅ |
+| create-task 幂等 | D | 单元测试 | 重复 key 返回相同结果 | ✅ |
+| accept-task 校验 task_type | D | 单元测试 | 不匹配 → 422 | ✅ |
+| accept-task 设置 matched_room | D | 单元测试 | room_definition_id 已设 | ✅ |
+| accept → enter-room 链路 | D | 集成测试 | enter-room 成功 | ✅ |
+| 端到端全链路 | A+B+C+D | 集成测试 | 从 create-task 到 finish-node | ✅ |
 
 ## 6. 不涉及的文件
 

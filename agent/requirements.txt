@@ -1,0 +1,4 @@
+httpx>=0.27
+zeroconf>=0.140
+pyyaml>=6.0
+psutil>=5.9
