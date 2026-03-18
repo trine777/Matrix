@@ -155,6 +155,7 @@ func (m *mockReviewStore) PersistReviewSubmit(_ context.Context, p ReviewSubmitP
 		Decision:   p.Decision,
 		ReviewerID: p.ReviewerID,
 		Score:      p.Score,
+		Feedback:   p.Feedback,
 		CreatedAt:  time.Now(),
 	})
 	return nil

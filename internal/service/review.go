@@ -49,6 +49,7 @@ type ReviewInfo struct {
 	Decision   string    `json:"decision"`
 	ReviewerID string    `json:"reviewer_id"`
 	Score      *float64  `json:"score,omitempty"`
+	Feedback   string    `json:"feedback,omitempty"`
 	CreatedAt  time.Time `json:"created_at"`
 }
 

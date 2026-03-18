@@ -161,6 +161,7 @@ func (s *ReviewStore) ListReviewsByTask(ctx context.Context, taskID string) ([]s
 			Decision:   string(r.Decision),
 			ReviewerID: r.ReviewerID,
 			Score:      score,
+			Feedback:   r.Feedback.String,
 			CreatedAt:  r.CreatedAt,
 		}
 	}
