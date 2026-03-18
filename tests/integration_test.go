@@ -466,6 +466,46 @@ func TestIntegration_RoomPatch_StagedPromote(t *testing.T) {
 	})
 }
 
+// registerV2Assets inserts the v2 cells and nodes that the evolve tests need.
+// These are not in the bundle manifest — they are registered on-demand by the
+// evolve tests, matching the pattern where v2 assets enter via evolve, not deploy.
+func registerV2Assets(t *testing.T, pool *pgxpool.Pool) {
+	t.Helper()
+	ctx := context.Background()
+
+	// Upsert v2 cells.
+	for _, q := range []string{
+		`INSERT INTO cell_specs (cell_spec_id, cell_key, version, status, goal, input_schema, output_schema, skill_refs, plan, retry_policy, exit_conditions)
+		 VALUES ('cell-seo-data-evidence', 'cell-seo-data-evidence', 1, 'stable', 'evidence_organ', '{"type":"object"}', '{"type":"object"}',
+		         ARRAY['seo_data_evidence.extract_claims','seo_data_evidence.research_evidence','seo_data_evidence.build_citation_map','seo_data_evidence.compose_evidence_pack'],
+		         '{"compile_mode":"skill_linked"}', '{"max_retries":3}', '{"mode":"artifact_emitted"}')
+		 ON CONFLICT (cell_spec_id) DO NOTHING`,
+		`INSERT INTO cell_specs (cell_spec_id, cell_key, version, status, goal, input_schema, output_schema, skill_refs, plan, retry_policy, exit_conditions)
+		 VALUES ('cell-seo-article-writer-v2', 'cell-seo-article-writer', 2, 'stable', 'trunk_organ', '{"type":"object"}', '{"type":"object"}',
+		         ARRAY['seo_article_writer.extract_seo_intent','seo_article_writer.write_seo_body_v2'],
+		         '{"compile_mode":"skill_linked"}', '{"max_retries":3}', '{"mode":"artifact_emitted"}')
+		 ON CONFLICT (cell_spec_id) DO NOTHING`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("register v2 cell: %v", err)
+		}
+	}
+
+	// Upsert v2 nodes.
+	for _, q := range []string{
+		`INSERT INTO node_templates (node_template_id, node_key, version, status, name, node_type, main_cell_id, output_required_fields)
+		 VALUES ('node-data-evidence', 'node-data-evidence', 1, 'stable', 'Data Evidence', 'production', 'cell-seo-data-evidence', ARRAY['claim_map','evidence_pack','citation_map'])
+		 ON CONFLICT (node_template_id) DO NOTHING`,
+		`INSERT INTO node_templates (node_template_id, node_key, version, status, name, node_type, main_cell_id, output_required_fields)
+		 VALUES ('node-article-write-v2', 'node-article-write', 2, 'stable', 'Article Write v2', 'production', 'cell-seo-article-writer-v2', ARRAY['article_draft','final_output'])
+		 ON CONFLICT (node_template_id) DO NOTHING`,
+	} {
+		if _, err := pool.Exec(ctx, q); err != nil {
+			t.Fatalf("register v2 node: %v", err)
+		}
+	}
+}
+
 // TestIntegration_RoomEvolve_ArticlePathV2 tests the article_path v1→v2 upgrade
 // via room-evolve: insert node-data-evidence + replace node-article-write with
 // node-article-write-v2, producing a 5-step workflow.
@@ -479,8 +519,7 @@ func TestIntegration_RoomEvolve_ArticlePathV2(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Deploy current bundle to ensure all v2 assets are registered.
-	// Uses deploy/publish which handles replays, so safe to run even if assets exist.
+	// Deploy v1 bundle.
 	cleanupTestRelease(pool, "smoke-evolve-setup%", "evolve-setup%")
 	{
 		body, _ := json.Marshal(service.DeployRoomReq{
@@ -500,14 +539,8 @@ func TestIntegration_RoomEvolve_ArticlePathV2(t *testing.T) {
 		t.Logf("setup deploy: %d steps, publish=%s", len(deployResult.Steps), deployResult.Steps[1].Detail)
 	}
 
-	// Verify v2 assets are now in DB.
-	for _, nodeID := range []string{"node-data-evidence", "node-article-write-v2"} {
-		var n int
-		err := pool.QueryRow(ctx, "SELECT count(*) FROM node_templates WHERE node_template_id = $1", nodeID).Scan(&n)
-		if err != nil || n == 0 {
-			t.Fatalf("v2 asset %q not found in DB after deploy — manifest may be missing it", nodeID)
-		}
-	}
+	// Register v2 assets separately — they enter via evolve, not the v1 bundle.
+	registerV2Assets(t, pool)
 
 	// Clean up stale patch data.
 	pool.Exec(ctx, "DELETE FROM releases WHERE target_env = 'evolve-v2-test'")
@@ -646,7 +679,7 @@ func TestIntegration_ArticlePathV2_E2E(t *testing.T) {
 
 	ctx := context.Background()
 
-	// Deploy current bundle to ensure all v2 assets are registered.
+	// Deploy v1 bundle.
 	cleanupTestRelease(pool, "smoke-e2e-setup%", "e2e-setup%")
 	{
 		body, _ := json.Marshal(service.DeployRoomReq{
@@ -666,17 +699,8 @@ func TestIntegration_ArticlePathV2_E2E(t *testing.T) {
 		t.Logf("setup deploy: %d steps, publish=%s", len(deployResult.Steps), deployResult.Steps[1].Detail)
 	}
 
-	// Verify v2 assets are now in DB.
-	for _, id := range []string{"node-data-evidence", "node-article-write-v2", "cell-seo-data-evidence", "cell-seo-article-writer-v2"} {
-		var n int
-		pool.QueryRow(ctx, "SELECT count(*) FROM node_templates WHERE node_template_id = $1", id).Scan(&n)
-		if n == 0 {
-			pool.QueryRow(ctx, "SELECT count(*) FROM cell_specs WHERE cell_spec_id = $1", id).Scan(&n)
-		}
-		if n == 0 {
-			t.Fatalf("v2 asset %q not found in DB after deploy — manifest may be missing it", id)
-		}
-	}
+	// Register v2 assets separately — they enter via evolve, not the v1 bundle.
+	registerV2Assets(t, pool)
 
 	// Clean up stale patch data.
 	pool.Exec(ctx, "DELETE FROM releases WHERE target_env IN ('e2e-v2-test', 'dev') AND bundle_key = 'seo_engine_room' AND release_id LIKE 'patch-%'")
