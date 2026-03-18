@@ -136,13 +136,20 @@ func (m *mockStore) CreateTask(_ context.Context, req CreateTaskReq) error {
 	if m.tasks == nil {
 		m.tasks = make(map[string]*TaskSummary)
 	}
+	// Check idempotency_key conflict (simulates ON CONFLICT DO NOTHING).
+	for _, t := range m.tasks {
+		if t.IdempotencyKey == req.IdempotencyKey {
+			return ErrAlreadyExists
+		}
+	}
 	if _, ok := m.tasks[req.TaskID]; ok {
 		return ErrAlreadyExists
 	}
 	m.tasks[req.TaskID] = &TaskSummary{
-		TaskID:   req.TaskID,
-		TaskType: req.TaskType,
-		Status:   "created",
+		TaskID:         req.TaskID,
+		TaskType:       req.TaskType,
+		Status:         "created",
+		IdempotencyKey: req.IdempotencyKey,
 	}
 	return nil
 }
@@ -151,6 +158,17 @@ func (m *mockStore) GetTask(_ context.Context, taskID string) (*TaskSummary, err
 	if m.tasks != nil {
 		if t, ok := m.tasks[taskID]; ok {
 			return t, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (m *mockStore) GetTaskByIdempotencyKey(_ context.Context, key string) (*TaskSummary, error) {
+	if m.tasks != nil {
+		for _, t := range m.tasks {
+			if t.IdempotencyKey == key {
+				return t, nil
+			}
 		}
 	}
 	return nil, ErrNotFound
@@ -168,6 +186,10 @@ func (m *mockStore) GetRoomAcceptedTaskTypes(_ context.Context, roomDefID string
 func (m *mockStore) AcceptTask(_ context.Context, taskID, roomDefID string) error {
 	if m.tasks != nil {
 		if t, ok := m.tasks[taskID]; ok {
+			// Mirror real store: status guard inside "transaction".
+			if t.Status != "created" {
+				return ErrConflict
+			}
 			t.Status = "accepted"
 			t.MatchedRoomDefinitionID = roomDefID
 			return nil
@@ -806,17 +828,51 @@ func TestCreateTask_MissingFields(t *testing.T) {
 	}
 }
 
-func TestCreateTask_Duplicate(t *testing.T) {
+func TestCreateTask_IdempotentReplay(t *testing.T) {
 	store := newMockStore()
-	store.tasks = map[string]*TaskSummary{"t-1": {TaskID: "t-1", Status: "created"}}
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created", IdempotencyKey: "k"},
+	}
 	svc := NewAdminService(store)
 
-	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
-		TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+	// Same idempotency_key → returns existing task, no error.
+	resp, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
 		IdempotencyKey: "k", InputPayload: raw(`{}`),
 	})
-	if !errors.Is(err, ErrAlreadyExists) {
-		t.Fatalf("expected ErrAlreadyExists, got: %v", err)
+	if err != nil {
+		t.Fatalf("expected idempotent replay, got error: %v", err)
+	}
+	if resp.TaskID != "t-1" {
+		t.Fatalf("expected original task_id t-1, got: %s", resp.TaskID)
+	}
+	if resp.Status != "created" {
+		t.Fatalf("expected status created, got: %s", resp.Status)
+	}
+}
+
+func TestCreateTask_InputPayloadMustBeObject(t *testing.T) {
+	store := newMockStore()
+	svc := NewAdminService(store)
+
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{"string", `"hello"`},
+		{"array", `[1,2]`},
+		{"number", `42`},
+		{"null", `null`},
+		{"invalid json", `{broken`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+				TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+				IdempotencyKey: "k", InputPayload: raw(tc.payload),
+			})
+			assertValidationErr(t, err, "input_payload")
+		})
 	}
 }
 

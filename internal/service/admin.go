@@ -52,6 +52,7 @@ type AdminStore interface {
 	// Task lifecycle.
 	CreateTask(ctx context.Context, req CreateTaskReq) error
 	GetTask(ctx context.Context, taskID string) (*TaskSummary, error)
+	GetTaskByIdempotencyKey(ctx context.Context, key string) (*TaskSummary, error)
 	GetRoomAcceptedTaskTypes(ctx context.Context, roomDefinitionID string) ([]string, error)
 	AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error
 }
@@ -497,6 +498,7 @@ type TaskSummary struct {
 	TaskID                  string `json:"task_id"`
 	TaskType                string `json:"task_type"`
 	Status                  string `json:"status"`
+	IdempotencyKey          string `json:"idempotency_key,omitempty"`
 	MatchedRoomDefinitionID string `json:"matched_room_definition_id,omitempty"`
 }
 
@@ -517,7 +519,22 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 		return nil, validationErr("input_payload", "required")
 	}
 
-	if err := s.store.CreateTask(ctx, req); err != nil {
+	// input_payload must be a JSON object, not array/string/number/null.
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(req.InputPayload, &obj); err != nil || obj == nil {
+		return nil, validationErr("input_payload", "must be a JSON object")
+	}
+
+	err := s.store.CreateTask(ctx, req)
+	if errors.Is(err, ErrAlreadyExists) {
+		// Idempotent replay: return existing task for same idempotency_key.
+		existing, lookupErr := s.store.GetTaskByIdempotencyKey(ctx, req.IdempotencyKey)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		return &CreateTaskResp{TaskID: existing.TaskID, Status: existing.Status}, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	return &CreateTaskResp{TaskID: req.TaskID, Status: "created"}, nil
@@ -531,12 +548,11 @@ func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*Acce
 		return nil, validationErr("room_definition_id", "required")
 	}
 
+	// Read task for T1 guard (task_type check). The authoritative status
+	// check happens inside store.AcceptTask under SELECT ... FOR UPDATE.
 	task, err := s.store.GetTask(ctx, req.TaskID)
 	if err != nil {
 		return nil, err
-	}
-	if task.Status != "created" {
-		return nil, ErrConflict
 	}
 
 	// T1 guard: task_type must be in room's accepted_task_types.
@@ -555,6 +571,7 @@ func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*Acce
 		return nil, validationErr("task_type", fmt.Sprintf("%q not in room's accepted_task_types", task.TaskType))
 	}
 
+	// AcceptTask checks status == "created" inside a transaction with row lock.
 	if err := s.store.AcceptTask(ctx, req.TaskID, req.RoomDefinitionID); err != nil {
 		return nil, err
 	}

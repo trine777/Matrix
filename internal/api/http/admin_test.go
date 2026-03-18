@@ -117,6 +117,10 @@ func (s *minimalStore) GetTask(_ context.Context, taskID string) (*service.TaskS
 	return &service.TaskSummary{TaskID: taskID, TaskType: "test", Status: "created"}, nil
 }
 
+func (s *minimalStore) GetTaskByIdempotencyKey(_ context.Context, _ string) (*service.TaskSummary, error) {
+	return nil, service.ErrNotFound
+}
+
 func (s *minimalStore) GetRoomAcceptedTaskTypes(_ context.Context, _ string) ([]string, error) {
 	return []string{"test"}, nil
 }

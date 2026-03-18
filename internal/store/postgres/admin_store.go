@@ -221,7 +221,12 @@ func (s *AdminStore) CreateTask(ctx context.Context, req service.CreateTaskReq) 
 		InputPayload:     req.InputPayload,
 		RequestedRoomKey: optText(req.RequestedRoomKey),
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// ON CONFLICT (idempotency_key) DO NOTHING — idempotent replay.
+		return service.ErrAlreadyExists
+	}
 	if isUniqueViolation(err) {
+		// task_id PK conflict.
 		return service.ErrAlreadyExists
 	}
 	return err
@@ -239,6 +244,24 @@ func (s *AdminStore) GetTask(ctx context.Context, taskID string) (*service.TaskS
 		TaskID:                  t.TaskID,
 		TaskType:                t.TaskType,
 		Status:                  string(t.Status),
+		IdempotencyKey:          t.IdempotencyKey,
+		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
+	}, nil
+}
+
+func (s *AdminStore) GetTaskByIdempotencyKey(ctx context.Context, key string) (*service.TaskSummary, error) {
+	t, err := New(s.pool).GetTaskByIdempotencyKey(ctx, key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &service.TaskSummary{
+		TaskID:                  t.TaskID,
+		TaskType:                t.TaskType,
+		Status:                  string(t.Status),
+		IdempotencyKey:          t.IdempotencyKey,
 		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
 	}, nil
 }
@@ -262,6 +285,19 @@ func (s *AdminStore) AcceptTask(ctx context.Context, taskID, roomDefinitionID st
 	defer tx.Rollback(ctx)
 
 	q := New(tx)
+
+	// Lock the row and check status atomically to prevent concurrent double-accept.
+	task, err := q.GetTaskForUpdate(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return service.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if task.Status != TaskStatusCreated {
+		return service.ErrConflict
+	}
+
 	if _, err := q.UpdateTaskStatus(ctx, UpdateTaskStatusParams{
 		TaskID: taskID,
 		Status: TaskStatusAccepted,

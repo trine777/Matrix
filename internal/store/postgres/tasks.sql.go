@@ -20,7 +20,8 @@ INSERT INTO tasks (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     'created', now(), now()
-) RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score
+) ON CONFLICT (idempotency_key) DO NOTHING
+RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score
 `
 
 type CreateTaskParams struct {
@@ -94,6 +95,33 @@ func (q *Queries) GetTask(ctx context.Context, taskID string) (Task, error) {
 const getTaskByIdempotencyKey = `-- name: GetTaskByIdempotencyKey :one
 SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score FROM tasks WHERE idempotency_key = $1
 `
+
+const getTaskForUpdate = `-- name: GetTaskForUpdate :one
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score FROM tasks WHERE task_id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetTaskForUpdate(ctx context.Context, taskID string) (Task, error) {
+	row := q.db.QueryRow(ctx, getTaskForUpdate, taskID)
+	var i Task
+	err := row.Scan(
+		&i.TaskID,
+		&i.TaskType,
+		&i.RequesterID,
+		&i.IdempotencyKey,
+		&i.IntentHint,
+		&i.InputPayload,
+		&i.RequestedRoomKey,
+		&i.MatchedRoomDefinitionID,
+		&i.Status,
+		&i.CurrentReviewRef,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.InstanceRefs,
+		&i.CurrentRevision,
+		&i.Score,
+	)
+	return i, err
+}
 
 func (q *Queries) GetTaskByIdempotencyKey(ctx context.Context, idempotencyKey string) (Task, error) {
 	row := q.db.QueryRow(ctx, getTaskByIdempotencyKey, idempotencyKey)
