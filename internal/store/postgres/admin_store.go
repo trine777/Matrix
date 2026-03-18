@@ -262,6 +262,9 @@ func (s *AdminStore) GetTaskByIdempotencyKey(ctx context.Context, key string) (*
 		TaskType:                t.TaskType,
 		Status:                  string(t.Status),
 		IdempotencyKey:          t.IdempotencyKey,
+		RequesterID:             t.RequesterID,
+		IntentHint:              t.IntentHint.String,
+		RequestedRoomKey:        t.RequestedRoomKey.String,
 		InputPayload:            t.InputPayload,
 		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
 	}, nil

@@ -147,11 +147,14 @@ func (m *mockStore) CreateTask(_ context.Context, req CreateTaskReq) error {
 		return ErrTaskIDConflict
 	}
 	m.tasks[req.TaskID] = &TaskSummary{
-		TaskID:         req.TaskID,
-		TaskType:       req.TaskType,
-		Status:         "created",
-		IdempotencyKey: req.IdempotencyKey,
-		InputPayload:   req.InputPayload,
+		TaskID:           req.TaskID,
+		TaskType:         req.TaskType,
+		Status:           "created",
+		IdempotencyKey:   req.IdempotencyKey,
+		RequesterID:      req.RequesterID,
+		IntentHint:       req.IntentHint,
+		RequestedRoomKey: req.RequestedRoomKey,
+		InputPayload:     req.InputPayload,
 	}
 	return nil
 }
@@ -830,15 +833,16 @@ func TestCreateTask_MissingFields(t *testing.T) {
 	}
 }
 
-func TestCreateTask_IdempotentReplay_SamePayload(t *testing.T) {
+func TestCreateTask_IdempotentReplay_SameBody(t *testing.T) {
 	store := newMockStore()
 	store.tasks = map[string]*TaskSummary{
-		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created",
-			IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`)},
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{"topic":"hello"}`)},
 	}
 	svc := NewAdminService(store)
 
-	// Same idempotency_key + same payload → returns existing task.
+	// Same idempotency_key + identical full request body → returns existing task.
 	resp, err := svc.CreateTask(context.Background(), CreateTaskReq{
 		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
 		IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`),
@@ -854,12 +858,13 @@ func TestCreateTask_IdempotentReplay_SamePayload(t *testing.T) {
 func TestCreateTask_IdempotentReplay_DifferentPayload(t *testing.T) {
 	store := newMockStore()
 	store.tasks = map[string]*TaskSummary{
-		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created",
-			IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`)},
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{"topic":"hello"}`)},
 	}
 	svc := NewAdminService(store)
 
-	// Same idempotency_key + different payload → ErrPayloadMismatch.
+	// Same idempotency_key + different input_payload → ErrPayloadMismatch.
 	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
 		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
 		IdempotencyKey: "k", InputPayload: raw(`{"topic":"different"}`),
@@ -869,11 +874,50 @@ func TestCreateTask_IdempotentReplay_DifferentPayload(t *testing.T) {
 	}
 }
 
+func TestCreateTask_IdempotentReplay_DifferentTaskType(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + same payload but different task_type → mismatch.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "translate", RequesterID: "r",
+		IdempotencyKey: "k", InputPayload: raw(`{}`),
+	})
+	if !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("expected ErrPayloadMismatch for different task_type, got: %v", err)
+	}
+}
+
+func TestCreateTask_IdempotentReplay_DifferentRequester(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r1",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + same payload but different requester_id → mismatch.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "seo", RequesterID: "r2",
+		IdempotencyKey: "k", InputPayload: raw(`{}`),
+	})
+	if !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("expected ErrPayloadMismatch for different requester_id, got: %v", err)
+	}
+}
+
 func TestCreateTask_TaskIDConflict(t *testing.T) {
 	store := newMockStore()
 	store.tasks = map[string]*TaskSummary{
-		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created",
-			IdempotencyKey: "k1", InputPayload: raw(`{}`)},
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k1",
+			InputPayload: raw(`{}`)},
 	}
 	svc := NewAdminService(store)
 

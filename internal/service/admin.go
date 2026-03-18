@@ -501,7 +501,10 @@ type TaskSummary struct {
 	TaskType                string          `json:"task_type"`
 	Status                  string          `json:"status"`
 	IdempotencyKey          string          `json:"idempotency_key,omitempty"`
-	InputPayload            json.RawMessage `json:"-"` // internal: only populated by GetTaskByIdempotencyKey
+	RequesterID             string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	IntentHint              string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	RequestedRoomKey        string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	InputPayload            json.RawMessage `json:"-"` // internal: populated by GetTaskByIdempotencyKey
 	MatchedRoomDefinitionID string          `json:"matched_room_definition_id,omitempty"`
 }
 
@@ -533,12 +536,12 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 		return nil, ErrConflict
 	}
 	if errors.Is(err, ErrAlreadyExists) {
-		// Idempotency key already used — check if payload matches.
+		// Idempotency key already used — verify full request body matches.
 		existing, lookupErr := s.store.GetTaskByIdempotencyKey(ctx, req.IdempotencyKey)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}
-		if !payloadEqual(req.InputPayload, existing.InputPayload) {
+		if !requestEqual(req, existing) {
 			return nil, ErrPayloadMismatch
 		}
 		return &CreateTaskResp{TaskID: existing.TaskID, Status: existing.Status}, nil
@@ -549,8 +552,27 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 	return &CreateTaskResp{TaskID: req.TaskID, Status: "created"}, nil
 }
 
-// payloadEqual compares two JSON payloads by canonical form.
-func payloadEqual(a, b json.RawMessage) bool {
+// requestEqual compares all semantically meaningful fields of a CreateTaskReq
+// against the stored task to enforce the full idempotency contract:
+// same key + same body → replay, same key + different body → conflict.
+func requestEqual(req CreateTaskReq, existing *TaskSummary) bool {
+	if req.TaskType != existing.TaskType {
+		return false
+	}
+	if req.RequesterID != existing.RequesterID {
+		return false
+	}
+	if req.IntentHint != existing.IntentHint {
+		return false
+	}
+	if req.RequestedRoomKey != existing.RequestedRoomKey {
+		return false
+	}
+	return jsonEqual(req.InputPayload, existing.InputPayload)
+}
+
+// jsonEqual compares two JSON values by canonical form.
+func jsonEqual(a, b json.RawMessage) bool {
 	var va, vb interface{}
 	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
 		return false
