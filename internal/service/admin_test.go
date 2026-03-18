@@ -142,14 +142,16 @@ func (m *mockStore) CreateTask(_ context.Context, req CreateTaskReq) error {
 			return ErrAlreadyExists
 		}
 	}
+	// Check task_id PK conflict (distinct from idempotency_key replay).
 	if _, ok := m.tasks[req.TaskID]; ok {
-		return ErrAlreadyExists
+		return ErrTaskIDConflict
 	}
 	m.tasks[req.TaskID] = &TaskSummary{
 		TaskID:         req.TaskID,
 		TaskType:       req.TaskType,
 		Status:         "created",
 		IdempotencyKey: req.IdempotencyKey,
+		InputPayload:   req.InputPayload,
 	}
 	return nil
 }
@@ -828,17 +830,18 @@ func TestCreateTask_MissingFields(t *testing.T) {
 	}
 }
 
-func TestCreateTask_IdempotentReplay(t *testing.T) {
+func TestCreateTask_IdempotentReplay_SamePayload(t *testing.T) {
 	store := newMockStore()
 	store.tasks = map[string]*TaskSummary{
-		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created", IdempotencyKey: "k"},
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created",
+			IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`)},
 	}
 	svc := NewAdminService(store)
 
-	// Same idempotency_key → returns existing task, no error.
+	// Same idempotency_key + same payload → returns existing task.
 	resp, err := svc.CreateTask(context.Background(), CreateTaskReq{
 		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
-		IdempotencyKey: "k", InputPayload: raw(`{}`),
+		IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`),
 	})
 	if err != nil {
 		t.Fatalf("expected idempotent replay, got error: %v", err)
@@ -846,8 +849,41 @@ func TestCreateTask_IdempotentReplay(t *testing.T) {
 	if resp.TaskID != "t-1" {
 		t.Fatalf("expected original task_id t-1, got: %s", resp.TaskID)
 	}
-	if resp.Status != "created" {
-		t.Fatalf("expected status created, got: %s", resp.Status)
+}
+
+func TestCreateTask_IdempotentReplay_DifferentPayload(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created",
+			IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + different payload → ErrPayloadMismatch.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
+		IdempotencyKey: "k", InputPayload: raw(`{"topic":"different"}`),
+	})
+	if !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("expected ErrPayloadMismatch, got: %v", err)
+	}
+}
+
+func TestCreateTask_TaskIDConflict(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created",
+			IdempotencyKey: "k1", InputPayload: raw(`{}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same task_id but different idempotency_key → ErrConflict.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+		IdempotencyKey: "k2", InputPayload: raw(`{}`),
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for task_id collision, got: %v", err)
 	}
 }
 

@@ -167,6 +167,14 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
+	if errors.Is(err, service.ErrPayloadMismatch) {
+		writeError(w, http.StatusConflict, "idempotency_key reused with different payload")
+		return
+	}
+	if errors.Is(err, service.ErrTaskIDConflict) {
+		writeError(w, http.StatusConflict, "task_id already exists")
+		return
+	}
 	if errors.Is(err, service.ErrAlreadyExists) {
 		writeError(w, http.StatusConflict, "asset already exists")
 		return

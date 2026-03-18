@@ -10,8 +10,10 @@ import (
 
 // Domain errors returned by AdminService methods.
 var (
-	ErrAlreadyExists = errors.New("already exists")
-	ErrNotFound      = errors.New("not found")
+	ErrAlreadyExists   = errors.New("already exists")
+	ErrNotFound        = errors.New("not found")
+	ErrTaskIDConflict  = errors.New("task_id already exists")
+	ErrPayloadMismatch = errors.New("idempotency_key reused with different payload")
 )
 
 // ValidationError indicates a client-supplied value is invalid.
@@ -495,11 +497,12 @@ type AcceptTaskResp struct {
 }
 
 type TaskSummary struct {
-	TaskID                  string `json:"task_id"`
-	TaskType                string `json:"task_type"`
-	Status                  string `json:"status"`
-	IdempotencyKey          string `json:"idempotency_key,omitempty"`
-	MatchedRoomDefinitionID string `json:"matched_room_definition_id,omitempty"`
+	TaskID                  string          `json:"task_id"`
+	TaskType                string          `json:"task_type"`
+	Status                  string          `json:"status"`
+	IdempotencyKey          string          `json:"idempotency_key,omitempty"`
+	InputPayload            json.RawMessage `json:"-"` // internal: only populated by GetTaskByIdempotencyKey
+	MatchedRoomDefinitionID string          `json:"matched_room_definition_id,omitempty"`
 }
 
 func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*CreateTaskResp, error) {
@@ -526,11 +529,17 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 	}
 
 	err := s.store.CreateTask(ctx, req)
+	if errors.Is(err, ErrTaskIDConflict) {
+		return nil, ErrConflict
+	}
 	if errors.Is(err, ErrAlreadyExists) {
-		// Idempotent replay: return existing task for same idempotency_key.
+		// Idempotency key already used — check if payload matches.
 		existing, lookupErr := s.store.GetTaskByIdempotencyKey(ctx, req.IdempotencyKey)
 		if lookupErr != nil {
 			return nil, lookupErr
+		}
+		if !payloadEqual(req.InputPayload, existing.InputPayload) {
+			return nil, ErrPayloadMismatch
 		}
 		return &CreateTaskResp{TaskID: existing.TaskID, Status: existing.Status}, nil
 	}
@@ -538,6 +547,20 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 		return nil, err
 	}
 	return &CreateTaskResp{TaskID: req.TaskID, Status: "created"}, nil
+}
+
+// payloadEqual compares two JSON payloads by canonical form.
+func payloadEqual(a, b json.RawMessage) bool {
+	var va, vb interface{}
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return false
+	}
+	ca, err1 := json.Marshal(va)
+	cb, err2 := json.Marshal(vb)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return string(ca) == string(cb)
 }
 
 func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*AcceptTaskResp, error) {

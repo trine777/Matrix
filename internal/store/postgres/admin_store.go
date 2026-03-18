@@ -226,8 +226,8 @@ func (s *AdminStore) CreateTask(ctx context.Context, req service.CreateTaskReq) 
 		return service.ErrAlreadyExists
 	}
 	if isUniqueViolation(err) {
-		// task_id PK conflict.
-		return service.ErrAlreadyExists
+		// task_id PK conflict — distinct from idempotency_key replay.
+		return service.ErrTaskIDConflict
 	}
 	return err
 }
@@ -262,6 +262,7 @@ func (s *AdminStore) GetTaskByIdempotencyKey(ctx context.Context, key string) (*
 		TaskType:                t.TaskType,
 		Status:                  string(t.Status),
 		IdempotencyKey:          t.IdempotencyKey,
+		InputPayload:            t.InputPayload,
 		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
 	}, nil
 }
