@@ -474,6 +474,25 @@ func registerV2Assets(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	ctx := context.Background()
 
+	// Upsert v2 skills not present in the v1 bundle.
+	// activationCheck requires every skill_ref in a cell to exist with an executable expression.
+	v2Skills := []string{
+		"seo_data_evidence.extract_claims",
+		"seo_data_evidence.research_evidence",
+		"seo_data_evidence.build_citation_map",
+		"seo_data_evidence.compose_evidence_pack",
+		"seo_article_writer.write_seo_body_v2",
+	}
+	for _, sid := range v2Skills {
+		_, err := pool.Exec(ctx,
+			`INSERT INTO skill_specs (skill_spec_id, skill_key, version, status, name, skeleton, expression, constraints)
+			 VALUES ($1, $1, 1, 'stable', $1, '{}', '{"type":"prompt"}', '{}')
+			 ON CONFLICT (skill_spec_id) DO NOTHING`, sid)
+		if err != nil {
+			t.Fatalf("register v2 skill %s: %v", sid, err)
+		}
+	}
+
 	// Upsert v2 cells.
 	for _, q := range []string{
 		`INSERT INTO cell_specs (cell_spec_id, cell_key, version, status, goal, input_schema, output_schema, skill_refs, plan, retry_policy, exit_conditions)
