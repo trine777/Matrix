@@ -18,6 +18,8 @@ import (
 	"github.com/windborneos/matrix/internal/worker"
 )
 
+var gitSHA = "dev"
+
 func main() {
 	cfg := loadConfig()
 
@@ -98,13 +100,14 @@ func main() {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"name":"Matrix v1","status":"running"}`))
+		w.Write([]byte(`{"name":"Matrix v1","status":"running","sha":"` + gitSHA + `"}`))
 	})
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"status":"ok"}`))
+		w.Write([]byte(`{"status":"ok","sha":"` + gitSHA + `"}`))
 	})
 
+	handler.GitSHA = gitSHA
 	handler.RegisterPixelRoutes(mux)
 	handler.RegisterAdminRoutes(mux, adminSvc)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
