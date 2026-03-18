@@ -5,12 +5,6 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      deploy:
-        description: "Deploy to Fly.io"
-        type: boolean
-        default: true
 
 jobs:
   test:
@@ -34,7 +28,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.24"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -51,9 +45,8 @@ jobs:
           PGPASSWORD: matrix
           PGDATABASE: matrix_test
         run: |
-          for f in db/migrations/*.up.sql; do
-            psql -f "$f"
-          done
+          psql -f db/migrations/001_initial_schema.up.sql
+          psql -f db/migrations/002_release_ledger.up.sql
 
       - name: Build
         run: go build ./...
@@ -69,9 +62,7 @@ jobs:
 
   deploy:
     needs: test
-    if: >
-      github.ref == 'refs/heads/main' &&
-      (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.deploy))
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -79,6 +70,6 @@ jobs:
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
       - name: Deploy to Fly.io
-        run: flyctl deploy --remote-only --build-arg GIT_SHA=${{ github.sha }}
+        run: flyctl deploy --remote-only
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
