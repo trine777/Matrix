@@ -6,13 +6,17 @@ INSERT INTO tasks (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7,
     'created', now(), now()
-) RETURNING *;
+) ON CONFLICT (idempotency_key) DO NOTHING
+RETURNING *;
 
 -- name: GetTask :one
 SELECT * FROM tasks WHERE task_id = $1;
 
 -- name: GetTaskByIdempotencyKey :one
 SELECT * FROM tasks WHERE idempotency_key = $1;
+
+-- name: GetTaskForUpdate :one
+SELECT * FROM tasks WHERE task_id = $1 FOR UPDATE;
 
 -- name: UpdateTaskStatus :one
 UPDATE tasks

@@ -148,6 +148,14 @@ func (m *deployMock) RegisterRoom(_ context.Context, req RegisterRoomReq, _ []Au
 	return nil
 }
 
+// === Task lifecycle stubs (AdminStore) ===
+
+func (m *deployMock) CreateTask(_ context.Context, _ CreateTaskReq) error            { return nil }
+func (m *deployMock) GetTask(_ context.Context, id string) (*TaskSummary, error)     { return &TaskSummary{TaskID: id, Status: "created"}, nil }
+func (m *deployMock) GetTaskByIdempotencyKey(_ context.Context, _ string) (*TaskSummary, error) { return nil, ErrNotFound }
+func (m *deployMock) GetRoomAcceptedTaskTypes(_ context.Context, _ string) ([]string, error) { return nil, nil }
+func (m *deployMock) AcceptTask(_ context.Context, _, _ string) error                { return nil }
+
 // === PublishStore ===
 
 func (m *deployMock) CreateRelease(_ context.Context, p CreateReleaseParams) error {
@@ -602,11 +610,11 @@ func TestDeployRoom_SeoEngine(t *testing.T) {
 	}
 
 	// Verify assets registered.
-	if len(mock.cells) != 11 {
-		t.Errorf("registered %d cells, want 11", len(mock.cells))
+	if len(mock.cells) != 9 {
+		t.Errorf("registered %d cells, want 9", len(mock.cells))
 	}
-	if len(mock.nodes) != 11 {
-		t.Errorf("registered %d nodes, want 11", len(mock.nodes))
+	if len(mock.nodes) != 9 {
+		t.Errorf("registered %d nodes, want 9", len(mock.nodes))
 	}
 	if len(mock.workflows) != 3 {
 		t.Errorf("registered %d workflows, want 3", len(mock.workflows))

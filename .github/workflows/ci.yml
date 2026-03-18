@@ -59,3 +59,17 @@ jobs:
           DATABASE_URL: postgres://matrix:matrix@localhost:5432/matrix_test?sslmode=disable
           MATRIX_W1_SCRIPT: scripts/validate_room_bundle.py
         run: go test ./... -v -count=1
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Deploy to Fly.io
+        run: flyctl deploy --remote-only
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

@@ -30,6 +30,12 @@ Owner: `Matrix post-v1`
 - `post-v1` 版本化需求、执行设计、排期、归档总入口
 - 当前所有新增需求应优先从这里开始
 
+4. [`retro/`](./retro/)
+定位：
+- 流程复盘存档（需求分析、实现、review 环节的失误案例）
+- 每份复盘带根因分析和后续检查清单
+- 新需求 review 时必须对照 retro 检查清单
+
 ## 历史归档
 
 1. [`demo-extract/`](./demo-extract/)

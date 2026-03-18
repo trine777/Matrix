@@ -16,6 +16,9 @@ type mockStore struct {
 	workflows map[string]bool
 	rooms     map[string]bool
 
+	tasks         map[string]*TaskSummary
+	roomTaskTypes map[string][]string // roomDefID → accepted_task_types
+
 	createErr error // injectable error
 
 	lastAuth []AuthEntry
@@ -122,6 +125,82 @@ func (m *mockStore) RegisterRoom(_ context.Context, req RegisterRoomReq, auth []
 	m.lastAuth = auth
 	m.lastACL = acl
 	return nil
+}
+
+// --- Task lifecycle mock support ---
+
+func (m *mockStore) CreateTask(_ context.Context, req CreateTaskReq) error {
+	if m.createErr != nil {
+		return m.createErr
+	}
+	if m.tasks == nil {
+		m.tasks = make(map[string]*TaskSummary)
+	}
+	// Check idempotency_key conflict (simulates ON CONFLICT DO NOTHING).
+	for _, t := range m.tasks {
+		if t.IdempotencyKey == req.IdempotencyKey {
+			return ErrAlreadyExists
+		}
+	}
+	// Check task_id PK conflict (distinct from idempotency_key replay).
+	if _, ok := m.tasks[req.TaskID]; ok {
+		return ErrTaskIDConflict
+	}
+	m.tasks[req.TaskID] = &TaskSummary{
+		TaskID:           req.TaskID,
+		TaskType:         req.TaskType,
+		Status:           "created",
+		IdempotencyKey:   req.IdempotencyKey,
+		RequesterID:      req.RequesterID,
+		IntentHint:       req.IntentHint,
+		RequestedRoomKey: req.RequestedRoomKey,
+		InputPayload:     req.InputPayload,
+	}
+	return nil
+}
+
+func (m *mockStore) GetTask(_ context.Context, taskID string) (*TaskSummary, error) {
+	if m.tasks != nil {
+		if t, ok := m.tasks[taskID]; ok {
+			return t, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (m *mockStore) GetTaskByIdempotencyKey(_ context.Context, key string) (*TaskSummary, error) {
+	if m.tasks != nil {
+		for _, t := range m.tasks {
+			if t.IdempotencyKey == key {
+				return t, nil
+			}
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (m *mockStore) GetRoomAcceptedTaskTypes(_ context.Context, roomDefID string) ([]string, error) {
+	if m.roomTaskTypes != nil {
+		if types, ok := m.roomTaskTypes[roomDefID]; ok {
+			return types, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (m *mockStore) AcceptTask(_ context.Context, taskID, roomDefID string) error {
+	if m.tasks != nil {
+		if t, ok := m.tasks[taskID]; ok {
+			// Mirror real store: status guard inside "transaction".
+			if t.Status != "created" {
+				return ErrConflict
+			}
+			t.Status = "accepted"
+			t.MatchedRoomDefinitionID = roomDefID
+			return nil
+		}
+	}
+	return ErrNotFound
 }
 
 // --- Helpers ---
@@ -710,4 +789,261 @@ func TestRegistrationOrder_RoomBeforeWorkflow(t *testing.T) {
 		InstancePolicy:    raw(`{}`),
 	})
 	assertValidationErr(t, err, "workflow_paths")
+}
+
+// ============================================================
+// CreateTask Tests
+// ============================================================
+
+func TestCreateTask_Happy(t *testing.T) {
+	store := newMockStore()
+	store.tasks = make(map[string]*TaskSummary)
+	svc := NewAdminService(store)
+
+	resp, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-1", TaskType: "seo", RequesterID: "req-1",
+		IdempotencyKey: "idem-1", InputPayload: raw(`{"url":"example.com"}`),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.TaskID != "t-1" || resp.Status != "created" {
+		t.Fatalf("unexpected resp: %+v", resp)
+	}
+}
+
+func TestCreateTask_MissingFields(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	cases := []struct {
+		name  string
+		req   CreateTaskReq
+		field string
+	}{
+		{"no task_id", CreateTaskReq{TaskType: "t", RequesterID: "r", IdempotencyKey: "k", InputPayload: raw(`{}`)}, "task_id"},
+		{"no task_type", CreateTaskReq{TaskID: "t", RequesterID: "r", IdempotencyKey: "k", InputPayload: raw(`{}`)}, "task_type"},
+		{"no requester_id", CreateTaskReq{TaskID: "t", TaskType: "t", IdempotencyKey: "k", InputPayload: raw(`{}`)}, "requester_id"},
+		{"no idempotency_key", CreateTaskReq{TaskID: "t", TaskType: "t", RequesterID: "r", InputPayload: raw(`{}`)}, "idempotency_key"},
+		{"no input_payload", CreateTaskReq{TaskID: "t", TaskType: "t", RequesterID: "r", IdempotencyKey: "k"}, "input_payload"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.CreateTask(context.Background(), tc.req)
+			assertValidationErr(t, err, tc.field)
+		})
+	}
+}
+
+func TestCreateTask_IdempotentReplay_SameBody(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{"topic":"hello"}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + identical full request body → returns existing task.
+	resp, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
+		IdempotencyKey: "k", InputPayload: raw(`{"topic":"hello"}`),
+	})
+	if err != nil {
+		t.Fatalf("expected idempotent replay, got error: %v", err)
+	}
+	if resp.TaskID != "t-1" {
+		t.Fatalf("expected original task_id t-1, got: %s", resp.TaskID)
+	}
+}
+
+func TestCreateTask_IdempotentReplay_DifferentPayload(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{"topic":"hello"}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + different input_payload → ErrPayloadMismatch.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "seo", RequesterID: "r",
+		IdempotencyKey: "k", InputPayload: raw(`{"topic":"different"}`),
+	})
+	if !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("expected ErrPayloadMismatch, got: %v", err)
+	}
+}
+
+func TestCreateTask_IdempotentReplay_DifferentTaskType(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + same payload but different task_type → mismatch.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "translate", RequesterID: "r",
+		IdempotencyKey: "k", InputPayload: raw(`{}`),
+	})
+	if !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("expected ErrPayloadMismatch for different task_type, got: %v", err)
+	}
+}
+
+func TestCreateTask_IdempotentReplay_DifferentRequester(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r1",
+			Status: "created", IdempotencyKey: "k",
+			InputPayload: raw(`{}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same idempotency_key + same payload but different requester_id → mismatch.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-new", TaskType: "seo", RequesterID: "r2",
+		IdempotencyKey: "k", InputPayload: raw(`{}`),
+	})
+	if !errors.Is(err, ErrPayloadMismatch) {
+		t.Fatalf("expected ErrPayloadMismatch for different requester_id, got: %v", err)
+	}
+}
+
+func TestCreateTask_TaskIDConflict(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+			Status: "created", IdempotencyKey: "k1",
+			InputPayload: raw(`{}`)},
+	}
+	svc := NewAdminService(store)
+
+	// Same task_id but different idempotency_key → ErrConflict.
+	_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+		TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+		IdempotencyKey: "k2", InputPayload: raw(`{}`),
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for task_id collision, got: %v", err)
+	}
+}
+
+func TestCreateTask_InputPayloadMustBeObject(t *testing.T) {
+	store := newMockStore()
+	svc := NewAdminService(store)
+
+	cases := []struct {
+		name    string
+		payload string
+	}{
+		{"string", `"hello"`},
+		{"array", `[1,2]`},
+		{"number", `42`},
+		{"null", `null`},
+		{"invalid json", `{broken`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.CreateTask(context.Background(), CreateTaskReq{
+				TaskID: "t-1", TaskType: "seo", RequesterID: "r",
+				IdempotencyKey: "k", InputPayload: raw(tc.payload),
+			})
+			assertValidationErr(t, err, "input_payload")
+		})
+	}
+}
+
+// ============================================================
+// AcceptTask Tests
+// ============================================================
+
+func TestAcceptTask_Happy(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created"},
+	}
+	store.roomTaskTypes = map[string][]string{
+		"room-1": {"seo", "translate"},
+	}
+	svc := NewAdminService(store)
+
+	resp, err := svc.AcceptTask(context.Background(), AcceptTaskReq{
+		TaskID: "t-1", RoomDefinitionID: "room-1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.TaskID != "t-1" || resp.Status != "accepted" {
+		t.Fatalf("unexpected resp: %+v", resp)
+	}
+	if store.tasks["t-1"].Status != "accepted" {
+		t.Fatalf("task should be accepted, got %s", store.tasks["t-1"].Status)
+	}
+}
+
+func TestAcceptTask_WrongStatus(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "accepted"},
+	}
+	store.roomTaskTypes = map[string][]string{"room-1": {"seo"}}
+	svc := NewAdminService(store)
+
+	_, err := svc.AcceptTask(context.Background(), AcceptTaskReq{
+		TaskID: "t-1", RoomDefinitionID: "room-1",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict, got: %v", err)
+	}
+}
+
+func TestAcceptTask_TaskTypeNotAccepted(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created"},
+	}
+	store.roomTaskTypes = map[string][]string{
+		"room-1": {"translate"}, // seo not in list
+	}
+	svc := NewAdminService(store)
+
+	_, err := svc.AcceptTask(context.Background(), AcceptTaskReq{
+		TaskID: "t-1", RoomDefinitionID: "room-1",
+	})
+	assertValidationErr(t, err, "task_type")
+}
+
+func TestAcceptTask_TaskNotFound(t *testing.T) {
+	store := newMockStore()
+	store.tasks = make(map[string]*TaskSummary) // empty
+	store.roomTaskTypes = map[string][]string{"room-1": {"seo"}}
+	svc := NewAdminService(store)
+
+	_, err := svc.AcceptTask(context.Background(), AcceptTaskReq{
+		TaskID: "nonexistent", RoomDefinitionID: "room-1",
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got: %v", err)
+	}
+}
+
+func TestAcceptTask_MissingFields(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	cases := []struct {
+		name  string
+		req   AcceptTaskReq
+		field string
+	}{
+		{"no task_id", AcceptTaskReq{RoomDefinitionID: "r"}, "task_id"},
+		{"no room_def_id", AcceptTaskReq{TaskID: "t"}, "room_definition_id"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.AcceptTask(context.Background(), tc.req)
+			assertValidationErr(t, err, tc.field)
+		})
+	}
 }

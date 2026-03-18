@@ -1,0 +1,10 @@
+project_context:
+  type: file
+  path: sources/seo_engine/materials/project.yaml
+
+brand_constraints:
+  type: file
+  path: sources/seo_engine/materials/brand.yaml
+
+_room_mapping:
+  seo_engine_room: room-seo-engine-v1

@@ -1,21 +1,24 @@
 # Execution Contract Gap — 工程实现文档
 
-Version: `v0.4.2`
-Date: `2026-03-17`
-Status: `Open`
+Version: `v0.4.4`
+Date: `2026-03-18`
+Status: `Completed — A/B/C delivered in PR#6, D delivered in PR#7`
 Owner: `Matrix post-v1`
 Depends on: `EXECUTION-CONTRACT-GAP.md`
+Retro: `../../retro/001-incomplete-requirement-scoping.md`
 
 ---
 
 ## 0. 实现范围
 
-两个交付件：
+四个交付件：
 
-| 交付件 | 改动面 | 目标 |
-|--------|--------|------|
-| **A: Contract 嵌入 skill 定义** | service + store + pgstore | agent 拿到 contract 就能执行 |
-| **B: Closure validation gate** | publish service | 闭包不完整的 release 不进 staged |
+| 交付件 | 改动面 | 目标 | 状态 |
+|--------|--------|------|------|
+| **A: Contract 嵌入 skill 定义** | service + store + pgstore | agent 拿到 contract 就能执行 | **已完成 (PR#6)** |
+| **B: Closure validation gate** | publish + evolve service | 闭包不完整的 release 不进 staged | **已完成 (PR#6)** |
+| **C: Evolve 路径对齐** | evolve service + pgstore | activationCheck 验证 expression 可执行性 | **已完成 (PR#6)** |
+| **D: CreateTask + AcceptTask 端点** | admin service + store + HTTP | 管理员可创建任务、agent 可获取合法 task_id | **已完成 (PR#7)** |
 
 ## 1. 交付件 A: Contract 嵌入 skill 定义
 
@@ -271,34 +274,18 @@ func (s *PublishService) validateClosure(ctx context.Context, bundleDir string, 
 }
 ```
 
-### 2.3 PublishStore 接口扩展
+### 2.3 最终实现说明
 
-`validateClosure` 需要调用 `GetNodeTemplate`、`GetCellSpec`、`GetSkillSpec`。当前 `PublishStore` 接口没有这些方法。
+最终没有引入额外的 `PublishLookup` 依赖。
 
-两种选择：
+实际实现采用 `PublishStore` 现有内容读取接口做闭包检查：
 
-**选项 1（推荐）**：`PublishService` 新增一个 `lookupStore` 依赖，复用 `PluginStore` 的只读查询子集。
+- `GetWorkflowContent`
+- `GetNodeTemplateContent`
+- `GetCellContent`
+- `GetSkillContent`
 
-```go
-// PublishLookup 是 publish 阶段闭包检查需要的只读查询。
-type PublishLookup interface {
-	GetNodeTemplate(ctx context.Context, id string) (*NodeInfo, error)
-	GetCellSpec(ctx context.Context, id string) (*CellInfo, error)
-	GetSkillSpec(ctx context.Context, id string) (*SkillInfo, error)
-}
-```
-
-pgstore 的 `PluginStore` 已实现这三个方法，直接传入即可：
-
-```go
-type PublishService struct {
-	store  PublishStore
-	lookup PublishLookup   // ← 新增
-	admin  PublishAdmin
-}
-```
-
-**选项 2**：在 `PublishStore` 接口中直接添加三个方法。侵入性更大。
+这样 `validateClosure()` 直接基于已注册资产内容做验证，不再额外引入一套 lookup 接口。
 
 ### 2.4 插入 StagedPublish 流程
 
@@ -345,47 +332,135 @@ if status == "staged" {
 
 ---
 
-## 3. 执行顺序
+## 3. 交付件 D: CreateTask + AcceptTask 端点
 
-```
-Step 1: 交付件 A（contract 嵌入 skill）
-  1a. 新增 SkillInfo + PluginStore.GetSkillSpec
-  1b. 实现 pgstore adapter
-  1c. 新增 TaskContractSkill + 扩展 TaskContractCell
-  1d. 修改 buildContract()
-  1e. 更新 mock + 补测试
-  → 验证：单元测试 + 集成测试中 contract.cell.skills 非空
+### 3.1 新增 AdminStore 接口方法
 
-Step 2: 交付件 B（closure validation）
-  2a. 新增 PublishLookup 接口
-  2b. 实现 validateClosure()
-  2c. 插入 StagedPublish 流程
-  2d. 注入依赖到 main.go
-  2e. 补测试
-  → 验证：skill 缺失时 release 标记 failed
+文件：`internal/service/admin.go`
 
-Step 3: 集成验证
-  → 验证：deploy → enter-room → contract 含 skills → 各测试通过
+```go
+// 在 AdminStore 接口中添加：
+CreateTask(ctx context.Context, req CreateTaskReq) (*CreateTaskResp, error)
+AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error
+GetRoomDefinition(ctx context.Context, roomDefID string) (*RoomDefInfo, error) // 如果不存在则复用已有
 ```
 
-Step 1 和 Step 2 无依赖（GetSkillSpec 是共用的，但 pgstore 层只写一次），可以串行快速推进。
+### 3.2 新增请求/响应 DTO
 
-## 4. 验证矩阵
+文件：`internal/service/admin.go`
 
-| 用例 | 交付件 | 测试类型 | 断言 |
-|------|--------|---------|------|
-| contract.cell.skills 非空 | A | 单元测试 | len(skills) == len(skill_refs) |
-| skills[i].expression 含 prompt | A | 单元测试 | expression.type 非空 |
-| skill 缺失时 buildContract 报错 | A | 单元测试 | error 含 "get skill" |
-| 集成：enter-room 返回含 skills 的 contract | A | 集成测试 | response.contract.cell.skills[0].skeleton 非空 |
-| closure 完整时正常 staged | B | 单元测试 | release.status == "staged" |
-| skill 缺失时 release 标记 failed | B | 单元测试 | release.status == "failed"，reason 含缺失资产 |
-| expression 为空时 release 标记 failed | B | 单元测试 | release.status == "failed" |
-| 集成：deploy → smoke → enter-room 全链路 | A+B | 集成测试 | smoke test 走完 4 node |
+```go
+type CreateTaskReq struct {
+    TaskID           string          `json:"task_id"`
+    TaskType         string          `json:"task_type"`
+    RequesterID      string          `json:"requester_id"`
+    IdempotencyKey   string          `json:"idempotency_key"`
+    IntentHint       string          `json:"intent_hint,omitempty"`
+    InputPayload     json.RawMessage `json:"input_payload"`
+    RequestedRoomKey string          `json:"requested_room_key,omitempty"`
+}
 
-## 5. 不涉及的文件
+type CreateTaskResp struct {
+    TaskID string `json:"task_id"`
+    Status string `json:"status"`
+}
 
-- `db/migrations/` — 不需要 schema 变更（skill_specs 表已存在）
+type AcceptTaskReq struct {
+    TaskID           string `json:"task_id"`
+    RoomDefinitionID string `json:"room_definition_id"`
+}
+
+type AcceptTaskResp struct {
+    TaskID string `json:"task_id"`
+    Status string `json:"status"`
+}
+```
+
+### 3.3 AdminService 方法
+
+文件：`internal/service/admin.go`
+
+**CreateTask**:
+1. 校验必填：task_id, task_type, requester_id, idempotency_key, input_payload
+2. 幂等检查
+3. 调 `store.CreateTask`，初始状态 `created`
+4. 返回 task_id + "created"
+
+**AcceptTask**:
+1. 加载 task，校验 `status == "created"`
+2. 加载 room definition，校验 `task.task_type ∈ room.accepted_task_types`（T1 guard）
+3. 状态转移：`created → accepted`
+4. 设置 `matched_room_definition_id`
+5. 返回 task_id + "accepted"
+
+### 3.4 pgstore adapter
+
+文件：`internal/store/postgres/admin_store.go`
+
+`CreateTask`: 包装 sqlc `CreateTask` 查询。
+`AcceptTask`: 事务中执行 `UpdateTaskStatus` + 设置 `matched_room_definition_id`。
+
+### 3.5 HTTP 端点
+
+文件：`internal/api/http/admin.go`
+
+```go
+mux.HandleFunc("POST /api/admin/create-task", h.createTask)
+mux.HandleFunc("POST /api/admin/accept-task", h.acceptTask)
+```
+
+### 3.6 变更清单
+
+| 文件 | 操作 | 行数估算 |
+|------|------|---------|
+| `internal/service/admin.go` | 新增 DTO + CreateTask + AcceptTask 方法 | ~60 行 |
+| `internal/store/postgres/admin_store.go` | 新增 CreateTask + AcceptTask adapter | ~40 行 |
+| `internal/api/http/admin.go` | 新增 createTask + acceptTask handler | ~30 行 |
+| `internal/service/admin_test.go` | 新增测试 | ~50 行 |
+| `internal/api/http/routes_test.go` | 新增路由测试 | ~10 行 |
+
+**交付件 D 总计约 190 行新增代码。**
+
+---
+
+## 4. 执行顺序
+
+```
+Step 1: 交付件 A（contract 嵌入 skill）           ✅ 已完成 PR#6
+Step 2: 交付件 B（closure validation）             ✅ 已完成 PR#6
+Step 3: 交付件 C（evolve 路径对齐）                ✅ 已完成 PR#6
+
+Step 4: 交付件 D（create-task + accept-task）      ✅ 已完成 PR#7
+  → 已交付 DTO / AdminService / pgstore / HTTP handler / 单元测试 / 路由测试
+
+Step 5: 端到端集成验证                            ✅ 已完成 PR#7
+  → 已验证：create-task → accept-task → request-plugin → enter-room
+    → contract 含 skills → submit-artifact → finish-node
+```
+
+## 5. 验证矩阵
+
+| 用例 | 交付件 | 测试类型 | 断言 | 状态 |
+|------|--------|---------|------|------|
+| contract.cell.skills 非空 | A | 单元测试 | len(skills) == len(skill_refs) | ✅ |
+| skills[i].expression 含 type | A | 单元测试 | expression.type 非空 | ✅ |
+| skill 缺失时 buildContract 报错 | A | 单元测试 | error 含 "get skill" | ✅ |
+| closure 完整时正常 staged | B | 单元测试 | release.status == "staged" | ✅ |
+| skill 缺失时 release 标记 failed | B | 单元测试 | release.status == "failed" | ✅ |
+| expression 为 null 时 failed | B | 单元测试 | release.status == "failed" | ✅ |
+| expression 为 {} 时 failed | B | 单元测试 | release.status == "failed" | ✅ |
+| evolve activationCheck 验证 expression | C | 编译通过 | GetSkillSpec + isExecutableExpression | ✅ |
+| create-task 返回 201 | D | 单元测试 | status == "created" | ✅ |
+| create-task 缺字段 → 422 | D | 单元测试 | validation error | ✅ |
+| create-task 幂等 | D | 单元测试 | 重复 key 返回相同结果 | ✅ |
+| accept-task 校验 task_type | D | 单元测试 | 不匹配 → 422 | ✅ |
+| accept-task 设置 matched_room | D | 单元测试 | room_definition_id 已设 | ✅ |
+| accept → enter-room 链路 | D | 集成测试 | enter-room 成功 | ✅ |
+| 端到端全链路 | A+B+C+D | 集成测试 | 从 create-task 到 finish-node | ✅ |
+
+## 6. 不涉及的文件
+
+- `db/migrations/` — 不需要 schema 变更（tasks 表已存在）
 - `build/seo_engine/` — bundle 资产不变
-- `internal/engine/` — gate 评估逻辑不变
-- `internal/service/evolve.go` — evolve 流程不变（evolve 产出的 release 进入 publish 链路后自然经过 closure validation）
+- `internal/engine/task.go` — 状态机已定义，不需修改
+- `internal/service/plugin.go` — enter-room 已正确检查 accepted/assigned 状态

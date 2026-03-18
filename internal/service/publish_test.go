@@ -111,6 +111,14 @@ func (m *mockPublishEnv) RegisterRoom(_ context.Context, req RegisterRoomReq, _ 
 	return nil
 }
 
+// --- Task lifecycle stubs (AdminStore) ---
+
+func (m *mockPublishEnv) CreateTask(_ context.Context, _ CreateTaskReq) error            { return nil }
+func (m *mockPublishEnv) GetTask(_ context.Context, id string) (*TaskSummary, error)     { return &TaskSummary{TaskID: id, Status: "created"}, nil }
+func (m *mockPublishEnv) GetTaskByIdempotencyKey(_ context.Context, _ string) (*TaskSummary, error) { return nil, ErrNotFound }
+func (m *mockPublishEnv) GetRoomAcceptedTaskTypes(_ context.Context, _ string) ([]string, error) { return nil, nil }
+func (m *mockPublishEnv) AcceptTask(_ context.Context, _, _ string) error                { return nil }
+
 // --- PublishStore interface ---
 
 func (m *mockPublishEnv) CreateRelease(_ context.Context, p CreateReleaseParams) error {

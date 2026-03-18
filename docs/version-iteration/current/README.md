@@ -1,8 +1,8 @@
 # Current Version Iteration
 
-Version: `v0.4`
-Date: `2026-03-17`
-Status: `Open — workspace reset after v0.3 archive`
+Version: `v0.6`
+Date: `2026-03-18`
+Status: `Open — quality demand in progress after v0.5 archive`
 Owner: `Matrix post-v1`
 
 ---
@@ -15,9 +15,15 @@ Owner: `Matrix post-v1`
 
 当前状态：
 
-1. 当前工作区已重置为空。
-2. `seo_engine_room article_path v2 Phase 1` 已归档到 `../archive/v0.3/`。
-3. 新需求应从本目录重新起文档，不直接修改归档版本。
+1. `seo_engine_room article_path v2 Phase 1` 已归档到 `../archive/v0.3/`。
+2. `Execution Contract` 已归档到 `../archive/v0.4/`。
+3. `Task Intake` 已归档到 `../archive/v0.5/`。
+4. 当前工作区保留新的质量问题需求。
+5. 新需求应从本目录重新起文档，不直接修改归档版本。
+
+当前需求：
+
+- `SEO-QUALITY-RUNTIME.md` — 下一阶段质量问题主需求
 
 新需求建议最小结构：
 

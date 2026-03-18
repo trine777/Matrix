@@ -27,6 +27,7 @@ services:
       LOG_LEVEL: info
       REAPER_INTERVAL: "10"
       SHUTDOWN_TIMEOUT: "15"
+      MATRIX_DEPLOY_TOKEN: "local-dev-token"
     depends_on:
       postgres:
         condition: service_healthy

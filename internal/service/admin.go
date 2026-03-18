@@ -10,8 +10,10 @@ import (
 
 // Domain errors returned by AdminService methods.
 var (
-	ErrAlreadyExists = errors.New("already exists")
-	ErrNotFound      = errors.New("not found")
+	ErrAlreadyExists   = errors.New("already exists")
+	ErrNotFound        = errors.New("not found")
+	ErrTaskIDConflict  = errors.New("task_id already exists")
+	ErrPayloadMismatch = errors.New("idempotency_key reused with different payload")
 )
 
 // ValidationError indicates a client-supplied value is invalid.
@@ -48,6 +50,13 @@ type AdminStore interface {
 
 	// RegisterRoom creates room + auth entries + review ACL atomically.
 	RegisterRoom(ctx context.Context, req RegisterRoomReq, auth []AuthEntry, acl []ReviewACLEntry) error
+
+	// Task lifecycle.
+	CreateTask(ctx context.Context, req CreateTaskReq) error
+	GetTask(ctx context.Context, taskID string) (*TaskSummary, error)
+	GetTaskByIdempotencyKey(ctx context.Context, key string) (*TaskSummary, error)
+	GetRoomAcceptedTaskTypes(ctx context.Context, roomDefinitionID string) ([]string, error)
+	AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error
 }
 
 // --- Request Types ---
@@ -458,4 +467,158 @@ func (s *AdminService) RegisterRoom(ctx context.Context, req RegisterRoomReq) er
 	}
 
 	return s.store.RegisterRoom(ctx, req, auth, acl)
+}
+
+// --- Task lifecycle ---
+
+type CreateTaskReq struct {
+	TaskID           string          `json:"task_id"`
+	TaskType         string          `json:"task_type"`
+	RequesterID      string          `json:"requester_id"`
+	IdempotencyKey   string          `json:"idempotency_key"`
+	IntentHint       string          `json:"intent_hint,omitempty"`
+	InputPayload     json.RawMessage `json:"input_payload"`
+	RequestedRoomKey string          `json:"requested_room_key,omitempty"`
+}
+
+type CreateTaskResp struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+type AcceptTaskReq struct {
+	TaskID           string `json:"task_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+}
+
+type AcceptTaskResp struct {
+	TaskID string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+type TaskSummary struct {
+	TaskID                  string          `json:"task_id"`
+	TaskType                string          `json:"task_type"`
+	Status                  string          `json:"status"`
+	IdempotencyKey          string          `json:"idempotency_key,omitempty"`
+	RequesterID             string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	IntentHint              string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	RequestedRoomKey        string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	InputPayload            json.RawMessage `json:"-"` // internal: populated by GetTaskByIdempotencyKey
+	MatchedRoomDefinitionID string          `json:"matched_room_definition_id,omitempty"`
+}
+
+func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*CreateTaskResp, error) {
+	if req.TaskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	if req.TaskType == "" {
+		return nil, validationErr("task_type", "required")
+	}
+	if req.RequesterID == "" {
+		return nil, validationErr("requester_id", "required")
+	}
+	if req.IdempotencyKey == "" {
+		return nil, validationErr("idempotency_key", "required")
+	}
+	if len(req.InputPayload) == 0 {
+		return nil, validationErr("input_payload", "required")
+	}
+
+	// input_payload must be a JSON object, not array/string/number/null.
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(req.InputPayload, &obj); err != nil || obj == nil {
+		return nil, validationErr("input_payload", "must be a JSON object")
+	}
+
+	err := s.store.CreateTask(ctx, req)
+	if errors.Is(err, ErrTaskIDConflict) {
+		return nil, ErrConflict
+	}
+	if errors.Is(err, ErrAlreadyExists) {
+		// Idempotency key already used — verify full request body matches.
+		existing, lookupErr := s.store.GetTaskByIdempotencyKey(ctx, req.IdempotencyKey)
+		if lookupErr != nil {
+			return nil, lookupErr
+		}
+		if !requestEqual(req, existing) {
+			return nil, ErrPayloadMismatch
+		}
+		return &CreateTaskResp{TaskID: existing.TaskID, Status: existing.Status}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &CreateTaskResp{TaskID: req.TaskID, Status: "created"}, nil
+}
+
+// requestEqual compares all semantically meaningful fields of a CreateTaskReq
+// against the stored task to enforce the full idempotency contract:
+// same key + same body → replay, same key + different body → conflict.
+func requestEqual(req CreateTaskReq, existing *TaskSummary) bool {
+	if req.TaskType != existing.TaskType {
+		return false
+	}
+	if req.RequesterID != existing.RequesterID {
+		return false
+	}
+	if req.IntentHint != existing.IntentHint {
+		return false
+	}
+	if req.RequestedRoomKey != existing.RequestedRoomKey {
+		return false
+	}
+	return jsonEqual(req.InputPayload, existing.InputPayload)
+}
+
+// jsonEqual compares two JSON values by canonical form.
+func jsonEqual(a, b json.RawMessage) bool {
+	var va, vb interface{}
+	if json.Unmarshal(a, &va) != nil || json.Unmarshal(b, &vb) != nil {
+		return false
+	}
+	ca, err1 := json.Marshal(va)
+	cb, err2 := json.Marshal(vb)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return string(ca) == string(cb)
+}
+
+func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*AcceptTaskResp, error) {
+	if req.TaskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	if req.RoomDefinitionID == "" {
+		return nil, validationErr("room_definition_id", "required")
+	}
+
+	// Read task for T1 guard (task_type check). The authoritative status
+	// check happens inside store.AcceptTask under SELECT ... FOR UPDATE.
+	task, err := s.store.GetTask(ctx, req.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	// T1 guard: task_type must be in room's accepted_task_types.
+	accepted, err := s.store.GetRoomAcceptedTaskTypes(ctx, req.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, tt := range accepted {
+		if tt == task.TaskType {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, validationErr("task_type", fmt.Sprintf("%q not in room's accepted_task_types", task.TaskType))
+	}
+
+	// AcceptTask checks status == "created" inside a transaction with row lock.
+	if err := s.store.AcceptTask(ctx, req.TaskID, req.RoomDefinitionID); err != nil {
+		return nil, err
+	}
+	return &AcceptTaskResp{TaskID: req.TaskID, Status: "accepted"}, nil
 }

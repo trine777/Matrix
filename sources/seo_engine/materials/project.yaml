@@ -1,0 +1,27 @@
+product_name: Matrix
+positioning: "AI Agent 执行治理运行时（Execution Governance Runtime）"
+architecture_summary: |
+  四层架构：Room → Workflow → Cell → Skill
+  Room 定义治理规则、质量门、座位策略
+  Workflow 编排节点执行顺序
+  Cell 封装能力单元（Agent 角色）
+  Skill 定义原子操作（prompt + 输入输出 schema）
+target_users: "AI 基础设施工程师、平台工程师、DevOps 工程师"
+tech_stack:
+  backend: "Go 1.24+ / PostgreSQL 16+ / pgx v5 + sqlc"
+  deployment: "Fly.io (Tokyo nrt region)"
+  ci: "GitHub Actions"
+  agent_runtime: "Python 3.12 / httpx"
+core_concepts:
+  - "Room 是规则书，不是干活的人"
+  - "Agent 只看 TaskContract，不直接访问 Room 定义"
+  - "7 步 Plugin API 协议：request-plugin → enter-room → get-contract → submit-artifact → finish-node → heartbeat → resume"
+  - "Quality Gate 在 finish-node 时自动评估"
+  - "Seat 机制管理 Agent 生命周期（TTL + heartbeat + grace period）"
+design_principles:
+  - "治理与执行分离：Matrix 管规则，Agent 管执行"
+  - "契约驱动：TaskContract 是 Agent 的唯一接口"
+  - "可观测：每个状态转换产生 execution_event_log"
+  - "幂等：所有写端点要求 idempotency_key"
+current_version: "v1 (post-v1 iteration phase)"
+project_url: "https://github.com/windborneos/matrix"

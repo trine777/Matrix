@@ -1,0 +1,35 @@
+terminology:
+  preferred:
+    - term: "Matrix"
+      usage: "产品名，首字母大写，不加 the"
+    - term: "Room"
+      usage: "治理容器，不译为'房间'在技术文档中"
+    - term: "TaskContract"
+      usage: "Agent 接口契约，驼峰写法"
+    - term: "Skill"
+      usage: "原子操作单元，不用 'tool' 或 'function'"
+    - term: "Cell"
+      usage: "能力封装单元，不用 'module' 或 'component'"
+    - term: "WindborneOS"
+      usage: "母项目名，驼峰写法"
+  forbidden:
+    - word: "智能体平台"
+      reason: "Matrix 不是平台，是运行时"
+    - word: "低代码"
+      reason: "Matrix 不涉及低代码概念"
+    - word: "编排引擎"
+      reason: "Matrix 不是 workflow engine，是 governance runtime"
+
+tone:
+  default: "technical-authoritative"
+  guidelines:
+    - "技术准确优先于营销用语"
+    - "用具体架构细节支撑论点，避免空泛断言"
+    - "允许出现代码片段和 API 示例"
+    - "面向工程师，不面向管理层"
+
+structure_rules:
+  - "文章必须有明确的 H1 标题"
+  - "每个主要章节用 H2，子节用 H3"
+  - "技术概念首次出现时给出一句话定义"
+  - "结尾有明确的总结或下一步指引"
