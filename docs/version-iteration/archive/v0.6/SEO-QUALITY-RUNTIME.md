@@ -2,7 +2,7 @@
 
 Version: `v0.1`
 Date: `2026-03-18`
-Status: `Draft`
+Status: `Implemented — archived in v0.6`
 Owner: `Matrix post-v1`
 Depends on:
 - `TASK-INTAKE.md`

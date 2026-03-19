@@ -1,7 +1,7 @@
 # Version Iteration Docs
 
-Version: `v0.6`
-Date: `2026-03-18`
+Version: `v0.7`
+Date: `2026-03-19`
 Status: `Active Index`
 Owner: `Matrix post-v1`
 
@@ -91,6 +91,16 @@ Owner: `Matrix post-v1`
 - 作为 `Task Intake` 需求、技术方案与交付收口的冻结归档
 - 供后续 task ingress、template、context assembly、preview/create 链继续演化时引用
 
+7. `archive/v0.6/`
+已归档的第六轮版本迭代需求。
+
+包含：
+- `SEO-QUALITY-RUNTIME.md`
+
+定位：
+- 作为 `SEO 质量运行时` 需求的冻结归档
+- 供后续专用 SEO runtime agent、语义质量门、revision context 等问题继续演化时引用
+
 ## 归档说明
 
 `archive/v0.1/` 对应的是第一轮迭代设计，核心主题是：
@@ -130,6 +140,13 @@ Owner: `Matrix post-v1`
 - `create-task + accept-task`
 - 本地与远端 room 执行验证
 
+`archive/v0.6/` 对应的是第六轮质量运行时需求，核心主题是：
+
+- `SEO 专用 runtime agent`
+- `semantic quality gate`
+- `第三方 agent 仅保留为接入验证工具`
+- `内容质量与运行稳定性并行收口`
+
 以上文档已完成其阶段性使命，现归档保存。
 
 后续若需要引用其中结论，应在新文档中显式引用归档版本，而不是直接在归档文档上继续改写。
@@ -159,5 +176,5 @@ Owner: `Matrix post-v1`
 - `v0.3` SEO room evolution Phase 1 已归档
 - `v0.4` Execution Contract 已归档
 - `v0.5` Task Intake 已归档
-- `current/` 当前仅保留新的质量问题需求
-- 下一步应在 `current/` 下继续推进质量运行时相关文档，而不是继续改历史文档
+- `v0.6` SEO Quality Runtime 已归档
+- `current/` 当前工作区已重置，等待下一轮需求

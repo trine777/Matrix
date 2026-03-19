@@ -2,7 +2,7 @@
 
 Version: `v0.9`
 Date: `2026-03-19`
-Status: `Ready for implementation`
+Status: `Closed`
 Owner: `Matrix post-v1`
 Depends: `TASK-DELIVERABLE-ACCESS.md v0.7`
 

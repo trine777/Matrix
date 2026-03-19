@@ -1,8 +1,8 @@
 # Current Version Iteration
 
-Version: `v0.7`
+Version: `v0.8`
 Date: `2026-03-19`
-Status: `Open — workspace reset after v0.6 archive`
+Status: `Open — workspace reset after v0.7 archive`
 Owner: `Matrix post-v1`
 
 ---
@@ -11,7 +11,6 @@ Owner: `Matrix post-v1`
 
 - 承接新的 `post-v1` 版本需求
 - 作为当前工作区入口
-- 与 `archive/v0.1/`、`archive/v0.2/`、`archive/v0.3/` 隔离
 
 当前状态：
 
@@ -19,18 +18,14 @@ Owner: `Matrix post-v1`
 2. `Execution Contract` 已归档到 `../archive/v0.4/`。
 3. `Task Intake` 已归档到 `../archive/v0.5/`。
 4. `SEO Quality Runtime` 已归档到 `../archive/v0.6/`。
-5. 当前工作区已重置，准备承接下一轮需求。
-6. 新需求应从本目录重新起文档，不直接修改归档版本。
+5. `Task Deliverable Access` 已归档到 `../archive/v0.7/`。
+6. 当前工作区已重置，准备承接下一轮需求。
+7. 新需求应从本目录重新起文档，不直接修改归档版本。
 
-当前需求：
-- [TASK-DELIVERABLE-ACCESS.md](./TASK-DELIVERABLE-ACCESS.md)
-  - 主需求：系统迭代，提供 task 粒度最终成品获取与下载能力
-- [REVIEWED-DELIVERABLE-PACKAGE.md](./REVIEWED-DELIVERABLE-PACKAGE.md)
-  - 状态：背景草案，已降级为非当前主线
-- [DELIVERABLE-NAIL-ORDER.md](./DELIVERABLE-NAIL-ORDER.md)
-  - 状态：资产储备，后续多 Room 交付胞式可复用
-- [DELIVERABLE-NAIL-SPECS.md](./DELIVERABLE-NAIL-SPECS.md)
-  - 状态：资产储备，非本期主实现前提
+历史文档（本目录保留，不作为当前主线）：
+- [REVIEWED-DELIVERABLE-PACKAGE.md](./REVIEWED-DELIVERABLE-PACKAGE.md) — 背景草案，已降级
+- [DELIVERABLE-NAIL-ORDER.md](./DELIVERABLE-NAIL-ORDER.md) — 资产储备
+- [DELIVERABLE-NAIL-SPECS.md](./DELIVERABLE-NAIL-SPECS.md) — 资产储备
 
 新需求建议最小结构：
 
@@ -46,9 +41,6 @@ Owner: `Matrix post-v1`
 - `Status`
 - `Owner`
 
-2. 若引用历史结论，应显式指向：
-- `../archive/v0.1/`
-- `../archive/v0.2/`
-- `../archive/v0.3/`
+2. 若引用历史结论，应显式指向归档目录（如 `../archive/v0.7/`）。
 
 3. 当前轮次完成后，再整体归档，不在归档目录继续演化。
