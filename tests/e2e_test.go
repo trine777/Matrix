@@ -395,6 +395,26 @@ func (s *e2eStore) PersistAbandonTask(_ context.Context, p service.AbandonTaskPe
 	return nil
 }
 
+func (s *e2eStore) GetLatestReviewFull(_ context.Context, taskID string) (*service.ReviewRecordFull, error) {
+	return nil, service.ErrNotFound
+}
+
+func (s *e2eStore) GetArtifactByID(_ context.Context, artifactID string) (*service.ArtifactFull, error) {
+	return nil, service.ErrNotFound
+}
+
+func (s *e2eStore) GetFinalArtifact(_ context.Context, instanceID, nodeID string) (*service.ArtifactFull, error) {
+	return nil, service.ErrNotFound
+}
+
+func (s *e2eStore) GetWorkflowStepsRaw(_ context.Context, workflowTemplateID string) (json.RawMessage, error) {
+	return nil, service.ErrNotFound
+}
+
+func (s *e2eStore) ListCompletedInstances(_ context.Context, taskID string) ([]service.InstanceInfo, error) {
+	return []service.InstanceInfo{}, nil
+}
+
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 func setupE2ERoom(s *e2eStore) {

@@ -176,6 +176,44 @@ func (m *mockReviewStore) PersistAbandonTask(_ context.Context, p AbandonTaskPer
 	return nil
 }
 
+func (m *mockReviewStore) GetLatestReviewFull(_ context.Context, taskID string) (*ReviewRecordFull, error) {
+	revs := m.reviews[taskID]
+	if len(revs) == 0 {
+		return nil, ErrNotFound
+	}
+	r := revs[len(revs)-1]
+	return &ReviewRecordFull{
+		ReviewID:   r.ReviewID,
+		Round:      r.Round,
+		Decision:   r.Decision,
+		ReviewerID: r.ReviewerID,
+		Score:      r.Score,
+		CreatedAt:  r.CreatedAt,
+	}, nil
+}
+
+func (m *mockReviewStore) GetArtifactByID(_ context.Context, artifactID string) (*ArtifactFull, error) {
+	return nil, ErrNotFound
+}
+
+func (m *mockReviewStore) GetFinalArtifact(_ context.Context, instanceID, nodeID string) (*ArtifactFull, error) {
+	return nil, ErrNotFound
+}
+
+func (m *mockReviewStore) GetWorkflowStepsRaw(_ context.Context, workflowTemplateID string) (json.RawMessage, error) {
+	return nil, ErrNotFound
+}
+
+func (m *mockReviewStore) ListCompletedInstances(_ context.Context, taskID string) ([]InstanceInfo, error) {
+	var result []InstanceInfo
+	for _, inst := range m.instances {
+		if inst.TaskID == taskID && inst.Status == "completed" {
+			result = append(result, *inst)
+		}
+	}
+	return result, nil
+}
+
 // --- Test Helpers ---
 
 func setupReviewTestData(m *mockReviewStore) {

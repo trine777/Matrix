@@ -20,6 +20,7 @@ func RegisterReviewRoutes(mux *http.ServeMux, svc *service.ReviewService) {
 	mux.HandleFunc("POST /api/review/submit", h.reviewSubmit)
 	mux.HandleFunc("POST /api/review/close", h.closeTask)
 	mux.HandleFunc("POST /api/review/abandon", h.abandonTask)
+	mux.HandleFunc("GET /api/review/deliverable/{task_id}", h.getDeliverable)
 }
 
 func (h *reviewHandler) reviewStatus(w http.ResponseWriter, r *http.Request) {
@@ -87,6 +88,24 @@ func (h *reviewHandler) abandonTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := h.svc.AbandonTask(r.Context(), req)
+	if err != nil {
+		writeReviewError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *reviewHandler) getDeliverable(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	taskID := r.PathValue("task_id")
+	if taskID == "" {
+		writeError(w, http.StatusBadRequest, "task_id required")
+		return
+	}
+	resp, err := h.svc.GetDeliverable(r.Context(), taskID)
 	if err != nil {
 		writeReviewError(w, err)
 		return
