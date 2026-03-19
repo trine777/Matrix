@@ -797,20 +797,23 @@ func isMissingSections(text string) bool {
 	return h2Count < 3
 }
 
-// --- Assessment track (Phase 1b: built-in rule-based scorer, shadow mode) ---
+// --- Assessment track (Phase 1a+: built-in rule-based scorer, shadow mode) ---
+// This is a built-in heuristic scorer, NOT the MCP/LLM version from Phase 1b.
+// Phase 1b will replace this with callQualityGateMCP + skip_reason: service_unavailable.
 
 type assessmentResult struct {
 	Score          int
 	Threshold      int
 	RiskAdjustment int
-	Decision       string // would_pass | would_block
+	Decision       string // would_pass | would_block | skipped
 	Dimensions     map[string]int
 	Feedback       string
+	SkipReason     string // policy_disabled | "" (Phase 1b adds service_unavailable)
 }
 
 func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) assessmentResult {
 	if policy.AssessmentMode == "skip" {
-		return assessmentResult{Decision: "skipped"}
+		return assessmentResult{Decision: "skipped", SkipReason: "policy_disabled"}
 	}
 
 	text := ""
@@ -1424,6 +1427,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				Decision:       assessment.Decision,
 				Dimensions:     assessment.Dimensions,
 				Feedback:       assessment.Feedback,
+				SkipReason:     assessment.SkipReason,
 			}
 		}
 	}

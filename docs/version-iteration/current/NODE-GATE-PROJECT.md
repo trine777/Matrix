@@ -2,7 +2,7 @@
 
 Version: `v0.1`
 Date: `2026-03-19`
-Status: `Active`
+Status: `Active — Phase 1a accepted`
 Owner: `Matrix post-v1`
 
 ---
@@ -11,9 +11,9 @@ Owner: `Matrix post-v1`
 
 为 `finish-node` 增加过程门和质量门，从"只验结构"升级为"结构+过程+质量"三层放行机制。
 
-- 需求文档：`NODE-QUALITY-GATE.md` v0.7（Ready for tech spec）
+- 需求文档：`NODE-QUALITY-GATE.md` v0.7（Accepted — Phase 1a implemented）
 - 需求分析：`NODE-QUALITY-GATE-ANALYSIS.md` v0.2
-- 技术方案：`NODE-QUALITY-GATE-TECH.md` v0.2
+- 技术方案：`NODE-QUALITY-GATE-TECH.md` v0.2（Phase 1a implemented, Phase 1b pending）
 
 ## 2. 阶段划分
 
@@ -110,8 +110,8 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 
 | 里程碑 | 交付物 | 状态 |
 |--------|--------|------|
-| M1: Phase 1a PR | 硬规则 enforced + 过程门 risk_level | 待开始 |
-| M2: Phase 1a 部署 | 线上 finish-node 开始拦截空洞产物 | — |
+| M1: Phase 1a 实现 + 本地验收 | 硬规则 enforced + 过程门 risk_level | 已完成 |
+| M2: Phase 1a 部署 | 线上 finish-node 开始拦截空洞产物 | 待开始 |
 | M3: Phase 1b PR | 评定轨 shadow + MCP server | — |
 | M4: Phase 1b 部署 | 线上开始记录 quality_score | — |
 | M5: Phase 1c 决策 | 评定轨 shadow → enforced（或调整阈值继续观测） | — |
@@ -131,7 +131,7 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 | Phase | 外部依赖 | 内部依赖 |
 |-------|---------|---------|
 | 1a | 无 | 无 |
-| 1b | LLM API（评定用） | Phase 1a 已部署 |
+| 1b | LLM API（评定用） | Phase 1a 已验收 |
 | 1c | 2 周观测数据 | Phase 1b 已部署 |
 
 ## 6. 当前状态
@@ -139,8 +139,10 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 - [x] 需求文档 v0.7 通过
 - [x] 需求分析 v0.2 通过
 - [x] 技术方案 v0.2 通过
-- [ ] **Phase 1a 开发** ← 当前
-- [ ] Phase 1a PR + 部署
-- [ ] Phase 1b 开发
+- [x] **Phase 1a 开发** — `4747a96`
+- [x] **Phase 1a 验收（本地）**
+- [x] **Phase 1a+ 评定轨内建预览** — `403906e`（内建规则评分器，非 MCP/LLM 版）
+- [ ] Phase 1a PR + 部署（含内建评定轨 shadow）
+- [ ] **Phase 1b 开发**（真正的 MCP 调用 + LLM 评定 + skip_reason 降级）
 - [ ] Phase 1b PR + 部署
 - [ ] Phase 1c 观测 + 决策
