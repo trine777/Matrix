@@ -141,8 +141,8 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 - [x] 技术方案 v0.2 通过
 - [x] **Phase 1a 开发** — `4747a96`
 - [x] **Phase 1a 验收（本地）**
-- [x] **Phase 1a+ 评定轨内建预览** — `403906e`（内建规则评分器，非 MCP/LLM 版）
-- [ ] Phase 1a PR + 部署（含内建评定轨 shadow）
-- [ ] **Phase 1b 开发**（真正的 MCP 调用 + LLM 评定 + skip_reason 降级）
-- [ ] Phase 1b PR + 部署
+- [x] **Phase 1a+ 评定轨内建预览** — `403906e`
+- [x] **Phase 1b 开发** — HTTP 质量评定服务 + LLM (Kimi/Claude) + service_unavailable 降级 — `9987588`
+- [ ] **Phase 1b 补齐**：评定反馈注入 retry contract（`previous_quality_gate`）
+- [ ] Phase 1 PR + 部署
 - [ ] Phase 1c 观测 + 决策

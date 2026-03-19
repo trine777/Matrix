@@ -2,8 +2,15 @@
 
 Version: `v0.7`
 Date: `2026-03-19`
-Status: `Ready for tech spec`
+Status: `Accepted — Phase 1a implemented`
 Owner: `Matrix post-v1`
+
+当前状态：
+
+- 需求分析已通过
+- 技术方案已通过
+- `Phase 1a` 已实现并完成本地验收
+- `Phase 1b`（LLM 评定轨 shadow）尚未开始
 
 ---
 
@@ -144,9 +151,9 @@ LLM 评定上线但只记录 `would_block` / `would_pass`，不实际影响 `res
 
 只做最低可交付阈值，不做目标阈值。当前所有任务都走 review，"自动通过"场景不存在。
 
-**MCP server + 硬规则兜底**
+**质量评定 HTTP 服务 + 硬规则兜底**
 
-MCP server 做 LLM 评定，硬规则在 Matrix 内部执行。MCP 的 prompt / rubric 需版本化记录，否则分数飘时无法定位是 model 还是 rubric 变了。
+HTTP 服务做 LLM 评定（Kimi/Claude），硬规则在 Matrix 内部执行。LLM 不可用时回退到内建规则引擎，标记 `skip_reason: service_unavailable`。评定的 prompt / rubric 需版本化记录。
 
 **评定维度 Node 级，Phase 1 硬编码**
 
@@ -181,9 +188,14 @@ MCP server 做 LLM 评定，硬规则在 Matrix 内部执行。MCP 的 prompt / 
 
 影子模式下 `decision` 用 `would_block` / `would_pass`，不实际影响 `result`。
 
-**Phase 1 反馈给人看，Phase 2 给 Agent 消费**
+**Phase 1 反馈同时给人和 Agent**
 
-当前 Agent 没有"读反馈 → 修改 → 重提"的循环机制。`max_retries` 兜底（默认 3 次）。
+- **给人**：finish-node 响应中的 `quality_gate` 对象，reviewer 可在 review 时查看
+- **给 Agent**：retry 后 Agent 调 `get-contract` 时，TaskContract 附带上一次的质量门评定反馈，Agent 可据此改进
+
+Agent retry 时如果看不到"上次哪里不够好"，改进就是盲猜。将评定反馈注入下一次 contract 是质量门闭环的必要条件。
+
+`max_retries` 兜底（默认 3 次），防止无限 retry。
 
 ### 3.4 降级
 

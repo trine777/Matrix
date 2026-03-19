@@ -447,7 +447,39 @@ Phase 1a 不依赖此 MCP server。评定轨在 MCP 不可用时返回 `skip_rea
 
 ---
 
-## 9. 测试
+## 9. 评定反馈注入 Contract（retry 闭环）
+
+Agent retry 时需要知道"上次哪里不够好"。在 `buildContract` 构建 TaskContract 时，如果当前是 retry（`retryCount > 0`），从 `gate_result` 中提取上一次的 `QualityGateResult` 注入到 contract 中。
+
+```go
+type TaskContract struct {
+    // ... existing fields ...
+    PreviousQualityGate *QualityGateResult `json:"previous_quality_gate,omitempty"`
+}
+```
+
+注入逻辑在 `buildContract` 中：
+
+```go
+if retryCount > 0 {
+    // 读上一次 finish-node 存的 gate_result
+    prevGate := parsePreviousGateResult(inst.GateResult)
+    contract.PreviousQualityGate = prevGate
+}
+```
+
+Agent 在 retry 时从 `contract.previous_quality_gate` 读到：
+- 各维度分数
+- 文字反馈（如"正文字数不足 500"/"内容原创度偏低"）
+- 上一次的阈值和风险调整
+
+这样 Agent 的改进不是盲猜，而是有针对性的修正。
+
+数据来源：`gate_result` 是 `PersistFinishNode` 已经写入的 JSONB 字段，不需要新增存储。
+
+---
+
+## 10. 测试
 
 | 测试 | 场景 |
 |------|------|

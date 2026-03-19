@@ -55,8 +55,11 @@ GET /api/plugin/contract/{instance_id}    → TaskContract (cell, skills, upstre
 | 下发完整 skill 定义 | 有（嵌入 expression/skeleton） | 不改 |
 | 下发 upstream_artifacts | 有 | 不改 |
 | 下发 execution_policy | **无** | **Phase 1 预留空槽位，不启用** |
+| 下发上次质量门反馈 | **无** | **新增** `previous_quality_gate`（retry 时注入） |
 
-改动：在 TaskContract 中预留 `execution_policy.mode = assisted`，Phase 1 不影响行为。
+改动：
+- `execution_policy.mode = assisted` 预留，Phase 1 不影响行为
+- retry 时 `buildContract` 注入 `previous_quality_gate`（上次评定分数 + 反馈），Agent 可据此改进
 
 ### 1.4 submit-artifact
 
