@@ -630,8 +630,9 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 	var deliverable *ArtifactFull
 	var latestReview *ReviewRecordFull
 
-	// 5a. selected_artifact_id priority (must pass ownership + policy check).
-	if task.Status == "approved" || task.Status == "closed" {
+	// 5a. selected_artifact_id priority (only when explicit policy exists).
+	// Without explicit policy, selected_artifact_id is ignored — fallback to is_final.
+	if policy.HasExplicitPolicy && (task.Status == "approved" || task.Status == "closed") {
 		review, err := s.store.GetLatestReviewFull(ctx, taskID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
@@ -642,10 +643,8 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return nil, err
 			}
-			if art != nil && art.InstanceID == inst.InstanceID {
-				if policy.DeliverableNodeID == "" || art.NodeID == policy.DeliverableNodeID {
-					deliverable = art
-				}
+			if art != nil && art.InstanceID == inst.InstanceID && art.NodeID == policy.DeliverableNodeID {
+				deliverable = art
 			}
 		}
 	}
