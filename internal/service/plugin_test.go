@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -1247,7 +1248,7 @@ func TestForceReleaseSeat_AlreadyReleased(t *testing.T) {
 
 func TestQualityGate_Passed(t *testing.T) {
 	art := &ArtifactInfo{Content: json.RawMessage(`{"result":"done","summary":"ok"}`)}
-	passed, reasons := runQualityGate(art, []string{"result", "summary"})
+	passed, reasons := runStructureGate(art, []string{"result", "summary"})
 	if !passed {
 		t.Fatalf("expected pass, got fail: %v", reasons)
 	}
@@ -1255,7 +1256,7 @@ func TestQualityGate_Passed(t *testing.T) {
 
 func TestQualityGate_MissingField(t *testing.T) {
 	art := &ArtifactInfo{Content: json.RawMessage(`{"other":"value"}`)}
-	passed, reasons := runQualityGate(art, []string{"result"})
+	passed, reasons := runStructureGate(art, []string{"result"})
 	if passed {
 		t.Fatal("expected fail")
 	}
@@ -1266,15 +1267,99 @@ func TestQualityGate_MissingField(t *testing.T) {
 
 func TestQualityGate_NoRequiredFields(t *testing.T) {
 	art := &ArtifactInfo{Content: json.RawMessage(`{}`)}
-	passed, _ := runQualityGate(art, nil)
+	passed, _ := runStructureGate(art, nil)
 	if !passed {
 		t.Fatal("expected pass with no required fields")
 	}
 }
 
 func TestQualityGate_NilArtifact(t *testing.T) {
-	passed, _ := runQualityGate(nil, []string{"result"})
+	passed, _ := runStructureGate(nil, []string{"result"})
 	if passed {
 		t.Fatal("expected fail with nil artifact")
+	}
+}
+
+// ============================================================
+// Process gate tests
+// ============================================================
+
+func TestProcessGate_NoProcess(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"some text"}`)
+	r := runProcessGate(content, []string{"skill.a", "skill.b"})
+	if r.RiskLevel != "medium" {
+		t.Errorf("risk = %s, want medium", r.RiskLevel)
+	}
+	if len(r.Deviation) == 0 || r.Deviation[0] != "missing_process_declaration" {
+		t.Errorf("deviation = %v, want [missing_process_declaration]", r.Deviation)
+	}
+}
+
+func TestProcessGate_FullCoverage(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":["s.a","s.b","s.c"]}}`)
+	r := runProcessGate(content, []string{"s.a", "s.b", "s.c"})
+	if r.RiskLevel != "low" {
+		t.Errorf("risk = %s, want low", r.RiskLevel)
+	}
+}
+
+func TestProcessGate_LowCoverage(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":["s.a"]}}`)
+	r := runProcessGate(content, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f", "s.g"})
+	if r.RiskLevel != "high" {
+		t.Errorf("risk = %s, want high (1/7 = 0.14)", r.RiskLevel)
+	}
+}
+
+func TestProcessGate_PartialCoverage(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":["s.a","s.b","s.c"]}}`)
+	r := runProcessGate(content, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f"})
+	// 3/6 = 0.5 → medium
+	if r.RiskLevel != "medium" {
+		t.Errorf("risk = %s, want medium (3/6 = 0.5)", r.RiskLevel)
+	}
+}
+
+// ============================================================
+// Hard rules tests
+// ============================================================
+
+func TestHardRules_MinWordCount(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"short text"}`)
+	violations := runHardRules(content, []HardRule{{ID: "min_word_count"}}, "node-article-write")
+	if len(violations) == 0 {
+		t.Fatal("expected min_word_count violation")
+	}
+}
+
+func TestHardRules_EmptyContent(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"This is a TODO placeholder that needs to be filled in later with actual content"}`)
+	violations := runHardRules(content, []HardRule{{ID: "empty_content"}}, "node-article-write")
+	if len(violations) == 0 {
+		t.Fatal("expected empty_content violation for placeholder")
+	}
+}
+
+func TestHardRules_Pass(t *testing.T) {
+	// Generate text > 500 chars
+	longText := strings.Repeat("这是一段正常的文章内容，用于测试质量门的硬规则检查。", 30)
+	content, _ := json.Marshal(map[string]string{"final_output": longText})
+	violations := runHardRules(content, []HardRule{
+		{ID: "min_word_count"},
+		{ID: "empty_content"},
+	}, "node-article-write")
+	if len(violations) != 0 {
+		t.Fatalf("expected pass, got violations: %v", violations)
+	}
+}
+
+func TestHardRules_NodeFilter(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"short"}`)
+	// Rule only applies to node-article-write, but we're on node-deliver
+	violations := runHardRules(content, []HardRule{
+		{ID: "min_word_count", NodeFilter: "node-article-write"},
+	}, "node-deliver")
+	if len(violations) != 0 {
+		t.Fatalf("expected skip (node filter mismatch), got: %v", violations)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/windborneos/matrix/internal/engine"
 )
@@ -331,16 +332,18 @@ type FinishNodeReq struct {
 }
 
 type FinishNodeResp struct {
-	Result           string          `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
-	InstanceID       string          `json:"instance_id"`
-	TaskID           string          `json:"task_id"`
-	RoomDefinitionID string          `json:"room_definition_id"`
-	NextContract     *TaskContract   `json:"next_contract,omitempty"`
-	RetryCount       int             `json:"retry_count,omitempty"`
-	MaxRetries       int             `json:"max_retries,omitempty"`
-	FailureReasons   []string        `json:"failure_reasons,omitempty"`
-	ReviewInfo       json.RawMessage `json:"review_info,omitempty"`
-	BlockedReason    string          `json:"blocked_reason,omitempty"`
+	Result           string              `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
+	InstanceID       string              `json:"instance_id"`
+	TaskID           string              `json:"task_id"`
+	RoomDefinitionID string              `json:"room_definition_id"`
+	NextContract     *TaskContract       `json:"next_contract,omitempty"`
+	RetryCount       int                 `json:"retry_count,omitempty"`
+	MaxRetries       int                 `json:"max_retries,omitempty"`
+	FailureReasons   []string            `json:"failure_reasons,omitempty"`
+	ReviewInfo       json.RawMessage     `json:"review_info,omitempty"`
+	BlockedReason    string              `json:"blocked_reason,omitempty"`
+	ProcessGate      *ProcessGateResult  `json:"process_gate,omitempty"`
+	QualityGate      *QualityGateResult  `json:"quality_gate,omitempty"`
 }
 
 type HeartbeatReq struct {
@@ -522,8 +525,8 @@ func parseInstancePolicy(raw json.RawMessage) bool {
 	return ip.HumanReviewRequired
 }
 
-// runQualityGate performs structural validation (field_check on output_required_fields).
-func runQualityGate(artifact *ArtifactInfo, requiredFields []string) (passed bool, reasons []string) {
+// runStructureGate performs structural validation (field_check on output_required_fields).
+func runStructureGate(artifact *ArtifactInfo, requiredFields []string) (passed bool, reasons []string) {
 	if artifact == nil {
 		return false, []string{"no artifact submitted"}
 	}
@@ -543,6 +546,177 @@ func runQualityGate(artifact *ArtifactInfo, requiredFields []string) (passed boo
 	}
 
 	return len(reasons) == 0, reasons
+}
+
+// --- Node Gate: types + policy + process gate + hard rules ---
+
+type ProcessGateResult struct {
+	Violation []string `json:"violation,omitempty"`
+	Deviation []string `json:"deviation,omitempty"`
+	RiskLevel string   `json:"risk_level"`
+}
+
+type QualityGateResult struct {
+	HardRuleViolations []string       `json:"hard_rule_violations,omitempty"`
+	HardRulePassed     bool           `json:"hard_rule_passed"`
+	Score              int            `json:"score,omitempty"`
+	Threshold          int            `json:"threshold,omitempty"`
+	RiskAdjustment     int            `json:"risk_adjustment,omitempty"`
+	Decision           string         `json:"decision,omitempty"`
+	Dimensions         map[string]int `json:"dimensions,omitempty"`
+	Feedback           string         `json:"feedback,omitempty"`
+	SkipReason         string         `json:"skip_reason,omitempty"`
+}
+
+type HardRule struct {
+	ID         string
+	NodeFilter string // empty = all nodes
+}
+
+type QualityPolicy struct {
+	ForbiddenTools  []string
+	BoundSkills     []string
+	HardRules       []HardRule
+	AssessmentMode  string         // shadow | enforced | skip
+	Threshold       int
+	RiskAdjustments map[string]int // risk_level → threshold delta
+}
+
+var nodeGatePolicies = map[string]*QualityPolicy{
+	"node-article-write": {
+		HardRules: []HardRule{
+			{ID: "min_word_count", NodeFilter: "node-article-write"},
+			{ID: "empty_content"},
+		},
+		AssessmentMode: "shadow",
+		Threshold:      70,
+		RiskAdjustments: map[string]int{
+			"low":    0,
+			"medium": 5,
+			"high":   10,
+		},
+	},
+}
+
+func getNodeGatePolicy(nodeID string) *QualityPolicy {
+	if p, ok := nodeGatePolicies[nodeID]; ok {
+		return p
+	}
+	// Phase 1: only node-article-write has full three-gate policy.
+	// Other nodes return nil → only structure gate runs.
+	return nil
+}
+
+func runProcessGate(artifactContent json.RawMessage, skillRefs []string) ProcessGateResult {
+	result := ProcessGateResult{RiskLevel: "medium"}
+
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) != nil {
+		result.Deviation = append(result.Deviation, "missing_process_declaration")
+		return result
+	}
+
+	processRaw, hasProcess := content["_process"]
+	if !hasProcess {
+		result.Deviation = append(result.Deviation, "missing_process_declaration")
+		return result
+	}
+
+	var process struct {
+		ExecutedSkillIDs []string `json:"executed_skill_ids"`
+	}
+	if json.Unmarshal(processRaw, &process) != nil {
+		result.Deviation = append(result.Deviation, "missing_process_declaration")
+		return result
+	}
+
+	if len(skillRefs) > 0 && len(process.ExecutedSkillIDs) > 0 {
+		executed := make(map[string]bool)
+		for _, s := range process.ExecutedSkillIDs {
+			executed[s] = true
+		}
+		covered := 0
+		for _, ref := range skillRefs {
+			if executed[ref] {
+				covered++
+			}
+		}
+		coverage := float64(covered) / float64(len(skillRefs))
+		if coverage >= 0.8 {
+			result.RiskLevel = "low"
+		} else if coverage > 0.15 {
+			result.RiskLevel = "medium"
+			result.Deviation = append(result.Deviation, "low_skill_coverage")
+		} else {
+			result.RiskLevel = "high"
+			result.Deviation = append(result.Deviation, "low_skill_coverage")
+		}
+	}
+
+	return result
+}
+
+func runHardRules(artifactContent json.RawMessage, rules []HardRule, nodeID string) []string {
+	var violations []string
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) != nil {
+		return nil
+	}
+
+	for _, rule := range rules {
+		if rule.NodeFilter != "" && rule.NodeFilter != nodeID {
+			continue
+		}
+		switch rule.ID {
+		case "min_word_count":
+			text := extractTextFromContent(content)
+			if len([]rune(text)) < 500 {
+				violations = append(violations, "min_word_count: 正文字数不足 500")
+			}
+		case "empty_content":
+			text := extractTextFromContent(content)
+			if isEmptyContent(text) {
+				violations = append(violations, "empty_content: 检测到空洞内容")
+			}
+		}
+	}
+	return violations
+}
+
+func extractTextFromContent(content map[string]json.RawMessage) string {
+	for _, key := range []string{"final_output", "article_draft"} {
+		if raw, ok := content[key]; ok {
+			var text string
+			if json.Unmarshal(raw, &text) == nil && text != "" {
+				return text
+			}
+		}
+	}
+	var parts []string
+	for k, raw := range content {
+		if k == "_process" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) == nil && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func isEmptyContent(text string) bool {
+	if len([]rune(text)) < 100 {
+		return true
+	}
+	placeholders := []string{"TODO", "TBD", "placeholder", "lorem ipsum", "[待补充]", "[占位]"}
+	lower := strings.ToLower(text)
+	for _, p := range placeholders {
+		if strings.Contains(lower, strings.ToLower(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // --- 1. request-plugin ---
@@ -946,7 +1120,40 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	if err != nil {
 		return nil, err
 	}
-	gatePassed, gateReasons := runQualityGate(artifact, node.OutputRequiredFields)
+	gatePassed, gateReasons := runStructureGate(artifact, node.OutputRequiredFields)
+
+	// Node Gate: process gate + hard rules (Phase 1a)
+	var processGateResult *ProcessGateResult
+	var qualityGateResult *QualityGateResult
+	policy := getNodeGatePolicy(inst.CurrentNode)
+
+	if policy != nil && gatePassed {
+		// Process gate
+		pgr := runProcessGate(artifact.Content, cell.SkillRefs)
+		processGateResult = &pgr
+		if len(pgr.Violation) > 0 {
+			gatePassed = false
+			gateReasons = append(gateReasons, pgr.Violation...)
+		}
+	}
+
+	if policy != nil && gatePassed {
+		// Hard rules (enforced)
+		hardViolations := runHardRules(artifact.Content, policy.HardRules, inst.CurrentNode)
+		if len(hardViolations) > 0 {
+			gatePassed = false
+			gateReasons = append(gateReasons, hardViolations...)
+			qualityGateResult = &QualityGateResult{
+				HardRuleViolations: hardViolations,
+				HardRulePassed:     false,
+			}
+		} else {
+			qualityGateResult = &QualityGateResult{
+				HardRulePassed: true,
+				// Phase 1b: assessment track (shadow) will be added here
+			}
+		}
+	}
 
 	// Resolve workflow steps for is_final check.
 	steps, err := s.store.GetWorkflowSteps(ctx, inst.WorkflowPath)
@@ -982,8 +1189,10 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
 	var resp *FinishNodeResp
 	gateResultJSON, _ := json.Marshal(map[string]any{
-		"passed":  gatePassed,
-		"reasons": gateReasons,
+		"passed":       gatePassed,
+		"reasons":      gateReasons,
+		"process_gate": processGateResult,
+		"quality_gate": qualityGateResult,
 	})
 
 	if gatePassed && !currentStep.IsFinal {
@@ -1149,6 +1358,12 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			RoomDefinitionID: inst.RoomDefinitionID,
 			FailureReasons:   gateReasons,
 		}
+	}
+
+	// Attach gate results to response.
+	if resp != nil {
+		resp.ProcessGate = processGateResult
+		resp.QualityGate = qualityGateResult
 	}
 
 	// Record idempotency.

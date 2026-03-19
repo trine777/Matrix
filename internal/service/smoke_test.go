@@ -162,7 +162,7 @@ func (m *mockSmokePlugin) FinishNode(_ context.Context, req FinishNodeReq) (*Fin
 	// Check quality gate.
 	node := m.nodes[inst.CurrentNode]
 	if node != nil {
-		passed, reasons := runQualityGate(art, node.OutputRequiredFields)
+		passed, reasons := runStructureGate(art, node.OutputRequiredFields)
 		if !passed {
 			return &FinishNodeResp{
 				Result:         "failed",
