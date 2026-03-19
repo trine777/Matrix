@@ -519,6 +519,7 @@ type ReviewRecordFull struct {
 
 type ArtifactFull struct {
 	ArtifactID       string
+	InstanceID       string
 	NodeID           string
 	ArtifactType     string
 	ArtifactRevision int
@@ -594,7 +595,15 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 			if err != nil {
 				return nil, err
 			}
-			finalArtifact = art
+			// Verify artifact belongs to this task's latest completed instance.
+			inst, instErr := s.store.GetLatestCompletedInstance(ctx, taskID)
+			if instErr != nil && !errors.Is(instErr, ErrNotFound) {
+				return nil, instErr
+			}
+			if inst != nil && art.InstanceID == inst.InstanceID {
+				finalArtifact = art
+			}
+			// If artifact doesn't belong to this task's instance, fall through to Path B.
 		}
 	}
 
@@ -722,11 +731,14 @@ func (s *ReviewService) buildDeliverableHistory(ctx context.Context, taskID stri
 	for _, inst := range instances {
 		finalNodeID, err := s.resolveFinalNode(ctx, inst.WorkflowPath)
 		if err != nil {
-			continue // workflow anomaly → skip this round
+			continue // workflow parse error → skip this round
 		}
 		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, finalNodeID)
+		if errors.Is(err, ErrNotFound) {
+			continue // no final artifact for this round → skip
+		}
 		if err != nil {
-			continue // no final artifact → skip this round
+			return nil, err // real DB error → abort
 		}
 
 		var decision *string

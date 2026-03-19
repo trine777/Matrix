@@ -485,6 +485,7 @@ func (s *ReviewStore) ListCompletedInstances(ctx context.Context, taskID string)
 func mapArtifactFull(a Artifact) *service.ArtifactFull {
 	return &service.ArtifactFull{
 		ArtifactID:       a.ArtifactID,
+		InstanceID:       a.InstanceID,
 		NodeID:           a.NodeID,
 		ArtifactType:     a.ArtifactType,
 		ArtifactRevision: int(a.ArtifactRevision),
