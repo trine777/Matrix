@@ -75,6 +75,7 @@ func (s *ReviewStore) GetRoomDefinition(ctx context.Context, id string) (*servic
 	}
 	return &service.RoomDefInfo{
 		RoomDefinitionID: room.RoomDefinitionID,
+		RoomKey:          room.RoomKey,
 		InstancePolicy:   room.InstancePolicy,
 	}, nil
 }
