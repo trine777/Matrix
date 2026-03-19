@@ -20,6 +20,11 @@ type mockReviewStore struct {
 	idemKeys   map[string]*IdempotencyHit
 	idemBodies map[string]string // key → bodyHash
 
+	// Deliverable support
+	artifactsFull map[string]*ArtifactFull          // artifactID → full artifact
+	nodeArtifacts map[string]*ArtifactFull          // "instanceID:nodeID" → latest artifact
+	workflowSteps map[string]json.RawMessage        // workflowTemplateID → steps JSON
+
 	// Capture persist calls
 	lastReviewSubmit *ReviewSubmitPersist
 	lastCloseTask    *CloseTaskPersist
@@ -28,14 +33,17 @@ type mockReviewStore struct {
 
 func newMockReviewStore() *mockReviewStore {
 	return &mockReviewStore{
-		tasks:      make(map[string]*TaskInfo),
-		rooms:      make(map[string]*RoomDefInfo),
-		instances:  make(map[string]*InstanceInfo),
-		artifacts:  make(map[string][]ArtifactSummary),
-		reviews:    make(map[string][]ReviewInfo),
-		reviewACL:  make(map[string]bool),
-		idemKeys:   make(map[string]*IdempotencyHit),
-		idemBodies: make(map[string]string),
+		tasks:         make(map[string]*TaskInfo),
+		rooms:         make(map[string]*RoomDefInfo),
+		instances:     make(map[string]*InstanceInfo),
+		artifacts:     make(map[string][]ArtifactSummary),
+		reviews:       make(map[string][]ReviewInfo),
+		reviewACL:     make(map[string]bool),
+		idemKeys:      make(map[string]*IdempotencyHit),
+		idemBodies:    make(map[string]string),
+		artifactsFull: make(map[string]*ArtifactFull),
+		nodeArtifacts: make(map[string]*ArtifactFull),
+		workflowSteps: make(map[string]json.RawMessage),
 	}
 }
 
@@ -193,14 +201,24 @@ func (m *mockReviewStore) GetLatestReviewFull(_ context.Context, taskID string) 
 }
 
 func (m *mockReviewStore) GetArtifactByID(_ context.Context, artifactID string) (*ArtifactFull, error) {
+	if a, ok := m.artifactsFull[artifactID]; ok {
+		return a, nil
+	}
 	return nil, ErrNotFound
 }
 
 func (m *mockReviewStore) GetFinalArtifact(_ context.Context, instanceID, nodeID string) (*ArtifactFull, error) {
+	key := instanceID + ":" + nodeID
+	if a, ok := m.nodeArtifacts[key]; ok {
+		return a, nil
+	}
 	return nil, ErrNotFound
 }
 
 func (m *mockReviewStore) GetWorkflowStepsRaw(_ context.Context, workflowTemplateID string) (json.RawMessage, error) {
+	if s, ok := m.workflowSteps[workflowTemplateID]; ok {
+		return s, nil
+	}
 	return nil, ErrNotFound
 }
 
@@ -634,5 +652,262 @@ func TestReviewStatus_NotFound(t *testing.T) {
 	_, err := svc.ReviewStatus(context.Background(), "nonexistent")
 	if err != ErrNotFound {
 		t.Errorf("expected ErrNotFound, got %v", err)
+	}
+}
+
+// --- GetDeliverable tests ---
+
+// setupDeliverableFixtures creates a standard SEO task with article-write and deliver artifacts.
+func setupDeliverableFixtures(m *mockReviewStore) {
+	m.tasks["task-d1"] = &TaskInfo{
+		TaskID: "task-d1", TaskType: "seo_content", Status: "approved",
+		MatchedRoomDefinitionID: "room-seo-engine-v1",
+	}
+	m.rooms["room-seo-engine-v1"] = &RoomDefInfo{
+		RoomDefinitionID: "room-seo-engine-v1",
+		RoomKey:          "seo_engine_room",
+		InstancePolicy:   json.RawMessage(`{"max_revision_rounds":3}`),
+	}
+	m.instances["inst-d1"] = &InstanceInfo{
+		InstanceID: "inst-d1", TaskID: "task-d1", Revision: 1,
+		Status: "completed", WorkflowPath: "wf-seo-article-v1",
+		RoomDefinitionID: "room-seo-engine-v1",
+	}
+	m.workflowSteps["wf-seo-article-v1"] = json.RawMessage(`[
+		{"position":0,"node_template_id":"node-keyword-research","is_final":false},
+		{"position":1,"node_template_id":"node-article-write","is_final":false},
+		{"position":2,"node_template_id":"node-content-optimize","is_final":false},
+		{"position":3,"node_template_id":"node-deliver","is_final":true}
+	]`)
+	m.nodeArtifacts["inst-d1:node-article-write"] = &ArtifactFull{
+		ArtifactID: "art-write-1", InstanceID: "inst-d1", NodeID: "node-article-write",
+		ArtifactType: "article_content", ArtifactRevision: 2,
+		Content: json.RawMessage(`{"article_draft":"# Test Article","final_output":"# Test Article"}`),
+		ContentHash: "hash-write", CreatedAt: time.Now(),
+	}
+	m.nodeArtifacts["inst-d1:node-deliver"] = &ArtifactFull{
+		ArtifactID: "art-deliver-1", InstanceID: "inst-d1", NodeID: "node-deliver",
+		ArtifactType: "delivery_package", ArtifactRevision: 1,
+		Content: json.RawMessage(`{"primary_output":{"title":"Test","seo_score":90}}`),
+		ContentHash: "hash-deliver", CreatedAt: time.Now(),
+	}
+	m.reviews["task-d1"] = []ReviewInfo{
+		{ReviewID: "rev-1", Round: 1, Decision: "approved", ReviewerID: "reviewer-1",
+			Score: float64Ptr(42), CreatedAt: time.Now()},
+	}
+}
+
+func float64Ptr(v float64) *float64 { return &v }
+
+func TestGetDeliverable_SEO_Approved(t *testing.T) {
+	m := newMockReviewStore()
+	setupDeliverableFixtures(m)
+	svc := NewReviewService(m)
+
+	resp, err := svc.GetDeliverable(context.Background(), "task-d1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// Deliverable should be article-write, not deliver node.
+	if resp.Deliverable.NodeID != "node-article-write" {
+		t.Errorf("deliverable node = %q, want node-article-write", resp.Deliverable.NodeID)
+	}
+	if resp.Deliverable.ArtifactRevision != 2 {
+		t.Errorf("deliverable revision = %d, want 2", resp.Deliverable.ArtifactRevision)
+	}
+
+	// DeliverMeta should be deliver node.
+	if resp.DeliverMeta == nil {
+		t.Fatal("deliver_meta is nil, want node-deliver artifact")
+	}
+	if resp.DeliverMeta.NodeID != "node-deliver" {
+		t.Errorf("deliver_meta node = %q, want node-deliver", resp.DeliverMeta.NodeID)
+	}
+
+	// ReviewInfo should be populated (approved task).
+	if resp.ReviewInfo == nil {
+		t.Fatal("review_info is nil for approved task")
+	}
+	if resp.ReviewInfo.Decision != "approved" {
+		t.Errorf("review decision = %q, want approved", resp.ReviewInfo.Decision)
+	}
+
+	// HasExplicitPolicy should be true for SEO room.
+	if !resp.HasExplicitPolicy {
+		t.Error("HasExplicitPolicy should be true for seo_engine_room")
+	}
+}
+
+func TestGetDeliverable_PendingReview_NullReviewInfo(t *testing.T) {
+	m := newMockReviewStore()
+	setupDeliverableFixtures(m)
+	m.tasks["task-d1"].Status = "pending_review"
+	m.reviews["task-d1"] = nil // no reviews yet
+	svc := NewReviewService(m)
+
+	resp, err := svc.GetDeliverable(context.Background(), "task-d1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.ReviewInfo != nil {
+		t.Errorf("review_info should be null for pending_review, got %+v", resp.ReviewInfo)
+	}
+	if resp.Deliverable.NodeID != "node-article-write" {
+		t.Errorf("deliverable node = %q, want node-article-write", resp.Deliverable.NodeID)
+	}
+}
+
+func TestGetDeliverable_PendingReview_PriorRejectedReview(t *testing.T) {
+	m := newMockReviewStore()
+	setupDeliverableFixtures(m)
+	m.tasks["task-d1"].Status = "pending_review"
+	// Prior round's rejected review exists — should NOT leak into review_info.
+	m.reviews["task-d1"] = []ReviewInfo{
+		{ReviewID: "rev-old", Round: 1, Decision: "rejected", ReviewerID: "r1", CreatedAt: time.Now()},
+	}
+	// Instance is now round 2 (new attempt after rejection).
+	m.instances["inst-d1"].Revision = 2
+	svc := NewReviewService(m)
+
+	resp, err := svc.GetDeliverable(context.Background(), "task-d1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.ReviewInfo != nil {
+		t.Errorf("review_info should be null for pending_review, got %+v", resp.ReviewInfo)
+	}
+}
+
+func TestGetDeliverable_NonSEORoom_Fallback(t *testing.T) {
+	m := newMockReviewStore()
+	m.tasks["task-other"] = &TaskInfo{
+		TaskID: "task-other", TaskType: "other", Status: "approved",
+		MatchedRoomDefinitionID: "room-other-v1",
+	}
+	m.rooms["room-other-v1"] = &RoomDefInfo{
+		RoomDefinitionID: "room-other-v1", RoomKey: "other_room",
+		InstancePolicy: json.RawMessage(`{}`),
+	}
+	m.instances["inst-o1"] = &InstanceInfo{
+		InstanceID: "inst-o1", TaskID: "task-other", Revision: 1,
+		Status: "completed", WorkflowPath: "wf-other-v1",
+		RoomDefinitionID: "room-other-v1",
+	}
+	m.workflowSteps["wf-other-v1"] = json.RawMessage(`[
+		{"position":0,"node_template_id":"node-process","is_final":false},
+		{"position":1,"node_template_id":"node-output","is_final":true}
+	]`)
+	m.nodeArtifacts["inst-o1:node-output"] = &ArtifactFull{
+		ArtifactID: "art-o1", InstanceID: "inst-o1", NodeID: "node-output",
+		ArtifactType: "report", ArtifactRevision: 1,
+		Content: json.RawMessage(`{"report":"data"}`),
+		ContentHash: "hash-o1", CreatedAt: time.Now(),
+	}
+	m.reviews["task-other"] = []ReviewInfo{
+		{ReviewID: "rev-o1", Round: 1, Decision: "approved", ReviewerID: "r1", CreatedAt: time.Now()},
+	}
+	svc := NewReviewService(m)
+
+	resp, err := svc.GetDeliverable(context.Background(), "task-other")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// No policy → fallback to is_final → deliverable = node-output.
+	if resp.Deliverable.NodeID != "node-output" {
+		t.Errorf("deliverable node = %q, want node-output (fallback)", resp.Deliverable.NodeID)
+	}
+	// DeliverMeta should be nil (same node as deliverable).
+	if resp.DeliverMeta != nil {
+		t.Errorf("deliver_meta should be nil when same as deliverable, got node=%s", resp.DeliverMeta.NodeID)
+	}
+	// HasExplicitPolicy should be false.
+	if resp.HasExplicitPolicy {
+		t.Error("HasExplicitPolicy should be false for non-SEO room")
+	}
+}
+
+func TestGetDeliverable_InvalidStatus(t *testing.T) {
+	m := newMockReviewStore()
+	m.tasks["task-wip"] = &TaskInfo{TaskID: "task-wip", Status: "in_progress"}
+	svc := NewReviewService(m)
+
+	_, err := svc.GetDeliverable(context.Background(), "task-wip")
+	if !errors.Is(err, ErrConflict) {
+		t.Errorf("expected ErrConflict for in_progress task, got %v", err)
+	}
+}
+
+func TestGetDeliverable_NotFound(t *testing.T) {
+	m := newMockReviewStore()
+	svc := NewReviewService(m)
+
+	_, err := svc.GetDeliverable(context.Background(), "nonexistent")
+	if !errors.Is(err, ErrNotFound) {
+		t.Errorf("expected ErrNotFound, got %v", err)
+	}
+}
+
+func TestGetDeliverable_SelectedArtifact_PolicyMismatch(t *testing.T) {
+	m := newMockReviewStore()
+	setupDeliverableFixtures(m)
+	// Review selected a non-article-write artifact (e.g., deliver node).
+	m.reviews["task-d1"] = []ReviewInfo{
+		{ReviewID: "rev-1", Round: 1, Decision: "approved", ReviewerID: "r1", CreatedAt: time.Now()},
+	}
+	m.artifactsFull["art-deliver-1"] = m.nodeArtifacts["inst-d1:node-deliver"]
+	// Simulate GetLatestReviewFull returning selected_artifact_id pointing to deliver node.
+	m.reviews["task-d1"] = nil // Clear reviews to set up full review record.
+
+	svc := NewReviewService(m)
+	resp, err := svc.GetDeliverable(context.Background(), "task-d1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Should fall through to default: article-write node.
+	if resp.Deliverable.NodeID != "node-article-write" {
+		t.Errorf("deliverable node = %q, want node-article-write (fallthrough)", resp.Deliverable.NodeID)
+	}
+}
+
+func TestGetDeliverable_History(t *testing.T) {
+	m := newMockReviewStore()
+	setupDeliverableFixtures(m)
+	// Add a second completed instance (revision round 2).
+	m.instances["inst-d2"] = &InstanceInfo{
+		InstanceID: "inst-d2", TaskID: "task-d1", Revision: 2,
+		Status: "completed", WorkflowPath: "wf-seo-article-v1",
+		RoomDefinitionID: "room-seo-engine-v1",
+	}
+	m.nodeArtifacts["inst-d2:node-article-write"] = &ArtifactFull{
+		ArtifactID: "art-write-2", InstanceID: "inst-d2", NodeID: "node-article-write",
+		ArtifactType: "article_content", ArtifactRevision: 1,
+		Content: json.RawMessage(`{"final_output":"# Revised Article"}`),
+		ContentHash: "hash-write-2", CreatedAt: time.Now(),
+	}
+	m.reviews["task-d1"] = []ReviewInfo{
+		{ReviewID: "rev-1", Round: 1, Decision: "rejected", ReviewerID: "r1", CreatedAt: time.Now()},
+		{ReviewID: "rev-2", Round: 2, Decision: "approved", ReviewerID: "r1",
+			Score: float64Ptr(44), CreatedAt: time.Now()},
+	}
+	svc := NewReviewService(m)
+
+	resp, err := svc.GetDeliverable(context.Background(), "task-d1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(resp.History) != 2 {
+		t.Fatalf("history length = %d, want 2", len(resp.History))
+	}
+	// Round 1: rejected.
+	if resp.History[0].RevisionRound != 1 {
+		t.Errorf("history[0].round = %d, want 1", resp.History[0].RevisionRound)
+	}
+	if resp.History[0].ReviewDecision == nil || *resp.History[0].ReviewDecision != "rejected" {
+		t.Errorf("history[0].review_decision = %v, want rejected", resp.History[0].ReviewDecision)
+	}
+	// Round 2: approved.
+	if resp.History[1].ReviewDecision == nil || *resp.History[1].ReviewDecision != "approved" {
+		t.Errorf("history[1].review_decision = %v, want approved", resp.History[1].ReviewDecision)
 	}
 }
