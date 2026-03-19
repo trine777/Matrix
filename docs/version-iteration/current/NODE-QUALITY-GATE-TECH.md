@@ -2,7 +2,7 @@
 
 Version: `v0.2`
 Date: `2026-03-19`
-Status: `Draft`
+Status: `Active — Phase 1a implemented, Phase 1b pending`
 Owner: `Matrix post-v1`
 Depends: `NODE-QUALITY-GATE.md v0.7, NODE-QUALITY-GATE-ANALYSIS.md v0.2`
 
@@ -12,10 +12,10 @@ Depends: `NODE-QUALITY-GATE.md v0.7, NODE-QUALITY-GATE-ANALYSIS.md v0.2`
 
 | 层 | 文件 | 改动 |
 |----|------|------|
-| Service | `internal/service/plugin.go` | 改名 `runQualityGate` → `runStructureGate`；新增 `runProcessGate`、`runHardRules`、`runQualityCheck`；`FinishNodeResp` 加 `QualityGate` 字段 |
-| Service | `internal/service/plugin.go` | 新增类型：`ProcessGateResult`、`QualityGateResult`、`QualityPolicy`、`NodeGatePolicy` map |
-| MCP | `tools/mcp/quality-gate/` | 新增 MCP server（Phase 1b） |
-| Test | `internal/service/plugin_test.go` | 补 `runProcessGate`、`runHardRules`、`runQualityCheck` 单测 |
+| Service | `internal/service/plugin.go` | 改名 `runQualityGate` → `runStructureGate`；新增 `runProcessGate`、`runHardRules`、`runAssessmentTrack` + `callQualityGateService`；`FinishNodeResp` 加 `ProcessGate` + `QualityGate` 字段 |
+| Service | `internal/service/plugin.go` | 新增类型：`ProcessGateResult`、`QualityGateResult`、`QualityPolicy`、`assessmentResult`、`nodeGatePolicies` map |
+| HTTP Service | `tools/mcp/quality-gate/http-server.js` | 质量评定 HTTP 服务：LLM 评定（Kimi/Claude）+ 规则引擎兜底 |
+| Test | `internal/service/plugin_test.go` | 补 `runProcessGate`、`runHardRules`、`runAssessmentTrack`、`FinishNode` 集成测试 |
 | 不改 | DB schema、API 签名、状态机、domain、engine、其他 service | 零改动 |
 
 ---
@@ -408,25 +408,28 @@ type FinishNodeResp struct {
 
 ---
 
-## 7. MCP Server（Phase 1b）
+## 7. 质量评定 HTTP 服务（Phase 1b）
 
-`tools/mcp/quality-gate/server.js`
+`tools/mcp/quality-gate/http-server.js`
 
-工具：`evaluate_quality`
+运行时通过 `QUALITY_GATE_URL` 环境变量接入（如 `http://localhost:9100`）。
 
 ```
-输入：
-  content: string          — artifact 正文
-  dimensions: []           — 评定维度和权重
-  upstream_summary: string — 上游产物摘要
+POST /evaluate
+  输入：content (string), dimensions ([]), upstream_summary (string?)
+  输出：score (int), dimension_scores ({}), feedback (string), source ("llm"|"rules"), rubric_version
 
-输出：
-  score: int               — 0-100
-  dimension_scores: {}     — 各维度分数
-  feedback: string         — 文字反馈
+GET /health
+  输出：status, llm_available, provider, model, rubric_version
 ```
 
-MCP server 内部用 LLM 做评定。prompt / rubric 版本化记录在 server 配置中。
+**LLM 优先级**：ANTHROPIC_API_KEY → Claude | KIMI_API_KEY → Kimi (kimi-k2.5) | 无 key → 规则引擎兜底。
+
+**Go 端集成**：`callQualityGateService` 通过 HTTP POST 调用，15 秒超时。外部服务不可用时：
+- `SkipReason = "service_unavailable"` 标记在 `QualityGateResult` 中
+- 回退到内建规则评分器（shadow 模式仍产出分数，reviewer 可见）
+
+rubric 版本化：`RUBRIC_VERSION = "0.2.0"`，health 端点暴露。
 
 Phase 1a 不依赖此 MCP server。评定轨在 MCP 不可用时返回 `skip_reason: service_unavailable`。
 

@@ -894,15 +894,15 @@ func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, 
 		return assessmentResult{Decision: "skipped", SkipReason: "policy_disabled"}
 	}
 
-	// Try external quality-gate service first (Phase 1b).
+	// Try external quality-gate service first.
+	externalFailed := false
 	if qualityGateServiceURL != "" {
 		result, err := callQualityGateService(artifactContent, policy, riskLevel)
 		if err == nil {
 			return result
 		}
-		// External service unavailable → fall through to built-in scorer.
-		// In enforced mode this would return service_unavailable skip.
-		// In shadow mode we still want a score, so fall through to built-in.
+		externalFailed = true
+		// Fall through to built-in scorer, but mark service_unavailable.
 	}
 
 	text := ""
@@ -947,6 +947,12 @@ func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, 
 		feedback = "Low scores: " + strings.Join(feedbackParts, "; ")
 	}
 
+	skipReason := ""
+	if externalFailed {
+		skipReason = "service_unavailable"
+		feedback += " (external service unavailable, used built-in fallback)"
+	}
+
 	return assessmentResult{
 		Score:          finalScore,
 		Threshold:      adjustedThreshold,
@@ -954,6 +960,7 @@ func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, 
 		Decision:       decision,
 		Dimensions:     dimensions,
 		Feedback:       feedback,
+		SkipReason:     skipReason,
 	}
 }
 
