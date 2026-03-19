@@ -126,6 +126,7 @@ type InstanceInfo struct {
 	RetryCount       int
 	Status           string
 	Resumable        bool
+	GateStatus       json.RawMessage
 }
 
 type SeatInfo struct {
@@ -397,14 +398,15 @@ type ForceReleaseSeatResp struct {
 
 // TaskContract is the runtime contract given to an agent for a node.
 type TaskContract struct {
-	TaskID           string              `json:"task_id"`
-	InstanceID       string              `json:"instance_id"`
-	RoomDefinitionID string              `json:"room_definition_id"`
-	CurrentNode      TaskContractNode    `json:"current_node"`
-	Cell             TaskContractCell    `json:"cell"`
-	Input            TaskContractInput   `json:"input"`
-	Constraints      TaskContractConstr  `json:"constraints"`
-	Runtime          TaskContractRuntime `json:"runtime"`
+	TaskID               string              `json:"task_id"`
+	InstanceID           string              `json:"instance_id"`
+	RoomDefinitionID     string              `json:"room_definition_id"`
+	CurrentNode          TaskContractNode    `json:"current_node"`
+	Cell                 TaskContractCell    `json:"cell"`
+	Input                TaskContractInput   `json:"input"`
+	Constraints          TaskContractConstr  `json:"constraints"`
+	Runtime              TaskContractRuntime `json:"runtime"`
+	PreviousQualityGate  *QualityGateResult  `json:"previous_quality_gate,omitempty"`
 }
 
 type TaskContractNode struct {
@@ -894,17 +896,21 @@ func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, 
 		return assessmentResult{Decision: "skipped", SkipReason: "policy_disabled"}
 	}
 
-	// Try external quality-gate service first.
-	externalFailed := false
+	// External quality-gate service.
 	if qualityGateServiceURL != "" {
 		result, err := callQualityGateService(artifactContent, policy, riskLevel)
 		if err == nil {
 			return result
 		}
-		externalFailed = true
-		// Fall through to built-in scorer, but mark service_unavailable.
+		// External service configured but unavailable → report error, don't fake it.
+		return assessmentResult{
+			Decision:   "skipped",
+			SkipReason: "service_unavailable",
+			Feedback:   "external quality-gate service unavailable: " + err.Error(),
+		}
 	}
 
+	// No external service configured → use built-in rule-based scorer.
 	text := ""
 	var content map[string]json.RawMessage
 	if json.Unmarshal(artifactContent, &content) == nil {
@@ -947,12 +953,6 @@ func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, 
 		feedback = "Low scores: " + strings.Join(feedbackParts, "; ")
 	}
 
-	skipReason := ""
-	if externalFailed {
-		skipReason = "service_unavailable"
-		feedback += " (external service unavailable, used built-in fallback)"
-	}
-
 	return assessmentResult{
 		Score:          finalScore,
 		Threshold:      adjustedThreshold,
@@ -960,7 +960,6 @@ func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, 
 		Decision:       decision,
 		Dimensions:     dimensions,
 		Feedback:       feedback,
-		SkipReason:     skipReason,
 	}
 }
 
@@ -1266,7 +1265,7 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 
 	// Generate TaskContract for first node.
 	contract, err := s.buildContract(ctx, result.InstanceID, req.TaskID, req.RoomDefinitionID,
-		firstNode, selectedPath, steps, 0, task.InputPayload)
+		firstNode, selectedPath, steps, 0, task.InputPayload, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build contract: %w", err)
 	}
@@ -1317,7 +1316,7 @@ func (s *PluginService) GetContract(ctx context.Context, instanceID string) (*Ta
 	}
 
 	return s.buildContract(ctx, instanceID, inst.TaskID, inst.RoomDefinitionID,
-		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload)
+		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload, inst.GateStatus)
 }
 
 // --- 4. submit-artifact ---
@@ -1584,7 +1583,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 		}
 
 		contract, err := s.buildContract(ctx, req.InstanceID, inst.TaskID, inst.RoomDefinitionID,
-			nextStep.NodeTemplateID, inst.WorkflowPath, steps, 0, task.InputPayload)
+			nextStep.NodeTemplateID, inst.WorkflowPath, steps, 0, task.InputPayload, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1888,7 +1887,7 @@ func (s *PluginService) ResumeInstance(ctx context.Context, req ResumeInstanceRe
 	}
 
 	contract, err := s.buildContract(ctx, req.InstanceID, inst.TaskID, inst.RoomDefinitionID,
-		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload)
+		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload, inst.GateStatus)
 	if err != nil {
 		return nil, err
 	}
@@ -1978,6 +1977,7 @@ func (s *PluginService) buildContract(
 	ctx context.Context,
 	instanceID, taskID, roomDefID, currentNodeID, workflowPath string,
 	steps []WorkflowStep, retryCount int, taskInput json.RawMessage,
+	gateStatus json.RawMessage,
 ) (*TaskContract, error) {
 	// Find current step.
 	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
@@ -2050,6 +2050,17 @@ func (s *PluginService) buildContract(
 		}
 	}
 
+	// Inject previous quality gate feedback for retry.
+	var prevGate *QualityGateResult
+	if retryCount > 0 && len(gateStatus) > 0 {
+		var gs struct {
+			QualityGate *QualityGateResult `json:"quality_gate"`
+		}
+		if json.Unmarshal(gateStatus, &gs) == nil && gs.QualityGate != nil {
+			prevGate = gs.QualityGate
+		}
+	}
+
 	return &TaskContract{
 		TaskID:           taskID,
 		InstanceID:       instanceID,
@@ -2085,5 +2096,6 @@ func (s *PluginService) buildContract(
 			ArtifactRevision: artRev,
 			WorkflowPath:     workflowPath,
 		},
+		PreviousQualityGate: prevGate,
 	}, nil
 }

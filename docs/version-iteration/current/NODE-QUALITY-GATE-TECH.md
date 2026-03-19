@@ -442,8 +442,8 @@ Phase 1a 不依赖此 MCP server。评定轨在 MCP 不可用时返回 `skip_rea
 | `runStructureGate` | 结构不合法 | fail → retry/fail |
 | `runProcessGate` | JSON 解析失败 | deviation = [missing_process_declaration], risk = medium |
 | `runHardRules` | 规则命中 | fail → retry |
-| `runQualityCheck` | MCP 超时/不可用 | skip_reason = service_unavailable, 不影响 result |
-| `runQualityCheck` | MCP 返回格式错误 | 同上，降级为 skip |
+| `runAssessmentTrack` | 外部服务已配置但不可用 | skip_reason = service_unavailable，score=0，不回退到内建（不伪造分数） |
+| `runAssessmentTrack` | 外部服务未配置 | 使用内建规则引擎（正常路径，不是降级） |
 
 ---
 

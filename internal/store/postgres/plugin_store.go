@@ -154,6 +154,7 @@ func instanceToInfo(inst RoomInstance) *service.InstanceInfo {
 		RetryCount:       int(inst.RetryCount),
 		Status:           string(inst.Status),
 		Resumable:        inst.Resumable,
+		GateStatus:       inst.GateStatus,
 	}
 }
 

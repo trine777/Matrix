@@ -1581,34 +1581,53 @@ func TestFinishNode_GatePolicy_AssessmentShadow(t *testing.T) {
 		resp.QualityGate.Score, resp.QualityGate.Threshold, resp.QualityGate.Decision, resp.QualityGate.Dimensions)
 }
 
-func TestAssessmentTrack_ServiceUnavailable_Fallback(t *testing.T) {
-	// Set URL to unreachable service → should fall through to built-in scorer
-	// but mark SkipReason = service_unavailable
+func TestAssessmentTrack_ServiceUnavailable(t *testing.T) {
+	// External service configured but unreachable → report error, don't fake score
 	old := qualityGateServiceURL
 	qualityGateServiceURL = "http://localhost:1"
 	defer func() { qualityGateServiceURL = old }()
 
+	content, _ := json.Marshal(map[string]string{"final_output": "any content"})
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "low")
+
+	if r.Decision != "skipped" {
+		t.Errorf("decision = %q, want skipped (service unavailable → skip, not fake)", r.Decision)
+	}
+	if r.SkipReason != "service_unavailable" {
+		t.Errorf("skip_reason = %q, want service_unavailable", r.SkipReason)
+	}
+	if r.Score != 0 {
+		t.Errorf("score = %d, want 0 (no faking scores when service is down)", r.Score)
+	}
+	t.Logf("service_unavailable: decision=%s skip_reason=%s feedback=%s", r.Decision, r.SkipReason, r.Feedback)
+}
+
+func TestAssessmentTrack_NoExternalService(t *testing.T) {
+	// No QUALITY_GATE_URL → built-in scorer (normal path, not degradation)
+	old := qualityGateServiceURL
+	qualityGateServiceURL = ""
+	defer func() { qualityGateServiceURL = old }()
+
 	longArticle := "# Great Article\n\n"
 	for i := 0; i < 5; i++ {
-		longArticle += fmt.Sprintf("## Section %d\n\nContent for this section with enough words. ", i+1)
-		longArticle += strings.Repeat("Additional meaningful text here. ", 15) + "\n\n"
+		longArticle += fmt.Sprintf("## Section %d\n\nContent here. ", i+1)
+		longArticle += strings.Repeat("Additional text. ", 15) + "\n\n"
 	}
 	content, _ := json.Marshal(map[string]string{"final_output": longArticle})
 
 	policy := nodeGatePolicies["node-article-write"]
 	r := runAssessmentTrack(content, policy, "low")
-	// Should NOT be skipped — should fall through to built-in with score
+
 	if r.Decision == "skipped" {
-		t.Fatal("expected fallback to built-in scorer, got skipped")
+		t.Fatal("expected built-in score, not skip")
 	}
 	if r.Score == 0 {
-		t.Error("expected non-zero score from built-in fallback")
+		t.Error("expected non-zero score from built-in scorer")
 	}
-	// Must mark service_unavailable
-	if r.SkipReason != "service_unavailable" {
-		t.Errorf("skip_reason = %q, want service_unavailable", r.SkipReason)
+	if r.SkipReason != "" {
+		t.Errorf("skip_reason = %q, want empty (built-in is normal path)", r.SkipReason)
 	}
-	t.Logf("fallback: score=%d decision=%s skip_reason=%s", r.Score, r.Decision, r.SkipReason)
 }
 
 func TestProcessGate_EmptyExecutedList(t *testing.T) {
