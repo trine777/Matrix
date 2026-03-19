@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/windborneos/matrix/internal/service"
@@ -21,6 +22,7 @@ func RegisterReviewRoutes(mux *http.ServeMux, svc *service.ReviewService) {
 	mux.HandleFunc("POST /api/review/close", h.closeTask)
 	mux.HandleFunc("POST /api/review/abandon", h.abandonTask)
 	mux.HandleFunc("GET /api/review/deliverable/{task_id}", h.getDeliverable)
+	mux.HandleFunc("GET /api/review/deliverable/{task_id}/download", h.downloadDeliverable)
 }
 
 func (h *reviewHandler) reviewStatus(w http.ResponseWriter, r *http.Request) {
@@ -111,6 +113,44 @@ func (h *reviewHandler) getDeliverable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *reviewHandler) downloadDeliverable(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	taskID := r.PathValue("task_id")
+	if taskID == "" {
+		writeError(w, http.StatusBadRequest, "task_id required")
+		return
+	}
+	resp, err := h.svc.GetDeliverable(r.Context(), taskID)
+	if err != nil {
+		writeReviewError(w, err)
+		return
+	}
+	if !resp.HasExplicitPolicy {
+		writeError(w, http.StatusConflict, "download not supported for this room/path (no deliverable policy)")
+		return
+	}
+
+	var content map[string]interface{}
+	json.Unmarshal(resp.Deliverable.Content, &content)
+
+	var body string
+	if v, ok := content["final_output"]; ok {
+		body, _ = v.(string)
+	} else if v, ok := content["article_draft"]; ok {
+		body, _ = v.(string)
+	} else {
+		raw, _ := json.MarshalIndent(content, "", "  ")
+		body = string(raw)
+	}
+
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.md"`, taskID))
+	w.Write([]byte(body))
 }
 
 func writeReviewError(w http.ResponseWriter, err error) {

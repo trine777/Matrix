@@ -528,17 +528,44 @@ type ArtifactFull struct {
 	CreatedAt        time.Time
 }
 
+// --- Deliverable Policy ---
+
+type DeliverablePolicy struct {
+	DeliverableNodeID string // 可下载成品所在的 node_id（空 = 用 is_final）
+	MetaNodeID        string // 交付元信息所在的 node_id（空 = 用 is_final）
+	HasExplicitPolicy bool   // true = 命中了显式策略
+}
+
+var deliverablePolicies = map[string]DeliverablePolicy{
+	"seo_engine_room:wf-seo-article-v1": {DeliverableNodeID: "node-article-write", HasExplicitPolicy: true},
+	"seo_engine_room:article_path-v2":   {DeliverableNodeID: "node-article-write", HasExplicitPolicy: true},
+	"seo_engine_room:article_path-v3":   {DeliverableNodeID: "node-article-write", HasExplicitPolicy: true},
+}
+
+func getDeliverablePolicy(roomKey, workflowTemplateID string) DeliverablePolicy {
+	key := roomKey + ":" + workflowTemplateID
+	if p, ok := deliverablePolicies[key]; ok {
+		return p
+	}
+	return DeliverablePolicy{}
+}
+
+// --- Deliverable Types ---
+
 type DeliverableResp struct {
-	TaskID        string                    `json:"task_id"`
-	Status        string                    `json:"status"`
-	FinalArtifact DeliverableArtifact       `json:"final_artifact"`
-	ReviewInfo    *DeliverableReviewInfo    `json:"review_info"`
-	VersionInfo   DeliverableVersionInfo    `json:"version_info"`
-	History       []DeliverableHistoryEntry `json:"history"`
+	TaskID            string                    `json:"task_id"`
+	Status            string                    `json:"status"`
+	Deliverable       DeliverableArtifact       `json:"deliverable"`
+	DeliverMeta       *DeliverableArtifact      `json:"deliver_meta,omitempty"`
+	ReviewInfo        *DeliverableReviewInfo    `json:"review_info"`
+	VersionInfo       DeliverableVersionInfo    `json:"version_info"`
+	History           []DeliverableHistoryEntry `json:"history"`
+	HasExplicitPolicy bool                      `json:"-"` // internal, for download handler
 }
 
 type DeliverableArtifact struct {
 	ArtifactID       string          `json:"artifact_id"`
+	NodeID           string          `json:"node_id"`
 	ArtifactType     string          `json:"artifact_type"`
 	ArtifactRevision int             `json:"artifact_revision"`
 	Content          json.RawMessage `json:"content"`
@@ -571,6 +598,7 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		return nil, validationErr("task_id", "required")
 	}
 
+	// 1. Read task, validate status.
 	task, err := s.store.GetTask(ctx, taskID)
 	if err != nil {
 		return nil, err
@@ -579,12 +607,32 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		return nil, ErrConflict
 	}
 
-	// Locate final artifact.
-	var finalArtifact *ArtifactFull
+	// 2. Get room_key for policy lookup.
+	room, err := s.store.GetRoomDefinition(ctx, task.MatchedRoomDefinitionID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	roomKey := ""
+	if room != nil {
+		roomKey = room.RoomKey
+	}
+
+	// 3. Get latest completed instance.
+	inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+
+	// 4. Resolve deliverable policy by room_key + workflow_template_id.
+	policy := getDeliverablePolicy(roomKey, inst.WorkflowPath)
+
+	// 5. Locate deliverable (downloadable content).
+	var deliverable *ArtifactFull
 	var latestReview *ReviewRecordFull
 
-	// Path A: approved/closed → check selected_artifact_id.
-	if task.Status == "approved" || task.Status == "closed" {
+	// 5a. selected_artifact_id priority (only when explicit policy exists).
+	// Without explicit policy, selected_artifact_id is ignored — fallback to is_final.
+	if policy.HasExplicitPolicy && (task.Status == "approved" || task.Status == "closed") {
 		review, err := s.store.GetLatestReviewFull(ctx, taskID)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return nil, err
@@ -592,39 +640,42 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		latestReview = review
 		if review != nil && review.SelectedArtifactID != "" {
 			art, err := s.store.GetArtifactByID(ctx, review.SelectedArtifactID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			if art != nil && art.InstanceID == inst.InstanceID && art.NodeID == policy.DeliverableNodeID {
+				deliverable = art
+			}
+		}
+	}
+
+	// 5b. Default: use policy's DeliverableNodeID, or fallback to is_final.
+	if deliverable == nil {
+		nodeID := policy.DeliverableNodeID
+		if nodeID == "" {
+			nodeID, err = s.resolveFinalNode(ctx, inst.WorkflowPath)
 			if err != nil {
 				return nil, err
 			}
-			// Verify artifact belongs to this task's latest completed instance.
-			inst, instErr := s.store.GetLatestCompletedInstance(ctx, taskID)
-			if instErr != nil && !errors.Is(instErr, ErrNotFound) {
-				return nil, instErr
-			}
-			if inst != nil && art.InstanceID == inst.InstanceID {
-				finalArtifact = art
-			}
-			// If artifact doesn't belong to this task's instance, fall through to Path B.
+		}
+		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, nodeID)
+		if err != nil {
+			return nil, err
+		}
+		deliverable = art
+	}
+
+	// 6. Locate deliver_meta (is_final node, only if different from deliverable).
+	var deliverMeta *DeliverableArtifact
+	metaNodeID, metaErr := s.resolveFinalNode(ctx, inst.WorkflowPath)
+	if metaErr == nil && metaNodeID != deliverable.NodeID {
+		metaArt, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, metaNodeID)
+		if err == nil {
+			deliverMeta = mapDeliverableArtifact(metaArt)
 		}
 	}
 
-	// Path B: fallback to is_final node.
-	if finalArtifact == nil {
-		inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
-		if err != nil {
-			return nil, err
-		}
-		finalNodeID, err := s.resolveFinalNode(ctx, inst.WorkflowPath)
-		if err != nil {
-			return nil, err
-		}
-		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, finalNodeID)
-		if err != nil {
-			return nil, err
-		}
-		finalArtifact = art
-	}
-
-	// Build review_info (null when pending_review).
+	// 7. Build review_info (null when pending_review).
 	var reviewInfo *DeliverableReviewInfo
 	if task.Status == "approved" || task.Status == "closed" {
 		if latestReview == nil {
@@ -634,11 +685,7 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 			}
 			latestReview = r
 		}
-		inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
-		if err != nil && !errors.Is(err, ErrNotFound) {
-			return nil, err
-		}
-		if latestReview != nil && inst != nil && latestReview.Round == inst.Revision {
+		if latestReview != nil && latestReview.Round == inst.Revision {
 			reviewInfo = &DeliverableReviewInfo{
 				Decision:   latestReview.Decision,
 				ReviewerID: latestReview.ReviewerID,
@@ -648,47 +695,30 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		}
 	}
 
-	// Build version_info.
-	room, err := s.store.GetRoomDefinition(ctx, task.MatchedRoomDefinitionID)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return nil, err
-	}
+	// 8. Build version_info.
 	maxRevRounds := 3
 	if room != nil {
 		maxRevRounds = parseMaxRevisionRounds(room.InstancePolicy)
 	}
-	inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
-	if err != nil && !errors.Is(err, ErrNotFound) {
-		return nil, err
-	}
-	revisionRound := 1
-	if inst != nil {
-		revisionRound = inst.Revision
-	}
 
-	// Build history.
-	history, err := s.buildDeliverableHistory(ctx, taskID)
+	// 9. Build history.
+	history, err := s.buildDeliverableHistory(ctx, taskID, policy)
 	if err != nil {
 		return nil, err
 	}
 
 	return &DeliverableResp{
-		TaskID: taskID,
-		Status: task.Status,
-		FinalArtifact: DeliverableArtifact{
-			ArtifactID:       finalArtifact.ArtifactID,
-			ArtifactType:     finalArtifact.ArtifactType,
-			ArtifactRevision: finalArtifact.ArtifactRevision,
-			Content:          finalArtifact.Content,
-			ContentHash:      finalArtifact.ContentHash,
-			GeneratedAt:      finalArtifact.CreatedAt,
-		},
-		ReviewInfo: reviewInfo,
+		TaskID:            taskID,
+		Status:            task.Status,
+		Deliverable:       *mapDeliverableArtifact(deliverable),
+		DeliverMeta:       deliverMeta,
+		ReviewInfo:        reviewInfo,
 		VersionInfo: DeliverableVersionInfo{
-			RevisionRound:     revisionRound,
+			RevisionRound:     inst.Revision,
 			MaxRevisionRounds: maxRevRounds,
 		},
-		History: history,
+		History:           history,
+		HasExplicitPolicy: policy.HasExplicitPolicy,
 	}, nil
 }
 
@@ -712,7 +742,19 @@ func (s *ReviewService) resolveFinalNode(ctx context.Context, workflowTemplateID
 	return "", fmt.Errorf("no is_final step in workflow %s", workflowTemplateID)
 }
 
-func (s *ReviewService) buildDeliverableHistory(ctx context.Context, taskID string) ([]DeliverableHistoryEntry, error) {
+func mapDeliverableArtifact(a *ArtifactFull) *DeliverableArtifact {
+	return &DeliverableArtifact{
+		ArtifactID:       a.ArtifactID,
+		NodeID:           a.NodeID,
+		ArtifactType:     a.ArtifactType,
+		ArtifactRevision: a.ArtifactRevision,
+		Content:          a.Content,
+		ContentHash:      a.ContentHash,
+		GeneratedAt:      a.CreatedAt,
+	}
+}
+
+func (s *ReviewService) buildDeliverableHistory(ctx context.Context, taskID string, policy DeliverablePolicy) ([]DeliverableHistoryEntry, error) {
 	instances, err := s.store.ListCompletedInstances(ctx, taskID)
 	if err != nil {
 		return nil, err
@@ -729,16 +771,21 @@ func (s *ReviewService) buildDeliverableHistory(ctx context.Context, taskID stri
 
 	var history []DeliverableHistoryEntry
 	for _, inst := range instances {
-		finalNodeID, err := s.resolveFinalNode(ctx, inst.WorkflowPath)
-		if err != nil {
-			continue // workflow parse error → skip this round
+		// Use policy's DeliverableNodeID, or fallback to is_final.
+		nodeID := policy.DeliverableNodeID
+		if nodeID == "" {
+			n, err := s.resolveFinalNode(ctx, inst.WorkflowPath)
+			if err != nil {
+				continue
+			}
+			nodeID = n
 		}
-		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, finalNodeID)
+		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, nodeID)
 		if errors.Is(err, ErrNotFound) {
-			continue // no final artifact for this round → skip
+			continue
 		}
 		if err != nil {
-			return nil, err // real DB error → abort
+			return nil, err
 		}
 
 		var decision *string
