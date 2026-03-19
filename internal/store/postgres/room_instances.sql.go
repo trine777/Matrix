@@ -212,6 +212,56 @@ func (q *Queries) ListBlockedInstances(ctx context.Context, blockedAt pgtype.Tim
 	return items, nil
 }
 
+const listCompletedInstancesByTask = `-- name: ListCompletedInstancesByTask :many
+SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances
+WHERE task_id = $1
+  AND status = 'completed'
+ORDER BY revision ASC
+`
+
+func (q *Queries) ListCompletedInstancesByTask(ctx context.Context, taskID string) ([]RoomInstance, error) {
+	rows, err := q.db.Query(ctx, listCompletedInstancesByTask, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RoomInstance{}
+	for rows.Next() {
+		var i RoomInstance
+		if err := rows.Scan(
+			&i.InstanceID,
+			&i.RoomDefinitionID,
+			&i.TaskID,
+			&i.RequesterID,
+			&i.Revision,
+			&i.WorkflowPath,
+			&i.CurrentNode,
+			&i.CompletedNodes,
+			&i.RetryCount,
+			&i.Status,
+			&i.Resumable,
+			&i.BlockedReason,
+			&i.BlockedAt,
+			&i.FailureReason,
+			&i.PathResolution,
+			&i.TaskLocalMemory,
+			&i.RoomLocalCache,
+			&i.GateStatus,
+			&i.Flags,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.PendingNodes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRoomInstancesByTask = `-- name: ListRoomInstancesByTask :many
 SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances
 WHERE task_id = $1

@@ -79,6 +79,12 @@ UPDATE room_instances
 SET gate_status = $2, updated_at = now()
 WHERE instance_id = $1;
 
+-- name: ListCompletedInstancesByTask :many
+SELECT * FROM room_instances
+WHERE task_id = $1
+  AND status = 'completed'
+ORDER BY revision ASC;
+
 -- name: ListBlockedInstances :many
 SELECT * FROM room_instances
 WHERE status = 'blocked'

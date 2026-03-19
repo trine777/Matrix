@@ -121,6 +121,7 @@ func (s *ReviewStore) GetLatestCompletedInstance(ctx context.Context, taskID str
 		TaskID:           best.TaskID,
 		Revision:         int(best.Revision),
 		Status:           string(best.Status),
+		WorkflowPath:     best.WorkflowPath,
 	}, nil
 }
 
@@ -389,6 +390,109 @@ func (s *ReviewStore) PersistAbandonTask(ctx context.Context, p service.AbandonT
 	}
 
 	return tx.Commit(ctx)
+}
+
+// --- Deliverable lookups ---
+
+func (s *ReviewStore) GetLatestReviewFull(ctx context.Context, taskID string) (*service.ReviewRecordFull, error) {
+	q := New(s.pool)
+	r, err := q.GetLatestReview(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	var score *float64
+	if r.Score.Valid {
+		score = &r.Score.Float64
+	}
+	selectedArtifactID := ""
+	if r.SelectedArtifactID.Valid {
+		selectedArtifactID = r.SelectedArtifactID.String
+	}
+	return &service.ReviewRecordFull{
+		ReviewID:           r.ReviewID,
+		Round:              int(r.Round),
+		Decision:           string(r.Decision),
+		ReviewerID:         r.ReviewerID,
+		Score:              score,
+		Feedback:           r.Feedback.String,
+		SelectedArtifactID: selectedArtifactID,
+		CreatedAt:          r.CreatedAt,
+	}, nil
+}
+
+func (s *ReviewStore) GetArtifactByID(ctx context.Context, artifactID string) (*service.ArtifactFull, error) {
+	q := New(s.pool)
+	a, err := q.GetArtifact(ctx, artifactID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return mapArtifactFull(a), nil
+}
+
+func (s *ReviewStore) GetFinalArtifact(ctx context.Context, instanceID, nodeID string) (*service.ArtifactFull, error) {
+	q := New(s.pool)
+	a, err := q.GetLatestArtifact(ctx, GetLatestArtifactParams{
+		InstanceID: instanceID,
+		NodeID:     nodeID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return mapArtifactFull(a), nil
+}
+
+func (s *ReviewStore) GetWorkflowStepsRaw(ctx context.Context, workflowTemplateID string) (json.RawMessage, error) {
+	q := New(s.pool)
+	wf, err := q.GetWorkflowTemplate(ctx, workflowTemplateID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return wf.Steps, nil
+}
+
+func (s *ReviewStore) ListCompletedInstances(ctx context.Context, taskID string) ([]service.InstanceInfo, error) {
+	q := New(s.pool)
+	instances, err := q.ListCompletedInstancesByTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]service.InstanceInfo, len(instances))
+	for i, inst := range instances {
+		result[i] = service.InstanceInfo{
+			InstanceID:       inst.InstanceID,
+			RoomDefinitionID: inst.RoomDefinitionID,
+			TaskID:           inst.TaskID,
+			Revision:         int(inst.Revision),
+			Status:           string(inst.Status),
+			WorkflowPath:     inst.WorkflowPath,
+		}
+	}
+	return result, nil
+}
+
+func mapArtifactFull(a Artifact) *service.ArtifactFull {
+	return &service.ArtifactFull{
+		ArtifactID:       a.ArtifactID,
+		InstanceID:       a.InstanceID,
+		NodeID:           a.NodeID,
+		ArtifactType:     a.ArtifactType,
+		ArtifactRevision: int(a.ArtifactRevision),
+		Content:          a.Content,
+		ContentHash:      a.ContentHash,
+		CreatedAt:        a.CreatedAt,
+	}
 }
 
 // --- Helpers ---

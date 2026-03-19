@@ -23,6 +23,13 @@ type ReviewStore interface {
 	HasReviewRecord(ctx context.Context, taskID string) (bool, error)
 	MaxRevision(ctx context.Context, taskID string) (int, error)
 
+	// Deliverable lookups
+	GetLatestReviewFull(ctx context.Context, taskID string) (*ReviewRecordFull, error)
+	GetArtifactByID(ctx context.Context, artifactID string) (*ArtifactFull, error)
+	GetFinalArtifact(ctx context.Context, instanceID, nodeID string) (*ArtifactFull, error)
+	GetWorkflowStepsRaw(ctx context.Context, workflowTemplateID string) (json.RawMessage, error)
+	ListCompletedInstances(ctx context.Context, taskID string) ([]InstanceInfo, error)
+
 	// Idempotency
 	CheckIdempotency(ctx context.Context, key, bodyHash string) (*IdempotencyHit, error)
 	RecordIdempotency(ctx context.Context, key, endpoint, bodyHash string, response json.RawMessage, statusCode int) error
@@ -495,4 +502,259 @@ func (s *ReviewService) AbandonTask(ctx context.Context, req AbandonTaskReq) (*A
 		RoomDefinitionID: task.MatchedRoomDefinitionID,
 		Status:           "failed",
 	}, nil
+}
+
+// --- 5. get-deliverable ---
+
+type ReviewRecordFull struct {
+	ReviewID           string
+	Round              int
+	Decision           string
+	ReviewerID         string
+	Score              *float64
+	Feedback           string
+	SelectedArtifactID string
+	CreatedAt          time.Time
+}
+
+type ArtifactFull struct {
+	ArtifactID       string
+	InstanceID       string
+	NodeID           string
+	ArtifactType     string
+	ArtifactRevision int
+	Content          json.RawMessage
+	ContentHash      string
+	CreatedAt        time.Time
+}
+
+type DeliverableResp struct {
+	TaskID        string                    `json:"task_id"`
+	Status        string                    `json:"status"`
+	FinalArtifact DeliverableArtifact       `json:"final_artifact"`
+	ReviewInfo    *DeliverableReviewInfo    `json:"review_info"`
+	VersionInfo   DeliverableVersionInfo    `json:"version_info"`
+	History       []DeliverableHistoryEntry `json:"history"`
+}
+
+type DeliverableArtifact struct {
+	ArtifactID       string          `json:"artifact_id"`
+	ArtifactType     string          `json:"artifact_type"`
+	ArtifactRevision int             `json:"artifact_revision"`
+	Content          json.RawMessage `json:"content"`
+	ContentHash      string          `json:"content_hash"`
+	GeneratedAt      time.Time       `json:"generated_at"`
+}
+
+type DeliverableReviewInfo struct {
+	Decision   string    `json:"decision"`
+	ReviewerID string    `json:"reviewer_id"`
+	ApprovedAt time.Time `json:"approved_at"`
+	Score      *float64  `json:"score,omitempty"`
+}
+
+type DeliverableVersionInfo struct {
+	RevisionRound     int `json:"revision_round"`
+	MaxRevisionRounds int `json:"max_revision_rounds"`
+}
+
+type DeliverableHistoryEntry struct {
+	RevisionRound    int       `json:"revision_round"`
+	ArtifactID       string    `json:"artifact_id"`
+	ArtifactRevision int       `json:"artifact_revision"`
+	GeneratedAt      time.Time `json:"generated_at"`
+	ReviewDecision   *string   `json:"review_decision"` // null = 未审核
+}
+
+func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*DeliverableResp, error) {
+	if taskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+
+	task, err := s.store.GetTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if task.Status != "pending_review" && task.Status != "approved" && task.Status != "closed" {
+		return nil, ErrConflict
+	}
+
+	// Locate final artifact.
+	var finalArtifact *ArtifactFull
+	var latestReview *ReviewRecordFull
+
+	// Path A: approved/closed → check selected_artifact_id.
+	if task.Status == "approved" || task.Status == "closed" {
+		review, err := s.store.GetLatestReviewFull(ctx, taskID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		latestReview = review
+		if review != nil && review.SelectedArtifactID != "" {
+			art, err := s.store.GetArtifactByID(ctx, review.SelectedArtifactID)
+			if err != nil {
+				return nil, err
+			}
+			// Verify artifact belongs to this task's latest completed instance.
+			inst, instErr := s.store.GetLatestCompletedInstance(ctx, taskID)
+			if instErr != nil && !errors.Is(instErr, ErrNotFound) {
+				return nil, instErr
+			}
+			if inst != nil && art.InstanceID == inst.InstanceID {
+				finalArtifact = art
+			}
+			// If artifact doesn't belong to this task's instance, fall through to Path B.
+		}
+	}
+
+	// Path B: fallback to is_final node.
+	if finalArtifact == nil {
+		inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
+		if err != nil {
+			return nil, err
+		}
+		finalNodeID, err := s.resolveFinalNode(ctx, inst.WorkflowPath)
+		if err != nil {
+			return nil, err
+		}
+		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, finalNodeID)
+		if err != nil {
+			return nil, err
+		}
+		finalArtifact = art
+	}
+
+	// Build review_info (null when pending_review).
+	var reviewInfo *DeliverableReviewInfo
+	if task.Status == "approved" || task.Status == "closed" {
+		if latestReview == nil {
+			r, err := s.store.GetLatestReviewFull(ctx, taskID)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			latestReview = r
+		}
+		inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if latestReview != nil && inst != nil && latestReview.Round == inst.Revision {
+			reviewInfo = &DeliverableReviewInfo{
+				Decision:   latestReview.Decision,
+				ReviewerID: latestReview.ReviewerID,
+				ApprovedAt: latestReview.CreatedAt,
+				Score:      latestReview.Score,
+			}
+		}
+	}
+
+	// Build version_info.
+	room, err := s.store.GetRoomDefinition(ctx, task.MatchedRoomDefinitionID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	maxRevRounds := 3
+	if room != nil {
+		maxRevRounds = parseMaxRevisionRounds(room.InstancePolicy)
+	}
+	inst, err := s.store.GetLatestCompletedInstance(ctx, taskID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return nil, err
+	}
+	revisionRound := 1
+	if inst != nil {
+		revisionRound = inst.Revision
+	}
+
+	// Build history.
+	history, err := s.buildDeliverableHistory(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &DeliverableResp{
+		TaskID: taskID,
+		Status: task.Status,
+		FinalArtifact: DeliverableArtifact{
+			ArtifactID:       finalArtifact.ArtifactID,
+			ArtifactType:     finalArtifact.ArtifactType,
+			ArtifactRevision: finalArtifact.ArtifactRevision,
+			Content:          finalArtifact.Content,
+			ContentHash:      finalArtifact.ContentHash,
+			GeneratedAt:      finalArtifact.CreatedAt,
+		},
+		ReviewInfo: reviewInfo,
+		VersionInfo: DeliverableVersionInfo{
+			RevisionRound:     revisionRound,
+			MaxRevisionRounds: maxRevRounds,
+		},
+		History: history,
+	}, nil
+}
+
+func (s *ReviewService) resolveFinalNode(ctx context.Context, workflowTemplateID string) (string, error) {
+	stepsJSON, err := s.store.GetWorkflowStepsRaw(ctx, workflowTemplateID)
+	if err != nil {
+		return "", err
+	}
+	var steps []struct {
+		NodeTemplateID string `json:"node_template_id"`
+		IsFinal        bool   `json:"is_final"`
+	}
+	if err := json.Unmarshal(stepsJSON, &steps); err != nil {
+		return "", fmt.Errorf("parse workflow steps: %w", err)
+	}
+	for _, step := range steps {
+		if step.IsFinal {
+			return step.NodeTemplateID, nil
+		}
+	}
+	return "", fmt.Errorf("no is_final step in workflow %s", workflowTemplateID)
+}
+
+func (s *ReviewService) buildDeliverableHistory(ctx context.Context, taskID string) ([]DeliverableHistoryEntry, error) {
+	instances, err := s.store.ListCompletedInstances(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	reviews, err := s.store.ListReviewsByTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+
+	reviewByRound := map[int]string{}
+	for _, r := range reviews {
+		reviewByRound[r.Round] = r.Decision
+	}
+
+	var history []DeliverableHistoryEntry
+	for _, inst := range instances {
+		finalNodeID, err := s.resolveFinalNode(ctx, inst.WorkflowPath)
+		if err != nil {
+			continue // workflow parse error → skip this round
+		}
+		art, err := s.store.GetFinalArtifact(ctx, inst.InstanceID, finalNodeID)
+		if errors.Is(err, ErrNotFound) {
+			continue // no final artifact for this round → skip
+		}
+		if err != nil {
+			return nil, err // real DB error → abort
+		}
+
+		var decision *string
+		if d, ok := reviewByRound[inst.Revision]; ok {
+			decision = &d
+		}
+		history = append(history, DeliverableHistoryEntry{
+			RevisionRound:    inst.Revision,
+			ArtifactID:       art.ArtifactID,
+			ArtifactRevision: art.ArtifactRevision,
+			GeneratedAt:      art.CreatedAt,
+			ReviewDecision:   decision,
+		})
+	}
+	if history == nil {
+		history = []DeliverableHistoryEntry{}
+	}
+	return history, nil
 }
