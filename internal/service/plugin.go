@@ -587,6 +587,7 @@ var nodeGatePolicies = map[string]*QualityPolicy{
 		HardRules: []HardRule{
 			{ID: "min_word_count", NodeFilter: "node-article-write"},
 			{ID: "empty_content"},
+			{ID: "section_missing", NodeFilter: "node-article-write"},
 		},
 		AssessmentMode: "shadow",
 		Threshold:      70,
@@ -630,7 +631,13 @@ func runProcessGate(artifactContent json.RawMessage, skillRefs []string) Process
 		return result
 	}
 
-	if len(skillRefs) > 0 && len(process.ExecutedSkillIDs) > 0 {
+	if len(skillRefs) > 0 {
+		// Empty executed list with _process present = explicitly reported zero coverage
+		if len(process.ExecutedSkillIDs) == 0 {
+			result.RiskLevel = "high"
+			result.Deviation = append(result.Deviation, "low_skill_coverage")
+			return result
+		}
 		executed := make(map[string]bool)
 		for _, s := range process.ExecutedSkillIDs {
 			executed[s] = true
@@ -676,7 +683,12 @@ func runHardRules(artifactContent json.RawMessage, rules []HardRule, nodeID stri
 		case "empty_content":
 			text := extractTextFromContent(content)
 			if isEmptyContent(text) {
-				violations = append(violations, "empty_content: 检测到空洞内容")
+				violations = append(violations, "empty_content: 检测到空洞内容（占位符/过短/高重复率）")
+			}
+		case "section_missing":
+			text := extractTextFromContent(content)
+			if isMissingSections(text) {
+				violations = append(violations, "section_missing: 缺少关键章节（需至少 3 个 H2 标题）")
 			}
 		}
 	}
@@ -706,9 +718,11 @@ func extractTextFromContent(content map[string]json.RawMessage) string {
 }
 
 func isEmptyContent(text string) bool {
-	if len([]rune(text)) < 100 {
+	runes := []rune(text)
+	if len(runes) < 100 {
 		return true
 	}
+	// Placeholder detection
 	placeholders := []string{"TODO", "TBD", "placeholder", "lorem ipsum", "[待补充]", "[占位]"}
 	lower := strings.ToLower(text)
 	for _, p := range placeholders {
@@ -716,7 +730,58 @@ func isEmptyContent(text string) bool {
 			return true
 		}
 	}
+	// Empty title detection (title line is empty or missing)
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 {
+		firstNonEmpty := ""
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "---") {
+				firstNonEmpty = trimmed
+				break
+			}
+		}
+		if firstNonEmpty == "#" || firstNonEmpty == "# " {
+			return true
+		}
+	}
+	// High repetition detection (> 30% of lines are duplicates)
+	if len(lines) >= 10 {
+		seen := make(map[string]int)
+		total := 0
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			seen[trimmed]++
+			total++
+		}
+		if total > 0 {
+			maxRepeat := 0
+			for _, count := range seen {
+				if count > maxRepeat {
+					maxRepeat = count
+				}
+			}
+			if float64(maxRepeat)/float64(total) > 0.3 {
+				return true
+			}
+		}
+	}
 	return false
+}
+
+func isMissingSections(text string) bool {
+	// Check for at least 3 H2 headings (## )
+	h2Count := 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") && !strings.HasPrefix(trimmed, "### ") {
+			h2Count++
+		}
+	}
+	return h2Count < 3
 }
 
 // --- 1. request-plugin ---
