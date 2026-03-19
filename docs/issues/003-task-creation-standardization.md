@@ -1,7 +1,7 @@
 # ISSUE-003: 任务发起流程无标准化，素材录入和意图表达缺失
 
 Created: 2026-03-18T00:15+08:00
-Status: open
+Status: closed — addressed by v0.5 Task Intake (create-task + accept-task endpoints)
 Severity: High
 Component: 任务发起链路（Admin API 上游）
 

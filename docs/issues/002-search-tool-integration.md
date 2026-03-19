@@ -1,7 +1,7 @@
 # ISSUE-002: SEO 文章生成缺少搜索工具，Agent 无法获取外部信息
 
 Created: 2026-03-17T21:10+08:00
-Status: open
+Status: partially addressed — tool_bindings design proposed (PPT Room), MCP servers verified locally. Full integration pending Phase 2 (Skill YAML tool_bindings + Contract transparency)
 Severity: Medium
 Component: seo_engine room / Skill 定义 / Agent 工具链
 
