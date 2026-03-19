@@ -9,10 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"io"
+	"net/http"
+	"os"
 	"strings"
+	"time"
 
 	"github.com/windborneos/matrix/internal/engine"
 )
+
+func init() {
+	qualityGateServiceURL = os.Getenv("QUALITY_GATE_URL")
+}
 
 // Domain errors specific to Plugin API.
 var (
@@ -797,9 +805,7 @@ func isMissingSections(text string) bool {
 	return h2Count < 3
 }
 
-// --- Assessment track (Phase 1a+: built-in rule-based scorer, shadow mode) ---
-// This is a built-in heuristic scorer, NOT the MCP/LLM version from Phase 1b.
-// Phase 1b will replace this with callQualityGateMCP + skip_reason: service_unavailable.
+// --- Assessment track (Phase 1b: external service + built-in fallback, shadow mode) ---
 
 type assessmentResult struct {
 	Score          int
@@ -808,12 +814,95 @@ type assessmentResult struct {
 	Decision       string // would_pass | would_block | skipped
 	Dimensions     map[string]int
 	Feedback       string
-	SkipReason     string // policy_disabled | "" (Phase 1b adds service_unavailable)
+	SkipReason     string // policy_disabled | service_unavailable | ""
+}
+
+// qualityGateServiceURL is the HTTP endpoint for the quality-gate scorer.
+// Set via QUALITY_GATE_URL env var. Empty = use built-in fallback.
+var qualityGateServiceURL string
+
+var qualityGateHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+func callQualityGateService(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) (assessmentResult, error) {
+	text := ""
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) == nil {
+		text = extractTextFromContent(content)
+	}
+
+	type dimReq struct {
+		ID     string  `json:"id"`
+		Weight float64 `json:"weight"`
+	}
+	dims := make([]dimReq, len(policy.Dimensions))
+	for i, d := range policy.Dimensions {
+		dims[i] = dimReq{ID: d.ID, Weight: d.Weight}
+	}
+
+	reqBody, _ := json.Marshal(map[string]interface{}{
+		"content":    text,
+		"dimensions": dims,
+	})
+
+	resp, err := qualityGateHTTPClient.Post(qualityGateServiceURL+"/evaluate", "application/json", strings.NewReader(string(reqBody)))
+	if err != nil {
+		return assessmentResult{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		return assessmentResult{}, fmt.Errorf("quality-gate service returned %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return assessmentResult{}, err
+	}
+
+	var svcResp struct {
+		Score          int            `json:"score"`
+		DimensionScores map[string]int `json:"dimension_scores"`
+		Feedback       string         `json:"feedback"`
+	}
+	if err := json.Unmarshal(body, &svcResp); err != nil {
+		return assessmentResult{}, err
+	}
+
+	adjustment := 0
+	if v, ok := policy.RiskAdjustments[riskLevel]; ok {
+		adjustment = v
+	}
+	adjustedThreshold := policy.Threshold + adjustment
+
+	decision := "would_pass"
+	if svcResp.Score < adjustedThreshold {
+		decision = "would_block"
+	}
+
+	return assessmentResult{
+		Score:          svcResp.Score,
+		Threshold:      adjustedThreshold,
+		RiskAdjustment: adjustment,
+		Decision:       decision,
+		Dimensions:     svcResp.DimensionScores,
+		Feedback:       svcResp.Feedback,
+	}, nil
 }
 
 func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) assessmentResult {
 	if policy.AssessmentMode == "skip" {
 		return assessmentResult{Decision: "skipped", SkipReason: "policy_disabled"}
+	}
+
+	// Try external quality-gate service first (Phase 1b).
+	if qualityGateServiceURL != "" {
+		result, err := callQualityGateService(artifactContent, policy, riskLevel)
+		if err == nil {
+			return result
+		}
+		// External service unavailable → fall through to built-in scorer.
+		// In enforced mode this would return service_unavailable skip.
+		// In shadow mode we still want a score, so fall through to built-in.
 	}
 
 	text := ""

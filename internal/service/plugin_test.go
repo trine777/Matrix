@@ -1581,6 +1581,31 @@ func TestFinishNode_GatePolicy_AssessmentShadow(t *testing.T) {
 		resp.QualityGate.Score, resp.QualityGate.Threshold, resp.QualityGate.Decision, resp.QualityGate.Dimensions)
 }
 
+func TestAssessmentTrack_ServiceUnavailable_Fallback(t *testing.T) {
+	// Set URL to unreachable service → should fall through to built-in scorer
+	old := qualityGateServiceURL
+	qualityGateServiceURL = "http://localhost:1"
+	defer func() { qualityGateServiceURL = old }()
+
+	longArticle := "# Great Article\n\n"
+	for i := 0; i < 5; i++ {
+		longArticle += fmt.Sprintf("## Section %d\n\nContent for this section with enough words. ", i+1)
+		longArticle += strings.Repeat("Additional meaningful text here. ", 15) + "\n\n"
+	}
+	content, _ := json.Marshal(map[string]string{"final_output": longArticle})
+
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "low")
+	// Should NOT be skipped — should fall through to built-in
+	if r.Decision == "skipped" {
+		t.Fatal("expected fallback to built-in scorer, got skipped")
+	}
+	if r.Score == 0 {
+		t.Error("expected non-zero score from built-in fallback")
+	}
+	t.Logf("fallback: score=%d decision=%s", r.Score, r.Decision)
+}
+
 func TestProcessGate_EmptyExecutedList(t *testing.T) {
 	// _process present but executed_skill_ids is empty array = explicitly zero coverage
 	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":[]}}`)
