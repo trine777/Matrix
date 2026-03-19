@@ -131,8 +131,10 @@ Phase 1 的质量门不是整体 shadow，也不是整体 enforced。它是**双
 | 规则 | 适用节点 | 命中 → |
 |------|---------|--------|
 | 正文字数 < 500 | node-article-write | fail（进 retry） |
-| outline 要求的关键 section 缺失 | node-article-write | fail（进 retry） |
-| 明显空洞检测（重复率 > 30% / 空标题 / 占位符） | 所有 | fail（进 retry） |
+| 章节数量不足（H2 标题 < 3）| node-article-write | fail（进 retry） |
+| 明显空洞检测（重复率 > 30% / 空标题 / 占位符 / 过短） | 所有 | fail（进 retry） |
+
+注：Phase 1 的"section 缺失"检查是章节数量下限（≥ 3 个 H2），不是基于 outline 的关键 section 命中校验。后者需要上游 keyword-research 的 outline 作为输入，属于 Phase 2 能力。
 
 **LLM 评定（Phase 1 shadow）**
 
