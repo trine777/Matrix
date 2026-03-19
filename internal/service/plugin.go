@@ -573,13 +573,19 @@ type HardRule struct {
 	NodeFilter string // empty = all nodes
 }
 
+type QualityDimension struct {
+	ID     string
+	Weight float64
+}
+
 type QualityPolicy struct {
 	ForbiddenTools  []string
 	BoundSkills     []string
 	HardRules       []HardRule
-	AssessmentMode  string         // shadow | enforced | skip
+	AssessmentMode  string              // shadow | enforced | skip
 	Threshold       int
-	RiskAdjustments map[string]int // risk_level → threshold delta
+	Dimensions      []QualityDimension
+	RiskAdjustments map[string]int      // risk_level → threshold delta
 }
 
 var nodeGatePolicies = map[string]*QualityPolicy{
@@ -591,6 +597,13 @@ var nodeGatePolicies = map[string]*QualityPolicy{
 		},
 		AssessmentMode: "shadow",
 		Threshold:      70,
+		Dimensions: []QualityDimension{
+			{ID: "content_completeness", Weight: 0.3},
+			{ID: "keyword_relevance", Weight: 0.2},
+			{ID: "readability", Weight: 0.2},
+			{ID: "originality", Weight: 0.2},
+			{ID: "upstream_consistency", Weight: 0.1},
+		},
 		RiskAdjustments: map[string]int{
 			"low":    0,
 			"medium": 5,
@@ -782,6 +795,190 @@ func isMissingSections(text string) bool {
 		}
 	}
 	return h2Count < 3
+}
+
+// --- Assessment track (Phase 1b: built-in rule-based scorer, shadow mode) ---
+
+type assessmentResult struct {
+	Score          int
+	Threshold      int
+	RiskAdjustment int
+	Decision       string // would_pass | would_block
+	Dimensions     map[string]int
+	Feedback       string
+}
+
+func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) assessmentResult {
+	if policy.AssessmentMode == "skip" {
+		return assessmentResult{Decision: "skipped"}
+	}
+
+	text := ""
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) == nil {
+		text = extractTextFromContent(content)
+	}
+
+	dimensions := make(map[string]int)
+	var totalScore float64
+	var totalWeight float64
+	var feedbackParts []string
+
+	for _, dim := range policy.Dimensions {
+		score := scoreDimension(dim.ID, text)
+		dimensions[dim.ID] = score
+		totalScore += float64(score) * dim.Weight
+		totalWeight += dim.Weight
+		if score < 60 {
+			feedbackParts = append(feedbackParts, fmt.Sprintf("%s: %d/100", dim.ID, score))
+		}
+	}
+
+	finalScore := 0
+	if totalWeight > 0 {
+		finalScore = int(totalScore / totalWeight)
+	}
+
+	adjustment := 0
+	if v, ok := policy.RiskAdjustments[riskLevel]; ok {
+		adjustment = v
+	}
+	adjustedThreshold := policy.Threshold + adjustment
+
+	decision := "would_pass"
+	if finalScore < adjustedThreshold {
+		decision = "would_block"
+	}
+
+	feedback := "All dimensions meet threshold."
+	if len(feedbackParts) > 0 {
+		feedback = "Low scores: " + strings.Join(feedbackParts, "; ")
+	}
+
+	return assessmentResult{
+		Score:          finalScore,
+		Threshold:      adjustedThreshold,
+		RiskAdjustment: adjustment,
+		Decision:       decision,
+		Dimensions:     dimensions,
+		Feedback:       feedback,
+	}
+}
+
+func scoreDimension(dimID, text string) int {
+	runes := []rune(text)
+	lines := strings.Split(text, "\n")
+	h2Count := 0
+	for _, l := range lines {
+		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "## ") && !strings.HasPrefix(trimmed, "### ") {
+			h2Count++
+		}
+	}
+
+	switch dimID {
+	case "content_completeness":
+		score := 50
+		if h2Count >= 5 {
+			score += 20
+		} else if h2Count >= 3 {
+			score += 10
+		} else {
+			score -= 20
+		}
+		if len(runes) >= 3000 {
+			score += 20
+		} else if len(runes) >= 1500 {
+			score += 10
+		} else if len(runes) < 500 {
+			score -= 30
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "keyword_relevance":
+		score := 60
+		if strings.Contains(text, "# ") {
+			score += 10
+		}
+		if h2Count >= 3 {
+			score += 10
+		}
+		if len(runes) < 1000 {
+			score -= 20
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "readability":
+		nonEmpty := 0
+		totalLen := 0
+		for _, l := range lines {
+			if strings.TrimSpace(l) != "" {
+				nonEmpty++
+				totalLen += len([]rune(l))
+			}
+		}
+		avgLen := 0
+		if nonEmpty > 0 {
+			avgLen = totalLen / nonEmpty
+		}
+		score := 70
+		if avgLen > 200 {
+			score -= 15
+		} else if avgLen < 80 {
+			score += 10
+		}
+		if strings.Contains(text, "- ") || strings.Contains(text, "* ") {
+			score += 5
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "originality":
+		score := 75
+		lower := strings.ToLower(text)
+		templates := []string{"in this article", "本文将从以下", "let's dive in", "in conclusion"}
+		for _, t := range templates {
+			if strings.Contains(lower, t) {
+				score -= 5
+			}
+		}
+		if strings.Contains(text, "> ") {
+			score += 5
+		}
+		if strings.Contains(text, "**") {
+			score += 5
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "upstream_consistency":
+		return 70 // neutral without upstream data
+
+	default:
+		return 50
+	}
 }
 
 // --- 1. request-plugin ---
@@ -1213,9 +1410,20 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				HardRulePassed:     false,
 			}
 		} else {
+			// Assessment track (shadow): score content quality, record but don't block.
+			riskLevel := "medium"
+			if processGateResult != nil {
+				riskLevel = processGateResult.RiskLevel
+			}
+			assessment := runAssessmentTrack(artifact.Content, policy, riskLevel)
 			qualityGateResult = &QualityGateResult{
 				HardRulePassed: true,
-				// Phase 1b: assessment track (shadow) will be added here
+				Score:          assessment.Score,
+				Threshold:      assessment.Threshold,
+				RiskAdjustment: assessment.RiskAdjustment,
+				Decision:       assessment.Decision,
+				Dimensions:     assessment.Dimensions,
+				Feedback:       assessment.Feedback,
 			}
 		}
 	}

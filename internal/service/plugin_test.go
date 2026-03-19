@@ -1489,6 +1489,98 @@ func TestFinishNode_GatePolicy_PassWithProcessGate(t *testing.T) {
 	}
 }
 
+// ============================================================
+// Assessment track tests
+// ============================================================
+
+func TestAssessmentTrack_Shadow_WouldPass(t *testing.T) {
+	longArticle := "# Great Article\n\n"
+	sections := []string{
+		"## Introduction\n\nAI governance is critical for production systems.\n\n",
+		"## Problem Statement\n\nWithout governance, agent outputs are untraceable.\n\n",
+		"## Solution Architecture\n\nMatrix provides three-layer node gate mechanism.\n\n",
+		"## Implementation Details\n\nThe structure gate validates required fields.\n\n",
+		"## Conclusion\n\nGovernance enables trust in AI agent systems.\n\n",
+	}
+	for _, s := range sections {
+		longArticle += s + strings.Repeat("Additional content for this section. ", 20) + "\n\n"
+	}
+	content, _ := json.Marshal(map[string]string{"final_output": longArticle})
+
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "low")
+	if r.Decision != "would_pass" {
+		t.Errorf("decision = %s, want would_pass (score=%d threshold=%d)", r.Decision, r.Score, r.Threshold)
+	}
+	if r.Score == 0 {
+		t.Error("score should be > 0")
+	}
+	if len(r.Dimensions) == 0 {
+		t.Error("dimensions should be populated")
+	}
+}
+
+func TestAssessmentTrack_Shadow_WouldBlock(t *testing.T) {
+	// Very short, single section content
+	content, _ := json.Marshal(map[string]string{"final_output": "# Title\n\n## One Section\n\nShort."})
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "high") // high risk → threshold +10
+	if r.Decision != "would_block" {
+		t.Errorf("decision = %s, want would_block (score=%d threshold=%d)", r.Decision, r.Score, r.Threshold)
+	}
+	if r.RiskAdjustment != 10 {
+		t.Errorf("risk_adjustment = %d, want 10 (high risk)", r.RiskAdjustment)
+	}
+}
+
+func TestAssessmentTrack_Skip(t *testing.T) {
+	policy := &QualityPolicy{AssessmentMode: "skip"}
+	r := runAssessmentTrack(json.RawMessage(`{}`), policy, "low")
+	if r.Decision != "skipped" {
+		t.Errorf("decision = %s, want skipped", r.Decision)
+	}
+}
+
+func TestFinishNode_GatePolicy_AssessmentShadow(t *testing.T) {
+	store := newMockPluginStore()
+	// Build a valid article that passes hard rules
+	s1 := "在当今快速发展的科技领域中，AI正在重塑行业运作方式。从自动化到智能决策，应用不断扩大。"
+	s2 := "数据驱动方法论为企业提供了洞察力。通过分析海量数据，组织能发现隐藏模式做出明智选择。"
+	s3 := "未来技术发展将更注重可持续性和社会责任。创新需要技术突破也要考虑对社会环境的影响。"
+	article := "# Title\n\n## Section One\n\n" + strings.Repeat(s1, 5) + "\n\n## Section Two\n\n" + strings.Repeat(s2, 5) + "\n\n## Section Three\n\n" + strings.Repeat(s3, 5)
+	content, _ := json.Marshal(map[string]interface{}{
+		"final_output": article,
+		"_process":     map[string]interface{}{"executed_skill_ids": []string{"sk-1"}},
+	})
+	setupFinishNodeGateTest(store, content)
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID: "inst-1", FinishRequestID: "fin-assess-1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "pending_review" {
+		t.Fatalf("expected pending_review, got %s; reasons=%v", resp.Result, resp.FailureReasons)
+	}
+	// Assessment track should be populated in shadow mode
+	if resp.QualityGate == nil {
+		t.Fatal("expected quality_gate")
+	}
+	if resp.QualityGate.Score == 0 {
+		t.Error("expected non-zero quality score")
+	}
+	if resp.QualityGate.Decision == "" {
+		t.Error("expected decision (would_pass or would_block)")
+	}
+	if len(resp.QualityGate.Dimensions) == 0 {
+		t.Error("expected dimensions to be populated")
+	}
+	t.Logf("shadow assessment: score=%d threshold=%d decision=%s dims=%v",
+		resp.QualityGate.Score, resp.QualityGate.Threshold, resp.QualityGate.Decision, resp.QualityGate.Dimensions)
+}
+
 func TestProcessGate_EmptyExecutedList(t *testing.T) {
 	// _process present but executed_skill_ids is empty array = explicitly zero coverage
 	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":[]}}`)

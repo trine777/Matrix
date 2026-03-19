@@ -1,0 +1,12 @@
+{
+  "name": "quality-gate-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.22.0",
+    "zod": "^4.3.6"
+  }
+}
