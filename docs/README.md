@@ -27,7 +27,7 @@ Owner: `Matrix post-v1`
    | Issue | 状态 |
    |-------|------|
    | 001 heartbeat-reaper-race | open |
-   | 002 search-tool-integration | partially addressed（tool_bindings 设计中） |
+   | 002 search-tool-integration | open（通用设计有储备，SEO room 未接入） |
    | 003 task-creation-standardization | closed（v0.5 Task Intake） |
    | 004 revision-round-context-gap | open |
 

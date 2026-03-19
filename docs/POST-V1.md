@@ -52,7 +52,7 @@
 ### 数据
 
 - 28 个 API 端点
-- 58 个 SEO Room bundle 资产（35 skills + 9 cells + 9 nodes + 3 workflows + 1 room）
+- 58 个 SEO Room bundle 资产（36 skills + 9 cells + 9 nodes + 3 workflows + 1 room）
 - ~25,000 行 Go 代码（51 源文件 + 23 测试文件）
 - 2 个 DB migration
 

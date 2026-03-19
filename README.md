@@ -78,7 +78,8 @@ curl -X POST http://localhost:8000/api/deploy/room \
 | Pixel | `/api/pixel/` | None | health |
 | Admin | `/api/admin/` | Internal | register-skill/cell/node/workflow/room, create-task, accept-task |
 | Plugin | `/api/plugin/` | Agent credentials | request-plugin, enter-room, contract, submit-artifact, finish-node, heartbeat, resume-instance, force-release-seat |
-| Review | `/api/review/` | Reviewer ACL | status, submit, close, abandon, **deliverable**, **download** |
+| Review (read) | `/api/review/` | None | status, **deliverable**, **download** |
+| Review (write) | `/api/review/` | Reviewer ACL | submit, close, abandon |
 | Deploy | `/api/deploy/` | Deploy token | room (validate → publish → smoke → promote) |
 | Evolve | `/api/admin/` | Internal | room-add-node, room-remove-node, room-evolve |
 
@@ -110,7 +111,7 @@ db/
   migrations/             SQL schema (2 migrations)
   query/                  sqlc query definitions
 build/
-  seo_engine/             SEO Room bundle (58 assets: 35 skills, 9 cells, 9 nodes, 3 workflows, 1 room)
+  seo_engine/             SEO Room bundle (58 assets: 36 skills, 9 cells, 9 nodes, 3 workflows, 1 room)
 scripts/                  Bundle validation, compilation
 tools/mcp/                MCP servers (slide-toolkit)
 tests/                    Integration + invariant + idempotency tests
