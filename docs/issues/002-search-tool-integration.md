@@ -2,6 +2,7 @@
 
 Created: 2026-03-17T21:10+08:00
 Status: open
+Note: 通用 tool_bindings 设计已有储备（PPT Room 设计 + slide-toolkit MCP 本地验证），但 seo_engine room 本身仍无搜索工具接入，根因未修。
 Severity: Medium
 Component: seo_engine room / Skill 定义 / Agent 工具链
 

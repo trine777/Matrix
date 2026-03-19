@@ -2,7 +2,7 @@
 
 Version: `v0.7`
 Date: `2026-03-19`
-Status: `In Implementation`
+Status: `Closed`
 Owner: `Matrix post-v1`
 
 ---
