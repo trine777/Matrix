@@ -1,7 +1,7 @@
 # Docs Index
 
-Version: `v0.1`
-Date: `2026-03-17`
+Version: `v0.2`
+Date: `2026-03-19`
 Status: `Active Index`
 Owner: `Matrix post-v1`
 
@@ -11,51 +11,36 @@ Owner: `Matrix post-v1`
 
 - 作为 `docs/` 根目录总索引
 - 区分当前有效文档与历史归档文档
-- 避免历史设计稿继续被误当成当前主入口
 
 ## 当前有效入口
 
 1. [`v1-design/`](./v1-design/)
-定位：
-- `v1` 冻结规范
-- 当前运行内核与工程实现的主规范来源
+   - v1 冻结规范（concept + engineering）
+   - 当前运行内核的主规范来源
 
 2. [`POST-V1.md`](./POST-V1.md)
-定位：
-- `post-v1` 路线与优先级
-- 不承载具体需求执行细节
+   - post-v1 路线、已完成迭代汇总、下一阶段方向
+   - v0.1-v0.7 共 7 轮迭代已完成
 
 3. [`version-iteration/`](./version-iteration/)
-定位：
-- `post-v1` 版本化需求、执行设计、排期、归档总入口
-- 当前所有新增需求应优先从这里开始
+   - post-v1 版本化需求、执行设计、归档总入口
+   - 7 个归档版本（v0.1-v0.7）+ 当前工作区
 
 4. [`retro/`](./retro/)
-定位：
-- 流程复盘存档（需求分析、实现、review 环节的失误案例）
-- 每份复盘带根因分析和后续检查清单
-- 新需求 review 时必须对照 retro 检查清单
+   - 流程复盘存档（3 份）
+   - 新需求 review 时对照检查
+
+5. [`issues/`](./issues/)
+   - 已知问题追踪（4 条）
+   - 含 Issue 004: revision round context gap（已识别，未修复）
 
 ## 历史归档
 
 1. [`demo-extract/`](./demo-extract/)
-定位：
-- 早期 demo / prototype 提取文档
-- 只做历史参考，不作为当前实现依据
-
-2. [`version-iteration/archive/v0.3/supporting/`](./version-iteration/archive/v0.3/supporting/)
-定位：
-- `seo_engine_room article_path v2 Phase 1` 的支持材料归档
-- 包含：
-  - `SEO-ENGINE-INVENTORY.yaml`
-  - `SEO-ENGINE-ROOM-MAPPING.md`
-  - `seo_engine_room_definition.draft.yaml`
-- 这些文档仍可作为编译输入与历史参考，但不再是 `docs/` 根目录当前入口
+   - 早期 demo / prototype 提取文档
 
 ## 规则
 
-1. 新需求文档优先写入 `docs/version-iteration/current/`
-2. 历史版本文档优先归档到 `docs/version-iteration/archive/`
-3. `docs/` 根目录只保留：
-- 当前有效入口
-- 明确标识为归档的目录
+1. 新需求文档写入 `docs/version-iteration/current/`
+2. 完成后归档到 `docs/version-iteration/archive/v{N}/`
+3. `docs/` 根目录只保留当前有效入口和明确标识为归档的目录
