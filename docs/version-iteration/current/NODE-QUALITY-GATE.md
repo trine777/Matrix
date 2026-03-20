@@ -82,7 +82,7 @@ process_gate:
     - forbidden_tool_call
     - forged_upstream_dependency
   deviation:               # 偏离 → 只加风险
-    - missing_process_declaration
+    - missing_execution_summary
     - low_skill_coverage
     - skipped_recommended_skill
   risk_level: low|medium|high
@@ -196,11 +196,23 @@ LLM 评定上线但只记录 `would_block` / `would_pass`，不实际影响 `res
 
 **Phase 1 单级阈值**
 
-只做最低可交付阈值，不做目标阈值。当前所有任务都走 review，"自动通过"场景不存在。
+只做最低可交付阈值，不做目标阈值。当前 SEO Room 配置 `human_review_required=true`，但系统支持 `complete_auto` 路径。
 
 **质量评定 HTTP 服务 + 硬规则兜底**
 
-HTTP 服务做 LLM 评定（Kimi/Claude），硬规则在 Matrix 内部执行。LLM 不可用时回退到内建规则引擎，标记 `skip_reason: service_unavailable`。评定的 prompt / rubric 需版本化记录。
+HTTP 服务做 LLM 评定（Kimi/Claude），硬规则在 Matrix 内部执行。
+
+**外部评定服务不可用时的行为**（统一口径）：
+
+- 评定轨 = skipped，`skip_reason: service_unavailable`，`score = 0`
+- **不回退到内建规则引擎**——不能完成就报错，不伪造分数
+- 硬规则轨不受影响（不依赖外部服务）
+- 过程门不受影响
+- 结构门不受影响
+
+即：评定轨 skip，其他两门正常运行。不是"降级为只走结构门+过程门"——过程门和硬规则轨本来就一直在跑。
+
+评定的 prompt / rubric 需版本化记录。
 
 **评定维度 Node 级，Phase 1 硬编码**
 
@@ -266,9 +278,9 @@ Agent retry 时如果看不到"上次哪里不够好"，改进就是盲猜。将
 
 质量门是"校验"不是"执行"。和结构门、W1 bundle 校验同一性质。
 
-**评定服务不可用 → 降级为结构门 + 过程门**
+**评定服务不可用 → 评定轨 skipped，其他门正常**
 
-标记 `skip_reason: service_unavailable`，reviewer 可见。
+`skip_reason: service_unavailable`，reviewer 可见。硬规则轨和过程门不受影响。
 
 **finish-node 延迟**
 
@@ -278,7 +290,7 @@ LLM 评定 5-15 秒。不影响心跳（Agent 在等 HTTP 响应，不需要发�
 
 ## 4. 影子模式观测记录
 
-影子模式期间，每次 finish-node 必须记录以下对照数据：
+影子模式期间，**仅在内容主产出节点进入 `pending_review` 时**记录以下对照数据。中间节点不记录（因为没有 reviewer_decision 可以对照）：
 
 | 字段 | 来源 | 用途 |
 |------|------|------|

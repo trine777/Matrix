@@ -73,10 +73,9 @@ POST /api/plugin/submit-artifact    → artifact stored, revision assigned
 | node_id == current_node | 有 | 不改 |
 | artifact_type 校验 | 无（自由文本） | 不改 |
 | content 校验 | 无（任意 JSON） | 不改 |
-| `_process` 声明 | **不存在** | **Agent 可选提交，不强制** |
 | 幂等性 | 有（submit_request_id） | 不改 |
 
-改动：`_process` 字段成为可选的 artifact content 约定。submit-artifact 接口本身不改。
+**无改动。** 执行证据摘要从 `finish-node` 提交（不再嵌在 artifact content 的 `_process` 里）。
 
 ### 1.5 finish-node ← **主改动点**
 
@@ -191,17 +190,17 @@ Phase 1 不改 review 接口。影子模式的 quality_gate 记录存在 finish-
 
 ```
 输入：
-  artifact.content._process          ← Agent 可选声明
+  finish-node.execution_summary      ← Agent 提交的执行证据摘要
   contract.cell.skill_refs           ← 从 TaskContract 取
   contract.cell.quality_checks       ← 现有字段（暂未用）
   quality_policy.bound_skills        ← Phase 1 为空
   quality_policy.forbidden_tools     ← Phase 1 为空
 
 处理：
-  1. artifact.content 中有 _process？
-     无 → risk_level = medium, deviation = [missing_process_declaration]
+  1. finish-node 请求中有 execution_summary？
+     无 → risk_level = medium, deviation = [missing_execution_summary]
      有 → 继续
-  2. _process.executed_skill_ids 与 skill_refs 比对
+  2. execution_summary.used_skills 与 contract.cell.skill_refs 比对
      coverage >= 80% → risk_level = low
      coverage > 15% → risk_level = medium, deviation = [low_skill_coverage]
      coverage <= 15%（极低，如 7 选 1）→ risk_level = high, deviation = [low_skill_coverage]
@@ -295,20 +294,30 @@ type FinishNodeResp struct {
 }
 ```
 
-`FinishNodeReq` 不改。质量门信息通过 artifact content 中的 `_process` 获取，不通过请求参数。
+`FinishNodeReq` 增加 `execution_summary` 字段。执行证据通过 finish-node 请求提交，不再嵌在 artifact content 里。
 
-### 4.2 FinishNodeReq（不改）
+### 4.2 FinishNodeReq（改）
 
 ```go
 type FinishNodeReq struct {
-    InstanceID      string `json:"instance_id"`
-    FinishRequestID string `json:"finish_request_id"`
+    InstanceID       string            `json:"instance_id"`
+    FinishRequestID  string            `json:"finish_request_id"`
+    ExecutionSummary *ExecutionSummary  `json:"execution_summary,omitempty"`
+}
+
+type ExecutionSummary struct {
+    ExecutionMode    string   `json:"execution_mode"`    // official_skill | external_agent | human | mixed
+    UsedSkills       []string `json:"used_skills"`
+    UsedTools        []string `json:"used_tools,omitempty"`
+    UpstreamConsumed []string `json:"upstream_consumed,omitempty"`
+    Deviations       []string `json:"deviations,omitempty"`
+    Rationale        string   `json:"rationale,omitempty"`
 }
 ```
 
 ### 4.3 不改的接口
 
-- `submit-artifact`：`_process` 是 content 的一部分，不改接口
+- `submit-artifact`：不改（执行证据从 finish-node 提交）
 - `get-contract`：Phase 1 不改（execution_policy 预留但不下发）
 - `review-status`、`review-submit`、`deliverable`：Phase 1 不改
 
@@ -322,7 +331,7 @@ type FinishNodeReq struct {
 | 评定服务不可用 | 质量门无法评定 | 标记 service_unavailable，标记 service_unavailable |
 | finish-node 延迟增加 | Agent 体验变差 | LLM 评定 < 15 秒；超时走幂等重试 |
 | 过程门误判 violation | 正常 Agent 被 fail | Phase 1 只做 2 条明确硬判，其余归偏离 |
-| `_process` 可被伪造 | Agent 谎报执行情况获得低 risk | 影子模式期间对照 reviewer 结果验证；真正的质量由质量门把关 |
+| 执行摘要可被伪造 | Agent 谎报执行情况获得低 risk | 影子模式期间对照 reviewer 结果验证；真正的质量由质量门把关 |
 | 硬规则过严（如字数 500） | 合理的短产出被拦 | 硬规则阈值可在 policy 中调整；Phase 1 先保守 |
 
 ---
@@ -332,7 +341,7 @@ type FinishNodeReq struct {
 | 测试类型 | 覆盖 |
 |---------|------|
 | `runStructureGate` 单测 | 现有测试改名，逻辑不变 |
-| `runProcessGate` 单测 | 4 场景：无 _process / 全覆盖 / 部分覆盖 / violation |
+| `runProcessGate` 单测 | 4 场景：无 execution_summary / 全覆盖 / 部分覆盖 / violation |
 | `runAssessmentTrack` 单测 | 硬规则命中 / HTTP 评定 mock / 阈值浮动 / 降级 skip |
 | `FinishNode` 集成测试 | 三门联动：结构过 + 过程 medium + 质量 shadow would_block |
 | HTTP 评定服务测试 | 输入 content → 输出 score + dimensions |
