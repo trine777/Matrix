@@ -1,10 +1,10 @@
 # Node Gate：节点放行三门 — 技术方案
 
-Version: `v0.2`
-Date: `2026-03-19`
-Status: `Active — Phase 1a + 1b implemented`
+Version: `v0.3`
+Date: `2026-03-20`
+Status: `Ready for implementation`
 Owner: `Matrix post-v1`
-Depends: `NODE-QUALITY-GATE.md v0.7, NODE-QUALITY-GATE-ANALYSIS.md v0.2`
+Depends: `NODE-QUALITY-GATE.md v0.8, NODE-QUALITY-GATE-ANALYSIS.md v0.3`
 
 ---
 
@@ -139,33 +139,50 @@ func runStructureGate(artifact *ArtifactInfo, requiredFields []string) (passed b
 }
 ```
 
-### 4.2 过程门
+### 4.2 ExecutionSummary 类型 + FinishNodeReq 变更
 
 ```go
-func runProcessGate(artifactContent json.RawMessage, skillRefs []string, policy *QualityPolicy) ProcessGateResult {
-    result := ProcessGateResult{RiskLevel: "medium"} // 默认 medium
+type ExecutionSummary struct {
+    ExecutionMode    string   `json:"execution_mode"`              // official_skill | external_agent | human | mixed
+    UsedSkills       []string `json:"used_skills"`
+    UsedTools        []string `json:"used_tools,omitempty"`
+    UpstreamConsumed []string `json:"upstream_consumed,omitempty"`
+    Deviations       []string `json:"deviations,omitempty"`
+    Rationale        string   `json:"rationale,omitempty"`
+}
 
-    // 1. 读 _process 声明
-    var content map[string]json.RawMessage
-    json.Unmarshal(artifactContent, &content)
+type FinishNodeReq struct {
+    InstanceID       string            `json:"instance_id"`
+    FinishRequestID  string            `json:"finish_request_id"`
+    ExecutionSummary *ExecutionSummary  `json:"execution_summary,omitempty"` // ← 新增
+}
+```
 
-    processRaw, hasProcess := content["_process"]
-    if !hasProcess {
-        result.Deviation = append(result.Deviation, "missing_process_declaration")
-        result.RiskLevel = "medium"
+`ExecutionSummary` 是执行证据摘要，不是完整思维链。Agent 报"做了什么"，不报"怎么想的"。
+
+### 4.3 过程门
+
+过程门从 `FinishNodeReq.ExecutionSummary` 读取证据（不再从 artifact content `_process` 读取）。
+
+```go
+func runProcessGate(summary *ExecutionSummary, skillRefs []string) ProcessGateResult {
+    result := ProcessGateResult{RiskLevel: "medium"}
+
+    // 1. 无执行摘要
+    if summary == nil {
+        result.Deviation = append(result.Deviation, "missing_execution_summary")
         return result
     }
 
-    var process struct {
-        ExecutedSkillIDs []string `json:"executed_skill_ids"`
-        SkippedSkillIDs  []string `json:"skipped_skill_ids"`
-    }
-    json.Unmarshal(processRaw, &process)
-
-    // 2. Skill coverage
-    if len(skillRefs) > 0 && len(process.ExecutedSkillIDs) > 0 {
+    // 2. Skill coverage（从 summary.UsedSkills 比对 contract.skill_refs）
+    if len(skillRefs) > 0 {
+        if len(summary.UsedSkills) == 0 {
+            result.RiskLevel = "high"
+            result.Deviation = append(result.Deviation, "low_skill_coverage")
+            return result
+        }
         executed := make(map[string]bool)
-        for _, s := range process.ExecutedSkillIDs {
+        for _, s := range summary.UsedSkills {
             executed[s] = true
         }
         covered := 0
@@ -174,29 +191,25 @@ func runProcessGate(artifactContent json.RawMessage, skillRefs []string, policy 
         }
         coverage := float64(covered) / float64(len(skillRefs))
 
-        // 阈值与需求分析对齐（NODE-QUALITY-GATE-ANALYSIS.md §3.1）：
-        //   全覆盖 → low
-        //   部分覆盖（不含极低）→ medium
-        //   极低覆盖（如 7 选 1）→ high
         if coverage >= 0.8 {
             result.RiskLevel = "low"
         } else if coverage > 0.15 {
             result.RiskLevel = "medium"
             result.Deviation = append(result.Deviation, "low_skill_coverage")
         } else {
-            // 极低：几乎没执行（如 7 选 1 = 0.14）
             result.RiskLevel = "high"
             result.Deviation = append(result.Deviation, "low_skill_coverage")
         }
     }
 
-    // 3. Violation checks
-    // Phase 1: forbidden_tools 和 forged_dependency 检测都不会实际命中。
-    // 原因：当前系统没有 tool trace 和 upstream consumption trace，
-    // 无法从 artifact content 判断 Agent 调了什么工具或是否伪造了依赖。
-    // violation 类型保留在 ProcessGateResult 结构中，Phase 2 补齐
-    // trace 采集后再启用真实判定。
-    // Phase 1 过程门实际只产出 skill coverage 风险信号。
+    // 3. Deviation: 记录 summary 中声明的偏离
+    result.Deviation = append(result.Deviation, summary.Deviations...)
+
+    // 4. Violation checks（Phase 1 无真实判定，类型预留）
+    // 有了 ExecutionSummary.UsedTools 后，Phase 2 可对比 forbidden_tools
+
+    return result
+}
 
     return result
 }
@@ -323,11 +336,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
     // 第 1 层：结构门（现有逻辑改名）
     structurePassed, structureReasons := runStructureGate(artifact, node.OutputRequiredFields)
 
-    // 第 2 层：过程门（新增）
+    // 第 2 层：过程门（从 req.ExecutionSummary 读取证据）
     var processResult *ProcessGateResult
     policy := getNodeGatePolicy(inst.CurrentNode)
     if policy != nil && structurePassed {
-        pr := runProcessGate(artifact.Content, cell.SkillRefs, policy)
+        pr := runProcessGate(req.ExecutionSummary, cell.SkillRefs)
         processResult = &pr
         // violation → 直接 fail
         if len(pr.Violation) > 0 {
@@ -366,13 +379,15 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
     // ... 现有 BRANCH 4a/4b/4c/4d 不变 ...
 
-    // 在 resp 中附加 quality_gate
+    // 在 resp 中附加 gate 结果
     if resp != nil {
+        resp.ProcessGate = processResult
         resp.QualityGate = qualityResult
-        if processResult != nil {
-            resp.ProcessGate = processResult
-        }
     }
+
+    // 持久化 execution_summary 到 gate_result（供 review/deliverable 返回）
+    // gate_result JSON 已有字段，追加 execution_summary
+    gateResultJSON 中增加 "execution_summary": req.ExecutionSummary
 
     return resp, nil
 }
@@ -434,14 +449,29 @@ Phase 1a 不依赖外部评定服务。评定轨在外部服务不可用时返�
 | 函数 | 错误类型 | 处理 |
 |------|---------|------|
 | `runStructureGate` | 结构不合法 | fail → retry/fail |
-| `runProcessGate` | JSON 解析失败 | deviation = [missing_process_declaration], risk = medium |
+| `runProcessGate` | ExecutionSummary = nil | deviation = [missing_execution_summary], risk = medium |
 | `runHardRules` | 规则命中 | fail → retry |
 | `runAssessmentTrack` | 外部服务已配置但不可用 | skip_reason = service_unavailable，score=0，不回退到内建（不伪造分数） |
 | `runAssessmentTrack` | 外部服务未配置 | 使用内建规则引擎（正常路径，不是降级） |
 
 ---
 
-## 9. 评定反馈注入 Contract（retry 闭环）
+## 9. ExecutionSummary 在 review/deliverable 中返回
+
+`GET /api/review/status/{task_id}` 和 `GET /api/review/deliverable/{task_id}` 在响应中增加 `execution_summary` 字段。
+
+数据来源：`room_instances.gate_status` JSONB（finish-node 写入时已持久化）。
+
+```go
+// ReviewStatusResp / DeliverableResp 增加
+ExecutionSummary *ExecutionSummary `json:"execution_summary,omitempty"`
+```
+
+实现：在 `ReviewStatus` 和 `GetDeliverable` 中，从 `inst.GateStatus` 解析 `execution_summary` 字段返回。
+
+---
+
+## 10. 评定反馈注入 Contract（retry 闭环）
 
 Agent retry 时需要知道"上次哪里不够好"。在 `buildContract` 构建 TaskContract 时，如果当前是 retry（`retryCount > 0`），从 `gate_result` 中提取上一次的 `QualityGateResult` 注入到 contract 中。
 
