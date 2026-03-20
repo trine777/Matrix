@@ -172,7 +172,7 @@ Phase 1 在 review-status 和 deliverable 响应中返回 execution_summary 和 
 | Service | `internal/service/plugin.go` | **新增** | `ProcessGateResult`、`QualityGateResult`、`QualityPolicy` 类型 |
 | Service | `internal/service/plugin.go` | **新增** | `qualityPolicies` map（硬编码 SEO article_path 策略） |
 | Store | 无 | 无 | 不新增 SQL、不改 schema |
-| HTTP | `internal/api/http/plugin.go` | 无 | FinishNodeResp 自动序列化新字段 |
+| HTTP | `internal/api/http/plugin.go` | 无 | FinishNodeResp 新字段自动序列化；FinishNodeReq 新增 ExecutionSummary 由 JSON decode 自动处理 |
 | HTTP Service | `tools/mcp/quality-gate/` | **新增** | 质量评定 HTTP 质量评定服务（LLM + 规则兜底） |
 | Test | `internal/service/plugin_test.go` | **改** | 补 `runProcessGate`、`runAssessmentTrack` 单测 |
 | Test | `internal/service/review_test.go` | 无 | 不改 |
@@ -180,7 +180,7 @@ Phase 1 在 review-status 和 deliverable 响应中返回 execution_summary 和 
 | Engine | 不改 | 无 | 不改 transition |
 | DB | 不改 | 无 | 不新增表、不改 schema |
 
-**总结：改 1 个文件（plugin.go），新增 1 个 HTTP 质量评定服务，补测试。不改 DB、不改 API 签名、不改状态机。**
+**总结：改 1 个文件（plugin.go：FinishNodeReq 加 ExecutionSummary + 三门逻辑），新增 1 个 HTTP 质量评定服务，补测试。不改 DB、不改状态机。FinishNodeReq 输入增加可选字段。**
 
 ---
 

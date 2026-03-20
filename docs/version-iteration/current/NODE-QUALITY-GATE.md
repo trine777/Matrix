@@ -2,7 +2,7 @@
 
 Version: `v0.8`
 Date: `2026-03-19`
-Status: `Accepted — Phase 1a implemented`
+Status: `Active — Phase 1a + 1b implemented, execution_summary 待补齐`
 Owner: `Matrix post-v1`
 
 当前状态：

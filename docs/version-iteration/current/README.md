@@ -2,7 +2,7 @@
 
 Version: `v0.8`
 Date: `2026-03-19`
-Status: `Active — Node Gate Phase 1a accepted`
+Status: `Active — Node Gate Phase 1a + 1b implemented`
 Owner: `Matrix post-v1`
 
 ---
