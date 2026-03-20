@@ -274,39 +274,33 @@ func isEmptyContent(text string) bool {
 }
 ```
 
-### 4.4 质量门-评定轨（Phase 1 shadow）
+### 4.4 质量门-评定轨（shadow）
 
 ```go
-func (s *PluginService) runQualityCheck(
-    ctx context.Context,
-    artifactContent json.RawMessage,
-    policy *QualityPolicy,
-    upstreamArtifacts map[string]json.RawMessage,
-    processRiskLevel string,
-) *QualityGateResult {
-
+func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) assessmentResult {
     if policy.AssessmentMode == "skip" {
-        return &QualityGateResult{SkipReason: "policy_disabled"}
+        return assessmentResult{Decision: "skipped", SkipReason: "policy_disabled"}
     }
 
-    // 阈值浮动
-    adjustment := policy.RiskAdjustments[processRiskLevel]
-    adjustedThreshold := policy.Threshold + adjustment
-
-    // 调 MCP server
-    score, dimensions, feedback, err := s.callQualityGateMCP(ctx, artifactContent, policy.Dimensions, upstreamArtifacts)
-    if err != nil {
-        // MCP 不可用 → 降级
-        return &QualityGateResult{SkipReason: "service_unavailable"}
+    // 外部服务已配置 → 调 HTTP 评定服务
+    if qualityGateServiceURL != "" {
+        result, err := callQualityGateService(artifactContent, policy, riskLevel)
+        if err == nil {
+            return result
+        }
+        // 不可用 → 报错，不伪造分数
+        return assessmentResult{
+            Decision:   "skipped",
+            SkipReason: "service_unavailable",
+            Feedback:   "external quality-gate service unavailable: " + err.Error(),
+        }
     }
 
-    decision := "would_pass"
-    if score < adjustedThreshold {
-        decision = "would_block"
-    }
+    // 未配置外部服务 → 内建规则评分器（正常路径，不是降级）
+    // ... 计算各维度分数 + 阈值浮动 ...
 
-    return &QualityGateResult{
-        Score:          score,
+    return assessmentResult{
+        Score:          finalScore,
         Threshold:      adjustedThreshold,
         RiskAdjustment: adjustment,
         Decision:       decision,
@@ -359,7 +353,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
             if processResult != nil {
                 riskLevel = processResult.RiskLevel
             }
-            qr := s.runQualityCheck(ctx, artifact.Content, policy, nil, riskLevel)
+            assessment := runAssessmentTrack(artifact.Content, policy, riskLevel)
             qr.HardRulePassed = true
             qualityResult = qr
         }
@@ -491,9 +485,9 @@ Agent 在 retry 时从 `contract.previous_quality_gate` 读到：
 | `TestRunHardRules_MinWordCount` | 字数 < 500 → fail |
 | `TestRunHardRules_EmptyContent` | 占位符/重复 → fail |
 | `TestRunHardRules_Pass` | 正常内容 → 无 violation |
-| `TestRunQualityCheck_Shadow` | MCP mock 返回分数 → would_block/would_pass |
+| `TestAssessmentTrack_Shadow_WouldPass/Block` | 内建评分 → would_pass/would_block |
 | `TestRunQualityCheck_RiskAdjustment` | risk=high → 阈值 +10 |
-| `TestRunQualityCheck_ServiceUnavailable` | MCP 失败 → skip |
+| `TestAssessmentTrack_ServiceUnavailable` | 外部服务不可用 → skip + service_unavailable |
 | `TestFinishNode_ThreeGates` | 三门联动：结构过 + 过程 medium + 硬规则过 + 评定 shadow |
 
 ---
@@ -513,7 +507,7 @@ Phase 1a（不依赖 MCP）:
 
 Phase 1b（加评定轨 shadow）:
   8. 搭 quality-gate MCP server
-  9. 实现 runQualityCheck + callQualityGateMCP
+  9. 实现 runAssessmentTrack + callQualityGateService
   10. FinishNode 串联评定轨（shadow 输出）
   11. 补测试
   → 部署：评定轨记录 would_block/would_pass
