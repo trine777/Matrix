@@ -780,12 +780,10 @@ func extractExecutionSummaryForRoom(gateStatus json.RawMessage, roomKey, workflo
 		}
 	}
 
-	// Fallback: first node that has an execution_summary
-	for _, nodeGate := range perNode {
-		if es := parseExecSummary(nodeGate); es != nil {
-			return es
-		}
-	}
+	// No policy → no deterministic node to pick.
+	// Return nil rather than randomly picking from map iteration.
+	// Rooms that want execution_summary in review/deliverable must
+	// register a deliverable policy.
 	return nil
 }
 
