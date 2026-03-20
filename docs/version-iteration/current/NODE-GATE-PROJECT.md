@@ -122,6 +122,6 @@ Module A ──► Module B ──► Module C ──► Module D
 - [x] 技术方案 v0.3 通过
 - [x] **Module A** — 三门骨架
 - [x] **Module B** — 评定轨 shadow + LLM + 反馈注入
-- [ ] **Module C** — execution_summary 全链路 ← **当前**
+- [x] **Module C** — execution_summary 全链路 — `a3a6d5a`
 - [ ] PR + 部署
 - [ ] **Module D** — 观测 + 决策
