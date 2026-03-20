@@ -21,7 +21,7 @@ Owner: `Matrix post-v1`
 5. `Task Deliverable Access` 已归档到 `../archive/v0.7/`。
 6. `current/` 中与 `v0.7` 完全一致的重复副本已清理。
 7. 当前主需求为 [NODE-QUALITY-GATE.md](./NODE-QUALITY-GATE.md)。
-8. 当前状态：Phase 1a（硬规则 + 过程门）+ 内建评定轨 shadow 已完成。真正的 Phase 1b（MCP/LLM 评定）待开始。
+8. 当前状态：Phase 1a（硬规则 + 过程门）+ Phase 1b（HTTP LLM 评定轨 shadow + 反馈注入 contract）已完成。
 9. 新需求应从本目录重新起文档，不直接修改归档版本。
 
 新需求建议最小结构：

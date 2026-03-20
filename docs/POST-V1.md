@@ -107,7 +107,7 @@
 
 ## 四、当前迭代
 
-**v0.8 Node Gate（节点放行三门）** — 进行中
+**v0.8 Node Gate（节点放行三门）** — 进行中（Phase 1a 已验收）
 
 为 `finish-node` 增加过程门（合规性/可信度风险门）和质量门（可交付性放行门），从"只验结构"升级为三层放行。Phase 1a 先上硬规则 enforced + 过程门风险信号，Phase 1b 加 LLM 评定轨 shadow。
 
@@ -119,7 +119,7 @@
 
 | 优先级 | 方向 | 说明 |
 |--------|------|------|
-| 当前 | **Node Gate 三门** | v0.8 迭代中，Phase 1a 开发中 |
+| 当前 | **Node Gate 三门** | v0.8 迭代中，Phase 1a + 1b 已完成 |
 | 近期 | Room 产品化 | PPT Room + tool_bindings + deliverable policy 沉淀 |
 | 近期 | Artifact 治理 | 类型注册表 + Schema 验证 + 跨实例追溯 |
 | 中期 | Agent 能力模型 | 从 caller 静态指定到系统动态匹配 |

@@ -13,7 +13,7 @@ Owner: `Matrix post-v1`
 
 - 需求文档：`NODE-QUALITY-GATE.md` v0.7（Accepted — Phase 1a implemented）
 - 需求分析：`NODE-QUALITY-GATE-ANALYSIS.md` v0.2
-- 技术方案：`NODE-QUALITY-GATE-TECH.md` v0.2（Phase 1a implemented, Phase 1b pending）
+- 技术方案：`NODE-QUALITY-GATE-TECH.md` v0.2（Phase 1a implemented, Phase 1b completed）
 
 ## 2. 阶段划分
 
@@ -21,7 +21,7 @@ Owner: `Matrix post-v1`
 Phase 1a ──► Phase 1b ──► Phase 1c
   硬规则        评定轨        观测→切换
   enforced     shadow       运营决策
-  无外部依赖    依赖 MCP      依赖数据
+  无外部依赖    依赖评定服务      依赖数据
 ```
 
 ### Phase 1a：结构门 + 过程门 + 规则轨
@@ -60,10 +60,10 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 | 项 | 内容 |
 |----|------|
 | 目标 | LLM 评定上线，shadow 模式记录 would_block/would_pass |
-| 改动 | plugin.go 加 `runQualityCheck` + 新建 MCP server |
+| 改动 | plugin.go 加 `runAssessmentTrack` + 新建 HTTP 质量评定服务 |
 | 新增代码 | ~150 行 Go + ~200 行 JS |
 | 测试 | ~100 行 |
-| 外部依赖 | quality-gate MCP server |
+| 外部依赖 | quality-gate HTTP 评定服务 |
 | 风险 | 中（LLM prompt/rubric 调试） |
 | 交付标准 | FinishNodeResp.QualityGate 含 score/dimensions/feedback；shadow 模式不影响 result |
 
@@ -71,13 +71,13 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 
 | # | 任务 | 估算 | 依赖 |
 |---|------|------|------|
-| 11 | 搭 `tools/mcp/quality-gate/` MCP server 骨架 | 30 min | 无 |
+| 11 | 搭 `tools/mcp/quality-gate/` HTTP 评定服务 | 30 min | 无 |
 | 12 | 实现 `evaluate_quality` 工具（LLM prompt + rubric） | 60 min | #11 |
 | 13 | rubric 版本化配置 | 15 min | #12 |
-| 14 | 实现 `runQualityCheck` + `callQualityGateMCP` | 30 min | #12 |
+| 14 | 实现 `runAssessmentTrack` + `callQualityGateService` | 30 min | #12 |
 | 15 | `FinishNode` 串联评定轨（在规则轨通过后） | 15 min | #6 #14 |
-| 16 | 降级逻辑（MCP 不可用 → skip_reason） | 15 min | #14 |
-| 17 | 补测试（MCP mock + 阈值浮动 + 降级） | 30 min | #14 #15 #16 |
+| 16 | 降级逻辑（评定服务不可用 → skip_reason） | 15 min | #14 |
+| 17 | 补测试（HTTP mock + 阈值浮动 + 降级） | 30 min | #14 #15 #16 |
 | 18 | 本地端到端验证（跑一个 task，看 quality_gate 输出） | 30 min | #15 |
 
 **Phase 1b 总估算：~3.5 小时**
@@ -112,7 +112,7 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 |--------|--------|------|
 | M1: Phase 1a 实现 + 本地验收 | 硬规则 enforced + 过程门 risk_level | 已完成 |
 | M2: Phase 1a 部署 | 线上 finish-node 开始拦截空洞产物 | 待开始 |
-| M3: Phase 1b PR | 评定轨 shadow + MCP server | — |
+| M3: Phase 1b PR | 评定轨 shadow + HTTP 评定服务 | — |
 | M4: Phase 1b 部署 | 线上开始记录 quality_score | — |
 | M5: Phase 1c 决策 | 评定轨 shadow → enforced（或调整阈值继续观测） | — |
 
@@ -122,7 +122,7 @@ Phase 1a ──► Phase 1b ──► Phase 1c
 |------|------|------|------|
 | 硬规则误判（如 500 字阈值过高） | 中 | 合理短产出被拦 | 阈值可在 policy 中调整 |
 | LLM 评定分数不稳定 | 高 | 影子模式数据波动大 | 硬规则兜底 + 多次评定取中位数（Phase 2） |
-| MCP server 不可用 | 低 | 评定轨 skip | 降级标记 service_unavailable |
+| 评定服务不可用 | 低 | 评定轨 skip | 降级标记 service_unavailable |
 | finish-node 延迟增加 | 低 | Agent 体验 | 规则轨 < 1ms，评定轨 < 15s，幂等兜底 |
 | 过程门 risk_level 与质量无相关性 | 中 | Phase 1 主假设不成立 | 影子模式验证后再决定是否保留过程门联动 |
 

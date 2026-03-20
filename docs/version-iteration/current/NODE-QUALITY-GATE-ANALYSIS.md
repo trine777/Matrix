@@ -112,7 +112,7 @@ POST /api/plugin/finish-node    → gate check → advance / retry / fail / pend
 6. 质量门（双轨）:
    6a. 规则轨: runHardRules(artifact, policy.hard_rules)            ← 新增，Phase 1 enforced
        → 命中硬规则 → 直接 fail (进 retry / BRANCH 4c)
-   6b. 评定轨: runQualityCheck(artifact, policy, upstream, risk)    ← 新增，Phase 1 shadow
+   6b. 评定轨: runAssessmentTrack(artifact, policy, riskLevel)    ← 新增，Phase 1 shadow
        → 影子模式：只记录 QualityGateResult，不影响 result
        → enforced 模式（Phase 2）：score < threshold → retry
 7. 分支逻辑                                        ← 不改分支结构，增加 quality_gate 输出
@@ -125,7 +125,7 @@ POST /api/plugin/finish-node    → gate check → advance / retry / fail / pend
 | 结构门 | `runQualityGate()` | **改名**为 `runStructureGate()`，逻辑不变 |
 | 过程门 | 无 | **新增** `runProcessGate(artifact, contract) → ProcessGateResult` |
 | 质量门-规则轨 | 无 | **新增** `runHardRules(artifact, hardRules) → []string`，Phase 1 enforced |
-| 质量门-评定轨 | 无 | **新增** `runQualityCheck(artifact, policy, upstream, risk) → QualityGateResult`，Phase 1 shadow |
+| 质量门-评定轨 | 无 | **新增** `runAssessmentTrack(artifact, policy, riskLevel) → QualityGateResult`，Phase 1 shadow |
 | 分支 4a (advance) | 有 | 在 resp 中附加 `quality_gate` 对象 |
 | 分支 4b (complete) | 有 | 在 resp 中附加 `quality_gate` 对象 |
 | 分支 4c (retry) | 有 | 在 resp 中附加 `quality_gate` 对象 + 维度反馈 |
@@ -168,20 +168,20 @@ Phase 1 不改 review 接口。影子模式的 quality_gate 记录存在 finish-
 
 | 层 | 文件 | 改动类型 | 说明 |
 |----|------|---------|------|
-| Service | `internal/service/plugin.go` | **改** | `runQualityGate` → `runStructureGate`；新增 `runProcessGate`、`runQualityCheck` |
+| Service | `internal/service/plugin.go` | **改** | `runQualityGate` → `runStructureGate`；新增 `runProcessGate`、`runAssessmentTrack` |
 | Service | `internal/service/plugin.go` | **改** | `FinishNodeResp` 增加 `QualityGate` 字段 |
 | Service | `internal/service/plugin.go` | **新增** | `ProcessGateResult`、`QualityGateResult`、`QualityPolicy` 类型 |
 | Service | `internal/service/plugin.go` | **新增** | `qualityPolicies` map（硬编码 SEO article_path 策略） |
 | Store | 无 | 无 | 不新增 SQL、不改 schema |
 | HTTP | `internal/api/http/plugin.go` | 无 | FinishNodeResp 自动序列化新字段 |
-| MCP | `tools/mcp/quality-gate/` | **新增** | 质量评定 MCP server（LLM 评定） |
-| Test | `internal/service/plugin_test.go` | **改** | 补 `runProcessGate`、`runQualityCheck` 单测 |
+| HTTP Service | `tools/mcp/quality-gate/` | **新增** | 质量评定 HTTP 质量评定服务（LLM + 规则兜底） |
+| Test | `internal/service/plugin_test.go` | **改** | 补 `runProcessGate`、`runAssessmentTrack` 单测 |
 | Test | `internal/service/review_test.go` | 无 | 不改 |
 | Domain | 不改 | 无 | 不改状态机、不改 entity |
 | Engine | 不改 | 无 | 不改 transition |
 | DB | 不改 | 无 | 不新增表、不改 schema |
 
-**总结：改 1 个文件（plugin.go），新增 1 个 MCP server，补测试。不改 DB、不改 API 签名、不改状态机。**
+**总结：改 1 个文件（plugin.go），新增 1 个 HTTP 质量评定服务，补测试。不改 DB、不改 API 签名、不改状态机。**
 
 ---
 
@@ -235,7 +235,7 @@ Phase 1 不改 review 接口。影子模式的 quality_gate 记录存在 finish-
     upstream_artifacts
     process_risk_level（来自过程门）
   处理：
-    1. MCP 评定（调 quality-gate MCP server）
+    1. HTTP 评定（调 quality-gate HTTP 服务）
        传入 content + dimensions + upstream
        返回 score + dimension_scores + feedback
     2. 阈值浮动
@@ -319,7 +319,7 @@ type FinishNodeReq struct {
 | 风险 | 影响 | 缓解 |
 |------|------|------|
 | LLM 评定分数不稳定 | 同一 artifact 两次评定差 10 分 | 影子模式先观察；硬规则兜底不依赖 LLM |
-| MCP server 不可用 | 质量门无法评定 | 降级为 skip，标记 service_unavailable |
+| 评定服务不可用 | 质量门无法评定 | 标记 service_unavailable，标记 service_unavailable |
 | finish-node 延迟增加 | Agent 体验变差 | LLM 评定 < 15 秒；超时走幂等重试 |
 | 过程门误判 violation | 正常 Agent 被 fail | Phase 1 只做 2 条明确硬判，其余归偏离 |
 | `_process` 可被伪造 | Agent 谎报执行情况获得低 risk | 影子模式期间对照 reviewer 结果验证；真正的质量由质量门把关 |
@@ -333,16 +333,16 @@ type FinishNodeReq struct {
 |---------|------|
 | `runStructureGate` 单测 | 现有测试改名，逻辑不变 |
 | `runProcessGate` 单测 | 4 场景：无 _process / 全覆盖 / 部分覆盖 / violation |
-| `runQualityCheck` 单测 | 硬规则命中 / MCP 评定 mock / 阈值浮动 / 降级 skip |
+| `runAssessmentTrack` 单测 | 硬规则命中 / HTTP 评定 mock / 阈值浮动 / 降级 skip |
 | `FinishNode` 集成测试 | 三门联动：结构过 + 过程 medium + 质量 shadow would_block |
-| MCP server 测试 | 输入 content → 输出 score + dimensions |
+| HTTP 评定服务测试 | 输入 content → 输出 score + dimensions |
 
 ---
 
 ## 7. 实现顺序建议
 
 ```
-Phase 1a（不依赖 MCP，先上硬规则 + 过程门）:
+Phase 1a（不依赖外部评定服务，先上硬规则 + 过程门）:
   1. 改名 runQualityGate → runStructureGate（纯重命名）
   2. 新增 ProcessGateResult / QualityGateResult / QualityPolicy 类型
   3. 新增 qualityPolicies map（SEO article_path 硬编码）
@@ -352,11 +352,11 @@ Phase 1a（不依赖 MCP，先上硬规则 + 过程门）:
   7. 补测试（结构门 + 过程门 + 硬规则）
   → 部署后：硬规则开始拦截，过程门开始产出 risk_level
 
-Phase 1b（加 MCP 评定轨 shadow）:
-  8. 搭 quality-gate MCP server（LLM 评定）
-  9. 实现 runQualityCheck（评定轨，shadow）
+Phase 1b（加 HTTP 评定轨 shadow）:
+  8. 搭 quality-gate HTTP 质量评定服务（LLM + 规则兜底）
+  9. 实现 runAssessmentTrack（评定轨，shadow）
   10. 在 FinishNode 中加评定轨输出，写入 QualityGateResult
-  11. 补测试（MCP mock + 阈值浮动 + 降级 skip）
+  11. 补测试（HTTP mock + 阈值浮动 + 降级 skip）
   → 部署后：评定轨开始记录 would_block/would_pass，不拦截
 
 Phase 1c（观测 → 切换）:

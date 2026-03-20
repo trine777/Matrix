@@ -2,7 +2,7 @@
 
 Version: `v0.2`
 Date: `2026-03-19`
-Status: `Active — Phase 1a implemented, Phase 1b pending`
+Status: `Active — Phase 1a + 1b implemented`
 Owner: `Matrix post-v1`
 Depends: `NODE-QUALITY-GATE.md v0.7, NODE-QUALITY-GATE-ANALYSIS.md v0.2`
 
@@ -64,7 +64,7 @@ type QualityPolicy struct {
     AssessmentMode  string            `json:"assessment_mode"` // shadow | enforced | skip
     //   shadow:   只记录 would_block/would_pass，不影响 finish-node result
     //   enforced: score < threshold → 实际 fail
-    //   skip:     不调 MCP，不产出评定分数
+    //   skip:     不调外部服务，不产出评定分数
     // 注意：此 mode 只控制评定轨。规则轨始终 enforced，不受此字段影响。
     Threshold       int               `json:"threshold"`
     Dimensions      []QualityDimension `json:"dimensions"`
@@ -425,7 +425,7 @@ GET /health
 
 rubric 版本化：`RUBRIC_VERSION = "0.2.0"`，health 端点暴露。
 
-Phase 1a 不依赖此 MCP server。评定轨在 MCP 不可用时返回 `skip_reason: service_unavailable`。
+Phase 1a 不依赖外部评定服务。评定轨在外部服务不可用时返回 `skip_reason: service_unavailable`。
 
 ---
 
@@ -495,7 +495,7 @@ Agent 在 retry 时从 `contract.previous_quality_gate` 读到：
 ## 10. 实现顺序
 
 ```
-Phase 1a（不依赖 MCP）:
+Phase 1a（不依赖外部评定服务）:
   1. runQualityGate → runStructureGate 改名
   2. 新增类型 + nodeGatePolicies map
   3. 实现 runProcessGate
@@ -506,7 +506,7 @@ Phase 1a（不依赖 MCP）:
   → 部署：硬规则 enforced，过程门产出 risk_level
 
 Phase 1b（加评定轨 shadow）:
-  8. 搭 quality-gate MCP server
+  8. 搭 quality-gate HTTP 评定服务
   9. 实现 runAssessmentTrack + callQualityGateService
   10. FinishNode 串联评定轨（shadow 输出）
   11. 补测试
