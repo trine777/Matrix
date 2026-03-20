@@ -30,8 +30,7 @@ Owner: `Matrix post-v1`
    | 002 search-tool-integration | open（通用设计有储备，SEO room 未接入） |
    | 003 task-creation-standardization | closed（v0.5 Task Intake） |
    | 004 revision-round-context-gap | open |
-   | 005 node-skill-execution-verification-gap | open（重定位为节点放行三门，v0.8 迭代中） |
-   | 005 node-skill-execution-verification-gap | open |
+   | 005 node-quality-gate | open（重定位为节点放行三门，v0.8 迭代中） |
 
 ## 归档
 
