@@ -762,8 +762,8 @@ func (s *ReviewService) resolveFinalNode(ctx context.Context, workflowTemplateID
 	return "", fmt.Errorf("no is_final step in workflow %s", workflowTemplateID)
 }
 
-// extractExecutionSummary reads execution_summary from the deliverable policy node
-// in per-node gate_status. Falls back to deliverable node, then any node with a summary.
+// extractExecutionSummaryForRoom reads execution_summary from the deliverable policy node
+// in per-node gate_status. Returns nil if no policy is registered (no random fallback).
 func extractExecutionSummaryForRoom(gateStatus json.RawMessage, roomKey, workflowPath string) *ExecutionSummary {
 	var perNode map[string]json.RawMessage
 	if json.Unmarshal(gateStatus, &perNode) != nil {
