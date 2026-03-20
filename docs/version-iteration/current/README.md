@@ -2,7 +2,7 @@
 
 Version: `v0.8`
 Date: `2026-03-19`
-Status: `Active — Node Gate Phase 1a + 1b implemented, execution_summary 待补齐`
+Status: `Active — Node Gate Module A+B+C implemented, 待 PR + 部署`
 Owner: `Matrix post-v1`
 
 ---
@@ -21,7 +21,7 @@ Owner: `Matrix post-v1`
 5. `Task Deliverable Access` 已归档到 `../archive/v0.7/`。
 6. `current/` 中与 `v0.7` 完全一致的重复副本已清理。
 7. 当前主需求为 [NODE-QUALITY-GATE.md](./NODE-QUALITY-GATE.md)。
-8. 当前状态：Phase 1a（硬规则 + 过程门）+ Phase 1b（HTTP LLM 评定轨 shadow + 反馈注入 contract）已完成。
+8. 当前状态：Module A+B+C 全部完成（三门骨架 + 评定轨 + 执行摘要），待 PR + 部署。
 9. 新需求应从本目录重新起文档，不直接修改归档版本。
 
 新需求建议最小结构：

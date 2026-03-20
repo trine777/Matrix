@@ -100,8 +100,8 @@ Module A ──► Module B ──► Module C ──► Module D
 |--------|--------|------|
 | M1: Module A 完成 | 三门骨架 + 17 测试 | ✅ 已完成 |
 | M2: Module B 完成 | 评定轨 shadow + LLM + 反馈注入 | ✅ 已完成 |
-| M3: Module C 完成 | execution_summary 全链路 | ⬜ 待实现 |
-| M4: PR + 部署 | 线上三门 + 执行摘要 | ⬜ 待 M3 |
+| M3: Module C 完成 | execution_summary 全链路 | ✅ 已完成 |
+| M4: PR + 部署 | 线上三门 + 执行摘要 | ⬜ 待提交 |
 | M5: Module D 决策 | shadow → enforced | ⬜ 待数据 |
 
 ## 4. 风险登记

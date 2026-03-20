@@ -2,7 +2,7 @@
 
 Version: `v0.8`
 Date: `2026-03-19`
-Status: `Active — Phase 1a + 1b implemented, execution_summary 待补齐`
+Status: `Active — Module A+B+C implemented, 待 PR + 部署`
 Owner: `Matrix post-v1`
 
 当前状态：
@@ -11,7 +11,7 @@ Owner: `Matrix post-v1`
 - 技术方案已通过
 - `Phase 1a` 已实现并完成本地验收
 - `Phase 1b`（HTTP LLM 评定轨 shadow + 反馈注入 contract）已完成
-- 待补齐：`FinishNodeReq` 增加 `ExecutionSummary` 字段 + `runProcessGate` 改读 `execution_summary`
+- 已完成：`FinishNodeReq.ExecutionSummary` + `runProcessGate` 改读 + review/deliverable 返回
 
 ---
 
