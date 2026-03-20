@@ -226,9 +226,6 @@ func runProcessGate(summary *ExecutionSummary, skillRefs []string) ProcessGateRe
 
     return result
 }
-
-    return result
-}
 ```
 
 ### 4.3 质量门-规则轨（Phase 1 enforced）
