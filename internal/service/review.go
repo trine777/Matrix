@@ -234,11 +234,14 @@ func (s *ReviewService) ReviewStatus(ctx context.Context, taskID string) (*Revie
 		roomDefID = task.MatchedRoomDefinitionID
 	}
 
-	// Parse execution_summary from per-node gate_status.
-	// gate_status is map[node_id] → gate_result. Find the content node's result.
+	// Parse execution_summary from per-node gate_status, keyed to deliverable policy node.
 	var execSummary *ExecutionSummary
 	if inst != nil && len(inst.GateStatus) > 0 {
-		execSummary = extractExecutionSummary(inst.GateStatus)
+		rk := ""
+		if room != nil {
+			rk = room.RoomKey
+		}
+		execSummary = extractExecutionSummaryForRoom(inst.GateStatus, rk, inst.WorkflowPath)
 	}
 
 	return &ReviewStatusResp{
@@ -717,10 +720,10 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		return nil, err
 	}
 
-	// Parse execution_summary from per-node gate_status.
+	// Parse execution_summary keyed to deliverable policy node.
 	var execSummary *ExecutionSummary
 	if len(inst.GateStatus) > 0 {
-		execSummary = extractExecutionSummary(inst.GateStatus)
+		execSummary = extractExecutionSummaryForRoom(inst.GateStatus, roomKey, inst.WorkflowPath)
 	}
 
 	return &DeliverableResp{
@@ -759,21 +762,39 @@ func (s *ReviewService) resolveFinalNode(ctx context.Context, workflowTemplateID
 	return "", fmt.Errorf("no is_final step in workflow %s", workflowTemplateID)
 }
 
-// extractExecutionSummary finds the execution_summary from per-node gate_status.
-// gate_status is map[node_id] → gate_result_json. Iterates all nodes,
-// returns the first execution_summary found (typically from the content production node).
-func extractExecutionSummary(gateStatus json.RawMessage) *ExecutionSummary {
+// extractExecutionSummary reads execution_summary from the deliverable policy node
+// in per-node gate_status. Falls back to deliverable node, then any node with a summary.
+func extractExecutionSummaryForRoom(gateStatus json.RawMessage, roomKey, workflowPath string) *ExecutionSummary {
 	var perNode map[string]json.RawMessage
 	if json.Unmarshal(gateStatus, &perNode) != nil {
 		return nil
 	}
+
+	// Priority: deliverable policy node → any node with summary
+	policy := getDeliverablePolicy(roomKey, workflowPath)
+	if policy.DeliverableNodeID != "" {
+		if nodeGate, ok := perNode[policy.DeliverableNodeID]; ok {
+			if es := parseExecSummary(nodeGate); es != nil {
+				return es
+			}
+		}
+	}
+
+	// Fallback: first node that has an execution_summary
 	for _, nodeGate := range perNode {
-		var gr struct {
-			ExecutionSummary *ExecutionSummary `json:"execution_summary"`
+		if es := parseExecSummary(nodeGate); es != nil {
+			return es
 		}
-		if json.Unmarshal(nodeGate, &gr) == nil && gr.ExecutionSummary != nil {
-			return gr.ExecutionSummary
-		}
+	}
+	return nil
+}
+
+func parseExecSummary(nodeGate json.RawMessage) *ExecutionSummary {
+	var gr struct {
+		ExecutionSummary *ExecutionSummary `json:"execution_summary"`
+	}
+	if json.Unmarshal(nodeGate, &gr) == nil {
+		return gr.ExecutionSummary
 	}
 	return nil
 }
