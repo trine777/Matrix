@@ -1,6 +1,6 @@
 # Node Gate：节点放行三门
 
-Version: `v0.7`
+Version: `v0.8`
 Date: `2026-03-19`
 Status: `Accepted — Phase 1a implemented`
 Owner: `Matrix post-v1`
@@ -101,15 +101,62 @@ process_gate:
 
 但在 contract 预留空槽位：`execution_policy.mode = open|assisted|bound`，Phase 1 一律 `assisted`。
 
-**`_process` 缺失 = medium**
+**执行证据摘要（Execution Summary）**
 
-Phase 1 过程风险默认规则：
+Agent 完成节点后，应提交"如何完成"的结构化摘要，用于过程门、review 和工坊反馈。**不要求暴露完整内部推理链。**
+
+上报的是执行证据，不是思维过程：
+
+| 上报 | 不上报 |
+|------|--------|
+| 用了哪些 skill / tool | 内部推理的每一步 |
+| 消费了哪些上游输入 | LLM 的完整 prompt / response |
+| 是否偏离推荐路径 | Agent 的自言自语 |
+| 执行模式（官方 skill / 自实现 / 混合） | 中间废弃的尝试 |
+| 一句话执行摘要 | 完整 chain of thought |
+
+**提交方式**：通过 `finish-node` 请求的 `execution_summary` 字段提交（不再嵌在 artifact content 的 `_process` 里）。
+
+```yaml
+execution_summary:
+  execution_mode: official_skill | external_agent | human | mixed
+  used_skills:
+    - "seo_article_writer.extract_seo_intent"
+    - "seo_article_writer.compose_outline"
+    - "seo_article_writer.write_seo_body"
+  used_tools:
+    - "web_search"
+  upstream_consumed:
+    - "node-keyword-research"
+  deviations:
+    - "skipped: seo_article_writer.validate_outline_seo"
+  rationale: "outline validation merged into compose step"
+```
+
+**获取方式**：`GET /api/review/status/{task_id}` 和 `GET /api/review/deliverable/{task_id}` 可返回执行摘要。
+
+**Phase 1 范围**：
+
+- `is_final` 之前的内容主产出节点（如 `node-article-write`）**强制上报**
+- 其他节点可选上报
+- 不上报时 `execution_summary = null`，过程门 risk_level = medium
+
+**消费者**：
+
+| 消费者 | 用途 |
+|--------|------|
+| 过程门 | skill coverage → risk_level，deviation 检测 |
+| Reviewer | 了解产出来源，判断是否高风险 |
+| 工坊（后续） | 哪些 skill 被绕过、哪些路径常失败、哪些替代实现更优 |
+| 运行分析（后续） | agent/provider 质量对比、tool 依赖统计 |
+
+**过程风险规则**：
 
 | 情况 | risk_level |
 |------|-----------|
-| 无 `_process` 声明 | `medium` |
-| 有声明，skill coverage 极低（如 7 选 1） | `high` |
-| 有声明，coverage 达标 | `low` |
+| 无 execution_summary | `medium` |
+| 有摘要，skill coverage 极低（如 7 选 1） | `high` |
+| 有摘要，coverage 达标 | `low` |
 
 ### 3.2 质量门
 
@@ -266,7 +313,8 @@ LLM 评定 5-15 秒。不影响心跳（Agent 在等 HTTP 响应，不需要发�
 
 | 对象 | 职责 |
 |------|------|
-| `ProcessGateResult` | 过程门输出：violation[] + deviation[] + risk_level |
+| `ExecutionSummary` | Agent 提交的执行证据摘要：used_skills + used_tools + upstream_consumed + deviations + rationale |
+| `ProcessGateResult` | 过程门输出：violation[] + deviation[] + risk_level（基于 ExecutionSummary 判定） |
 | `QualityGateResult` | 质量门输出：mode + score + threshold + dimensions + feedback + decision |
 | `QualityPolicy` | Node 级策略：mode + threshold + dimensions + 硬规则 + risk_adjustments |
 | `ShadowObservationRecord` | 影子模式记录：quality_score + would_block + reviewer_decision 对照 |
@@ -286,15 +334,17 @@ Issue 005 的真实问题：节点完成验收只验结构，不验质量。
 ### 现在做
 
 - 三门模型
-- 过程门从轻（2 条硬判 + 偏离做风险分）
+- 执行证据摘要（finish-node 提交，review/deliverable 可获取）
+- 过程门从轻（2 条硬判 + 偏离做风险分，基于执行摘要判定）
 - 质量门双轨制（硬规则 enforced 拦截 + LLM 评定 shadow 观测）
+- 评定反馈注入 retry contract（`previous_quality_gate`）
 - Node 级策略先硬编码
 - 影子模式观测记录
 
 ### 现在不做
 
 - bound skill
+- 完整思维链 / chain of thought 上报
 - 全平台执行审计
 - 动态 YAML 策略资产化
-- Agent 自动消费反馈闭环
 - 两级阈值（最低 + 目标）
