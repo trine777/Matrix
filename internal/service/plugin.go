@@ -335,9 +335,19 @@ type SubmitArtifactResp struct {
 	RoomDefinitionID string `json:"room_definition_id"`
 }
 
+type ExecutionSummary struct {
+	ExecutionMode    string   `json:"execution_mode"`              // official_skill | external_agent | human | mixed
+	UsedSkills       []string `json:"used_skills"`
+	UsedTools        []string `json:"used_tools,omitempty"`
+	UpstreamConsumed []string `json:"upstream_consumed,omitempty"`
+	Deviations       []string `json:"deviations,omitempty"`
+	Rationale        string   `json:"rationale,omitempty"`
+}
+
 type FinishNodeReq struct {
-	InstanceID      string `json:"instance_id"`
-	FinishRequestID string `json:"finish_request_id"`
+	InstanceID       string            `json:"instance_id"`
+	FinishRequestID  string            `json:"finish_request_id"`
+	ExecutionSummary *ExecutionSummary  `json:"execution_summary,omitempty"`
 }
 
 type FinishNodeResp struct {
@@ -631,38 +641,23 @@ func getNodeGatePolicy(nodeID string) *QualityPolicy {
 	return nil
 }
 
-func runProcessGate(artifactContent json.RawMessage, skillRefs []string) ProcessGateResult {
+func runProcessGate(summary *ExecutionSummary, skillRefs []string) ProcessGateResult {
 	result := ProcessGateResult{RiskLevel: "medium"}
 
-	var content map[string]json.RawMessage
-	if json.Unmarshal(artifactContent, &content) != nil {
-		result.Deviation = append(result.Deviation, "missing_process_declaration")
+	if summary == nil {
+		result.Deviation = append(result.Deviation, "missing_execution_summary")
 		return result
 	}
 
-	processRaw, hasProcess := content["_process"]
-	if !hasProcess {
-		result.Deviation = append(result.Deviation, "missing_process_declaration")
-		return result
-	}
-
-	var process struct {
-		ExecutedSkillIDs []string `json:"executed_skill_ids"`
-	}
-	if json.Unmarshal(processRaw, &process) != nil {
-		result.Deviation = append(result.Deviation, "missing_process_declaration")
-		return result
-	}
-
+	// Skill coverage from execution_summary.used_skills
 	if len(skillRefs) > 0 {
-		// Empty executed list with _process present = explicitly reported zero coverage
-		if len(process.ExecutedSkillIDs) == 0 {
+		if len(summary.UsedSkills) == 0 {
 			result.RiskLevel = "high"
 			result.Deviation = append(result.Deviation, "low_skill_coverage")
 			return result
 		}
 		executed := make(map[string]bool)
-		for _, s := range process.ExecutedSkillIDs {
+		for _, s := range summary.UsedSkills {
 			executed[s] = true
 		}
 		covered := 0
@@ -682,6 +677,9 @@ func runProcessGate(artifactContent json.RawMessage, skillRefs []string) Process
 			result.Deviation = append(result.Deviation, "low_skill_coverage")
 		}
 	}
+
+	// Record declared deviations from summary
+	result.Deviation = append(result.Deviation, summary.Deviations...)
 
 	return result
 }
@@ -1489,7 +1487,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
 	if policy != nil && gatePassed {
 		// Process gate
-		pgr := runProcessGate(artifact.Content, cell.SkillRefs)
+		pgr := runProcessGate(req.ExecutionSummary, cell.SkillRefs)
 		processGateResult = &pgr
 		if len(pgr.Violation) > 0 {
 			gatePassed = false
@@ -1561,10 +1559,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
 	var resp *FinishNodeResp
 	gateResultJSON, _ := json.Marshal(map[string]any{
-		"passed":       gatePassed,
-		"reasons":      gateReasons,
-		"process_gate": processGateResult,
-		"quality_gate": qualityGateResult,
+		"passed":            gatePassed,
+		"reasons":           gateReasons,
+		"process_gate":      processGateResult,
+		"quality_gate":      qualityGateResult,
+		"execution_summary": req.ExecutionSummary,
 	})
 
 	if gatePassed && !currentStep.IsFinal {

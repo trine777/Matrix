@@ -1284,37 +1284,35 @@ func TestQualityGate_NilArtifact(t *testing.T) {
 // Process gate tests
 // ============================================================
 
-func TestProcessGate_NoProcess(t *testing.T) {
-	content := json.RawMessage(`{"final_output":"some text"}`)
-	r := runProcessGate(content, []string{"skill.a", "skill.b"})
+func TestProcessGate_NoSummary(t *testing.T) {
+	r := runProcessGate(nil, []string{"skill.a", "skill.b"})
 	if r.RiskLevel != "medium" {
 		t.Errorf("risk = %s, want medium", r.RiskLevel)
 	}
-	if len(r.Deviation) == 0 || r.Deviation[0] != "missing_process_declaration" {
-		t.Errorf("deviation = %v, want [missing_process_declaration]", r.Deviation)
+	if len(r.Deviation) == 0 || r.Deviation[0] != "missing_execution_summary" {
+		t.Errorf("deviation = %v, want [missing_execution_summary]", r.Deviation)
 	}
 }
 
 func TestProcessGate_FullCoverage(t *testing.T) {
-	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":["s.a","s.b","s.c"]}}`)
-	r := runProcessGate(content, []string{"s.a", "s.b", "s.c"})
+	summary := &ExecutionSummary{UsedSkills: []string{"s.a", "s.b", "s.c"}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c"})
 	if r.RiskLevel != "low" {
 		t.Errorf("risk = %s, want low", r.RiskLevel)
 	}
 }
 
 func TestProcessGate_LowCoverage(t *testing.T) {
-	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":["s.a"]}}`)
-	r := runProcessGate(content, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f", "s.g"})
+	summary := &ExecutionSummary{UsedSkills: []string{"s.a"}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f", "s.g"})
 	if r.RiskLevel != "high" {
 		t.Errorf("risk = %s, want high (1/7 = 0.14)", r.RiskLevel)
 	}
 }
 
 func TestProcessGate_PartialCoverage(t *testing.T) {
-	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":["s.a","s.b","s.c"]}}`)
-	r := runProcessGate(content, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f"})
-	// 3/6 = 0.5 → medium
+	summary := &ExecutionSummary{UsedSkills: []string{"s.a", "s.b", "s.c"}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f"})
 	if r.RiskLevel != "medium" {
 		t.Errorf("risk = %s, want medium (3/6 = 0.5)", r.RiskLevel)
 	}
@@ -1459,15 +1457,16 @@ func TestFinishNode_GatePolicy_PassWithProcessGate(t *testing.T) {
 	article := "# Title\n\n## Section One\n\n" + strings.Repeat(s1, 5) + "\n\n## Section Two\n\n" + strings.Repeat(s2, 5) + "\n\n## Section Three\n\n" + strings.Repeat(s3, 5)
 	content, _ := json.Marshal(map[string]interface{}{
 		"final_output": article,
-		"_process": map[string]interface{}{
-			"executed_skill_ids": []string{"sk-1"},
-		},
 	})
 	setupFinishNodeGateTest(store, content)
 	svc := NewPluginService(store)
 
 	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
 		InstanceID: "inst-1", FinishRequestID: "fin-gate-2",
+		ExecutionSummary: &ExecutionSummary{
+			ExecutionMode: "official_skill",
+			UsedSkills:    []string{"sk-1"},
+		},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1550,13 +1549,16 @@ func TestFinishNode_GatePolicy_AssessmentShadow(t *testing.T) {
 	article := "# Title\n\n## Section One\n\n" + strings.Repeat(s1, 5) + "\n\n## Section Two\n\n" + strings.Repeat(s2, 5) + "\n\n## Section Three\n\n" + strings.Repeat(s3, 5)
 	content, _ := json.Marshal(map[string]interface{}{
 		"final_output": article,
-		"_process":     map[string]interface{}{"executed_skill_ids": []string{"sk-1"}},
 	})
 	setupFinishNodeGateTest(store, content)
 	svc := NewPluginService(store)
 
 	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
 		InstanceID: "inst-1", FinishRequestID: "fin-assess-1",
+		ExecutionSummary: &ExecutionSummary{
+			ExecutionMode: "official_skill",
+			UsedSkills:    []string{"sk-1"},
+		},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1630,11 +1632,28 @@ func TestAssessmentTrack_NoExternalService(t *testing.T) {
 	}
 }
 
-func TestProcessGate_EmptyExecutedList(t *testing.T) {
-	// _process present but executed_skill_ids is empty array = explicitly zero coverage
-	content := json.RawMessage(`{"final_output":"text","_process":{"executed_skill_ids":[]}}`)
-	r := runProcessGate(content, []string{"s.a", "s.b", "s.c"})
+func TestProcessGate_EmptyUsedSkills(t *testing.T) {
+	summary := &ExecutionSummary{UsedSkills: []string{}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c"})
 	if r.RiskLevel != "high" {
-		t.Errorf("risk = %s, want high (empty executed list = zero coverage)", r.RiskLevel)
+		t.Errorf("risk = %s, want high (empty used_skills = zero coverage)", r.RiskLevel)
+	}
+}
+
+func TestProcessGate_WithDeviations(t *testing.T) {
+	summary := &ExecutionSummary{
+		UsedSkills: []string{"s.a", "s.b", "s.c"},
+		Deviations: []string{"skipped: s.d"},
+	}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c"})
+	if r.RiskLevel != "low" {
+		t.Errorf("risk = %s, want low", r.RiskLevel)
+	}
+	found := false
+	for _, d := range r.Deviation {
+		if d == "skipped: s.d" { found = true }
+	}
+	if !found {
+		t.Errorf("deviation should include declared deviation, got %v", r.Deviation)
 	}
 }

@@ -88,14 +88,15 @@ type AbandonTaskPersist struct {
 // --- Request / Response types ---
 
 type ReviewStatusResp struct {
-	TaskID           string            `json:"task_id"`
-	Status           string            `json:"status"`
-	RoomDefinitionID string            `json:"room_definition_id"`
-	InstanceID       string            `json:"instance_id,omitempty"`
-	Revision         int               `json:"revision"`
-	MaxRevisionRounds int              `json:"max_revision_rounds"`
-	Artifacts        []ArtifactSummary `json:"artifacts"`
-	ReviewHistory    []ReviewInfo      `json:"review_history"`
+	TaskID            string             `json:"task_id"`
+	Status            string             `json:"status"`
+	RoomDefinitionID  string             `json:"room_definition_id"`
+	InstanceID        string             `json:"instance_id,omitempty"`
+	Revision          int                `json:"revision"`
+	MaxRevisionRounds int                `json:"max_revision_rounds"`
+	Artifacts         []ArtifactSummary  `json:"artifacts"`
+	ReviewHistory     []ReviewInfo       `json:"review_history"`
+	ExecutionSummary  *ExecutionSummary  `json:"execution_summary,omitempty"`
 }
 
 type ReviewSubmitReq struct {
@@ -233,6 +234,17 @@ func (s *ReviewService) ReviewStatus(ctx context.Context, taskID string) (*Revie
 		roomDefID = task.MatchedRoomDefinitionID
 	}
 
+	// Parse execution_summary from gate_status if available.
+	var execSummary *ExecutionSummary
+	if inst != nil && len(inst.GateStatus) > 0 {
+		var gs struct {
+			ExecutionSummary *ExecutionSummary `json:"execution_summary"`
+		}
+		if json.Unmarshal(inst.GateStatus, &gs) == nil {
+			execSummary = gs.ExecutionSummary
+		}
+	}
+
 	return &ReviewStatusResp{
 		TaskID:            taskID,
 		Status:            task.Status,
@@ -242,6 +254,7 @@ func (s *ReviewService) ReviewStatus(ctx context.Context, taskID string) (*Revie
 		MaxRevisionRounds: maxRevRounds,
 		Artifacts:         artifacts,
 		ReviewHistory:     reviews,
+		ExecutionSummary:  execSummary,
 	}, nil
 }
 
@@ -560,7 +573,8 @@ type DeliverableResp struct {
 	ReviewInfo        *DeliverableReviewInfo    `json:"review_info"`
 	VersionInfo       DeliverableVersionInfo    `json:"version_info"`
 	History           []DeliverableHistoryEntry `json:"history"`
-	HasExplicitPolicy bool                      `json:"-"` // internal, for download handler
+	HasExplicitPolicy bool                      `json:"-"`
+	ExecutionSummary  *ExecutionSummary         `json:"execution_summary,omitempty"`
 }
 
 type DeliverableArtifact struct {
@@ -707,6 +721,17 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		return nil, err
 	}
 
+	// Parse execution_summary from gate_status.
+	var execSummary *ExecutionSummary
+	if len(inst.GateStatus) > 0 {
+		var gs struct {
+			ExecutionSummary *ExecutionSummary `json:"execution_summary"`
+		}
+		if json.Unmarshal(inst.GateStatus, &gs) == nil {
+			execSummary = gs.ExecutionSummary
+		}
+	}
+
 	return &DeliverableResp{
 		TaskID:            taskID,
 		Status:            task.Status,
@@ -719,6 +744,7 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		},
 		History:           history,
 		HasExplicitPolicy: policy.HasExplicitPolicy,
+		ExecutionSummary:  execSummary,
 	}, nil
 }
 
