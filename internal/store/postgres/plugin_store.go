@@ -743,6 +743,29 @@ func (s *PluginStore) PersistFinishNode(ctx context.Context, p service.FinishNod
 		return fmt.Errorf("unknown finish-node branch: %s", p.Branch)
 	}
 
+	// Write gate_result to gate_status as per-node map.
+	// gate_status is a JSONB blob keyed by node_id, so each node's gate result
+	// is preserved even as subsequent nodes finish.
+	if len(p.GateResult) > 0 && p.CurrentNode != "" {
+		// Read current gate_status.
+		inst, err := q.GetRoomInstance(ctx, p.InstanceID)
+		if err != nil {
+			return fmt.Errorf("read gate_status: %w", err)
+		}
+		existing := make(map[string]json.RawMessage)
+		if len(inst.GateStatus) > 0 {
+			_ = json.Unmarshal(inst.GateStatus, &existing)
+		}
+		existing[p.CurrentNode] = p.GateResult
+		merged, _ := json.Marshal(existing)
+		if err := q.UpdateRoomInstanceGateStatus(ctx, UpdateRoomInstanceGateStatusParams{
+			InstanceID: p.InstanceID,
+			GateStatus: merged,
+		}); err != nil {
+			return fmt.Errorf("write gate_status: %w", err)
+		}
+	}
+
 	return tx.Commit(ctx)
 }
 

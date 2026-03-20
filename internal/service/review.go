@@ -234,15 +234,11 @@ func (s *ReviewService) ReviewStatus(ctx context.Context, taskID string) (*Revie
 		roomDefID = task.MatchedRoomDefinitionID
 	}
 
-	// Parse execution_summary from gate_status if available.
+	// Parse execution_summary from per-node gate_status.
+	// gate_status is map[node_id] → gate_result. Find the content node's result.
 	var execSummary *ExecutionSummary
 	if inst != nil && len(inst.GateStatus) > 0 {
-		var gs struct {
-			ExecutionSummary *ExecutionSummary `json:"execution_summary"`
-		}
-		if json.Unmarshal(inst.GateStatus, &gs) == nil {
-			execSummary = gs.ExecutionSummary
-		}
+		execSummary = extractExecutionSummary(inst.GateStatus)
 	}
 
 	return &ReviewStatusResp{
@@ -721,15 +717,10 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		return nil, err
 	}
 
-	// Parse execution_summary from gate_status.
+	// Parse execution_summary from per-node gate_status.
 	var execSummary *ExecutionSummary
 	if len(inst.GateStatus) > 0 {
-		var gs struct {
-			ExecutionSummary *ExecutionSummary `json:"execution_summary"`
-		}
-		if json.Unmarshal(inst.GateStatus, &gs) == nil {
-			execSummary = gs.ExecutionSummary
-		}
+		execSummary = extractExecutionSummary(inst.GateStatus)
 	}
 
 	return &DeliverableResp{
@@ -766,6 +757,25 @@ func (s *ReviewService) resolveFinalNode(ctx context.Context, workflowTemplateID
 		}
 	}
 	return "", fmt.Errorf("no is_final step in workflow %s", workflowTemplateID)
+}
+
+// extractExecutionSummary finds the execution_summary from per-node gate_status.
+// gate_status is map[node_id] → gate_result_json. Iterates all nodes,
+// returns the first execution_summary found (typically from the content production node).
+func extractExecutionSummary(gateStatus json.RawMessage) *ExecutionSummary {
+	var perNode map[string]json.RawMessage
+	if json.Unmarshal(gateStatus, &perNode) != nil {
+		return nil
+	}
+	for _, nodeGate := range perNode {
+		var gr struct {
+			ExecutionSummary *ExecutionSummary `json:"execution_summary"`
+		}
+		if json.Unmarshal(nodeGate, &gr) == nil && gr.ExecutionSummary != nil {
+			return gr.ExecutionSummary
+		}
+	}
+	return nil
 }
 
 func mapDeliverableArtifact(a *ArtifactFull) *DeliverableArtifact {

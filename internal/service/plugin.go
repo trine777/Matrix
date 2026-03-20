@@ -253,7 +253,8 @@ type FinishNodePersist struct {
 	FailureReasons []string
 
 	// common
-	GateResult json.RawMessage
+	CurrentNode string          // node that just finished (for per-node gate_status keying)
+	GateResult  json.RawMessage
 }
 
 type ResumeParams struct {
@@ -1486,12 +1487,21 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	policy := getNodeGatePolicy(inst.CurrentNode)
 
 	if policy != nil && gatePassed {
-		// Process gate
-		pgr := runProcessGate(req.ExecutionSummary, cell.SkillRefs)
-		processGateResult = &pgr
-		if len(pgr.Violation) > 0 {
+		// Execution summary is required for nodes with gate policy.
+		if req.ExecutionSummary == nil {
 			gatePassed = false
-			gateReasons = append(gateReasons, pgr.Violation...)
+			gateReasons = append(gateReasons, "execution_summary required for this node")
+			processGateResult = &ProcessGateResult{
+				RiskLevel: "high",
+				Deviation: []string{"missing_execution_summary"},
+			}
+		} else {
+			pgr := runProcessGate(req.ExecutionSummary, cell.SkillRefs)
+			processGateResult = &pgr
+			if len(pgr.Violation) > 0 {
+				gatePassed = false
+				gateReasons = append(gateReasons, pgr.Violation...)
+			}
 		}
 	}
 
@@ -1576,6 +1586,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			SeatID:         seatID,
 			NextNode:       nextStep.NodeTemplateID,
 			CompletedNodes: completedNodes,
+			CurrentNode:    inst.CurrentNode,
 			GateResult:     gateResultJSON,
 		}); err != nil {
 			return nil, err
@@ -1613,6 +1624,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			SeatID:              seatID,
 			HumanReviewRequired: humanReview,
 			ReviewRecordID:      reviewRecordID,
+			CurrentNode:         inst.CurrentNode,
 			GateResult:          gateResultJSON,
 		}); err != nil {
 			return nil, err
@@ -1649,7 +1661,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				SeatID:         seatID,
 				RetryCount:     newRetryCount,
 				FailureReasons: gateReasons,
-				GateResult:     gateResultJSON,
+				CurrentNode:    inst.CurrentNode,
+			GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -1673,7 +1686,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				RetryCount:     newRetryCount,
 				FailureReasons: gateReasons,
 				BlockedReason:  cfResult.Reason,
-				GateResult:     gateResultJSON,
+				CurrentNode:    inst.CurrentNode,
+			GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -1696,7 +1710,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				TaskID:         inst.TaskID,
 				SeatID:         seatID,
 				FailureReasons: append(gateReasons, cfResult.Reason),
-				GateResult:     gateResultJSON,
+				CurrentNode:    inst.CurrentNode,
+			GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -1717,6 +1732,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			TaskID:         inst.TaskID,
 			SeatID:         seatID,
 			FailureReasons: gateReasons,
+			CurrentNode:    inst.CurrentNode,
 			GateResult:     gateResultJSON,
 		}); err != nil {
 			return nil, err
@@ -2050,13 +2066,19 @@ func (s *PluginService) buildContract(
 	}
 
 	// Inject previous quality gate feedback for retry.
+	// gate_status is map[node_id] → gate_result. Read current node's last result.
 	var prevGate *QualityGateResult
 	if retryCount > 0 && len(gateStatus) > 0 {
-		var gs struct {
-			QualityGate *QualityGateResult `json:"quality_gate"`
-		}
-		if json.Unmarshal(gateStatus, &gs) == nil && gs.QualityGate != nil {
-			prevGate = gs.QualityGate
+		var perNode map[string]json.RawMessage
+		if json.Unmarshal(gateStatus, &perNode) == nil {
+			if nodeGate, ok := perNode[currentNodeID]; ok {
+				var gr struct {
+					QualityGate *QualityGateResult `json:"quality_gate"`
+				}
+				if json.Unmarshal(nodeGate, &gr) == nil {
+					prevGate = gr.QualityGate
+				}
+			}
 		}
 	}
 

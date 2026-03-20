@@ -1430,6 +1430,7 @@ func TestFinishNode_GatePolicy_HardRuleFail(t *testing.T) {
 
 	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
 		InstanceID: "inst-1", FinishRequestID: "fin-gate-1",
+		ExecutionSummary: &ExecutionSummary{ExecutionMode: "official_skill", UsedSkills: []string{"sk-1"}},
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1629,6 +1630,35 @@ func TestAssessmentTrack_NoExternalService(t *testing.T) {
 	}
 	if r.SkipReason != "" {
 		t.Errorf("skip_reason = %q, want empty (built-in is normal path)", r.SkipReason)
+	}
+}
+
+func TestFinishNode_GatePolicy_MissingExecutionSummary(t *testing.T) {
+	store := newMockPluginStore()
+	s1 := "在当今快速发展的科技领域中，AI正在重塑行业。"
+	article := "# Title\n\n## One\n\n" + strings.Repeat(s1, 20) + "\n\n## Two\n\n" + strings.Repeat(s1, 20) + "\n\n## Three\n\n" + strings.Repeat(s1, 20)
+	content, _ := json.Marshal(map[string]string{"final_output": article})
+	setupFinishNodeGateTest(store, content)
+	svc := NewPluginService(store)
+
+	// No ExecutionSummary on a policy node → should fail
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID: "inst-1", FinishRequestID: "fin-no-summary",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "retry" {
+		t.Fatalf("expected retry for missing execution_summary, got %s", resp.Result)
+	}
+	found := false
+	for _, r := range resp.FailureReasons {
+		if strings.Contains(r, "execution_summary required") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected 'execution_summary required' in reasons, got %v", resp.FailureReasons)
 	}
 }
 
