@@ -2,7 +2,7 @@
 
 Version: `v0.3`
 Date: `2026-03-20`
-Status: `Ready for implementation`
+Status: `Active — Phase 1a + 1b implemented, execution_summary 待补齐`
 Owner: `Matrix post-v1`
 Depends: `NODE-QUALITY-GATE.md v0.8, NODE-QUALITY-GATE-ANALYSIS.md v0.3`
 
@@ -258,6 +258,12 @@ func runHardRules(artifactContent json.RawMessage, rules []HardRule, nodeID stri
             text := extractTextFromContent(content)
             if isEmptyContent(text) {
                 violations = append(violations, "empty_content: 检测到空洞内容（重复率高/空标题/占位符）")
+            }
+
+        case "section_missing":
+            text := extractTextFromContent(content)
+            if isMissingSections(text) {
+                violations = append(violations, "section_missing: 缺少关键章节（需至少 3 个 H2 标题）")
             }
         }
     }
@@ -536,7 +542,7 @@ Agent 在 retry 时从 `contract.previous_quality_gate` 读到：
 | `TestRunProcessGate_NoSummary` | ExecutionSummary = nil → risk=medium |
 | `TestRunProcessGate_FullCoverage` | 全覆盖 → risk=low |
 | `TestRunProcessGate_LowCoverage` | 1/7 覆盖 → risk=high |
-| `TestRunProcessGate_Violation` | forbidden tool → violation 非空 |
+| `TestRunProcessGate_Violation` | Phase 1 预留：forbidden tool 类型存在但不会真实命中（无 tool trace） |
 | `TestRunHardRules_MinWordCount` | 字数 < 500 → fail |
 | `TestRunHardRules_EmptyContent` | 占位符/重复 → fail |
 | `TestRunHardRules_Pass` | 正常内容 → 无 violation |
