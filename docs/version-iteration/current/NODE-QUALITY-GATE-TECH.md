@@ -10,13 +10,28 @@ Depends: `NODE-QUALITY-GATE.md v0.8, NODE-QUALITY-GATE-ANALYSIS.md v0.3`
 
 ## 1. 改动清单
 
-| 层 | 文件 | 改动 |
-|----|------|------|
-| Service | `internal/service/plugin.go` | 改名 `runQualityGate` → `runStructureGate`；新增 `runProcessGate`、`runHardRules`、`runAssessmentTrack` + `callQualityGateService`；`FinishNodeResp` 加 `ProcessGate` + `QualityGate` 字段 |
-| Service | `internal/service/plugin.go` | 新增类型：`ProcessGateResult`、`QualityGateResult`、`QualityPolicy`、`assessmentResult`、`nodeGatePolicies` map |
-| HTTP Service | `tools/mcp/quality-gate/http-server.js` | 质量评定 HTTP 服务：LLM 评定（Kimi/Claude）+ 规则引擎兜底 |
-| Test | `internal/service/plugin_test.go` | 补 `runProcessGate`、`runHardRules`、`runAssessmentTrack`、`FinishNode` 集成测试 |
-| 不改 | DB schema、API 签名、状态机、domain、engine、其他 service | 零改动 |
+**已完成（Phase 1a + 1b）：**
+
+| 层 | 文件 | 改动 | 状态 |
+|----|------|------|------|
+| Service | `plugin.go` | `runStructureGate` + `runProcessGate` + `runHardRules` + `runAssessmentTrack` + `callQualityGateService` | 已实现 |
+| Service | `plugin.go` | `FinishNodeResp` 加 `ProcessGate` + `QualityGate` | 已实现 |
+| Service | `plugin.go` | 新增类型 + `nodeGatePolicies` map | 已实现 |
+| HTTP | `tools/mcp/quality-gate/http-server.js` | LLM 评定服务 | 已实现 |
+| Test | `plugin_test.go` | 17 个 gate 测试 | 已实现 |
+
+**待实现（execution_summary 补齐）：**
+
+| 层 | 文件 | 改动 | 状态 |
+|----|------|------|------|
+| Service | `plugin.go` | `FinishNodeReq` 加 `ExecutionSummary` 字段 | **待实现** |
+| Service | `plugin.go` | `ExecutionSummary` 类型定义 | **待实现** |
+| Service | `plugin.go` | `runProcessGate` 改为从 `ExecutionSummary` 读取（替代 `_process`） | **待实现** |
+| Service | `plugin.go` | `FinishNode` 持久化 `execution_summary` 到 `gate_result` | **待实现** |
+| Service | `review.go` | `ReviewStatusResp` 增加 `execution_summary` 返回 | **待实现** |
+| Service | `review.go` | `DeliverableResp` 增加 `execution_summary` 返回 | **待实现** |
+| Test | `plugin_test.go` | `runProcessGate` 测试改为传 `ExecutionSummary` | **待实现** |
+| 不改 | DB schema、状态机、domain、engine | 零改动 | — |
 
 ---
 
@@ -94,8 +109,9 @@ var nodeGatePolicies = map[string]QualityPolicy{
         ForbiddenTools: []string{},
         BoundSkills:    []string{},
         HardRules: []HardRule{
-            {ID: "min_word_count", Description: "正文字数 < 500"},
-            {ID: "empty_content",  Description: "空洞检测：重复率 > 30% / 空标题 / 占位符"},
+            {ID: "min_word_count", NodeFilter: "node-article-write"},
+            {ID: "empty_content"},
+            {ID: "section_missing", NodeFilter: "node-article-write"},
         },
         AssessmentMode: "shadow",
         Threshold: 70,
@@ -367,8 +383,16 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
                 riskLevel = processResult.RiskLevel
             }
             assessment := runAssessmentTrack(artifact.Content, policy, riskLevel)
-            qr.HardRulePassed = true
-            qualityResult = qr
+            qualityResult = &QualityGateResult{
+                HardRulePassed: true,
+                Score:          assessment.Score,
+                Threshold:      assessment.Threshold,
+                RiskAdjustment: assessment.RiskAdjustment,
+                Decision:       assessment.Decision,
+                Dimensions:     assessment.Dimensions,
+                Feedback:       assessment.Feedback,
+                SkipReason:     assessment.SkipReason,
+            }
         }
     }
 
@@ -386,8 +410,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
     }
 
     // 持久化 execution_summary 到 gate_result（供 review/deliverable 返回）
-    // gate_result JSON 已有字段，追加 execution_summary
-    gateResultJSON 中增加 "execution_summary": req.ExecutionSummary
+    // gateResultJSON 已有 passed/reasons/process_gate/quality_gate，追加：
+    // "execution_summary": req.ExecutionSummary
 
     return resp, nil
 }
@@ -434,13 +458,14 @@ GET /health
 
 **LLM 优先级**：ANTHROPIC_API_KEY → Claude | KIMI_API_KEY → Kimi (kimi-k2.5) | 无 key → 规则引擎兜底。
 
-**Go 端集成**：`callQualityGateService` 通过 HTTP POST 调用，15 秒超时。外部服务不可用时：
-- `SkipReason = "service_unavailable"` 标记在 `QualityGateResult` 中
-- 回退到内建规则评分器（shadow 模式仍产出分数，reviewer 可见）
+**Go 端集成**：`callQualityGateService` 通过 HTTP POST 调用，15 秒超时。
+
+**外部服务不可用时**（统一口径，和代码一致）：
+- 评定轨 = skipped，`SkipReason = "service_unavailable"`，`score = 0`
+- **不回退到内建规则引擎**——不能完成就报错，不伪造分数
+- `QUALITY_GATE_URL` 未配置时，使用内建规则评分器（正常路径，不是降级）
 
 rubric 版本化：`RUBRIC_VERSION = "0.2.0"`，health 端点暴露。
-
-Phase 1a 不依赖外部评定服务。评定轨在外部服务不可用时返回 `skip_reason: service_unavailable`。
 
 ---
 
@@ -508,7 +533,7 @@ Agent 在 retry 时从 `contract.previous_quality_gate` 读到：
 | 测试 | 场景 |
 |------|------|
 | `TestRunStructureGate` | 现有测试改名 |
-| `TestRunProcessGate_NoProcess` | 无 _process → risk=medium |
+| `TestRunProcessGate_NoSummary` | ExecutionSummary = nil → risk=medium |
 | `TestRunProcessGate_FullCoverage` | 全覆盖 → risk=low |
 | `TestRunProcessGate_LowCoverage` | 1/7 覆盖 → risk=high |
 | `TestRunProcessGate_Violation` | forbidden tool → violation 非空 |
@@ -550,11 +575,16 @@ Phase 1c（观测 → 切换）:
 
 ---
 
-## 11. 不改什么
+## 12. 不改什么
 
-- 不改 DB schema
-- 不改 `FinishNodeReq`
+- 不改 DB schema（execution_summary 存入已有的 gate_status JSONB）
 - 不改 `submit-artifact` 接口
 - 不改状态机 / transition / engine
-- 不改 review 接口
-- 不改已有 `runQualityGate` 逻辑（只改名）
+- 不改已有 `runStructureGate` 逻辑（只改名）
+
+**改了什么（相对 v1）：**
+
+- `FinishNodeReq` 增加 `ExecutionSummary` 可选字段
+- `FinishNodeResp` 增加 `ProcessGate` + `QualityGate`
+- `ReviewStatusResp` 增加 `execution_summary`
+- `DeliverableResp` 增加 `execution_summary`
