@@ -2,7 +2,7 @@
 
 Version: `v0.8`
 Date: `2026-03-19`
-Status: `Open — workspace reset after v0.7 archive`
+Status: `Active — Node Gate Module A+B+C implemented, 待 PR + 部署`
 Owner: `Matrix post-v1`
 
 ---
@@ -19,13 +19,10 @@ Owner: `Matrix post-v1`
 3. `Task Intake` 已归档到 `../archive/v0.5/`。
 4. `SEO Quality Runtime` 已归档到 `../archive/v0.6/`。
 5. `Task Deliverable Access` 已归档到 `../archive/v0.7/`。
-6. 当前工作区已重置，准备承接下一轮需求。
-7. 新需求应从本目录重新起文档，不直接修改归档版本。
-
-历史文档（本目录保留，不作为当前主线）：
-- [REVIEWED-DELIVERABLE-PACKAGE.md](./REVIEWED-DELIVERABLE-PACKAGE.md) — 背景草案，已降级
-- [DELIVERABLE-NAIL-ORDER.md](./DELIVERABLE-NAIL-ORDER.md) — 资产储备
-- [DELIVERABLE-NAIL-SPECS.md](./DELIVERABLE-NAIL-SPECS.md) — 资产储备
+6. `current/` 中与 `v0.7` 完全一致的重复副本已清理。
+7. 当前主需求为 [NODE-QUALITY-GATE.md](./NODE-QUALITY-GATE.md)。
+8. 当前状态：Module A+B+C 全部完成（三门骨架 + 评定轨 + 执行摘要），待 PR + 部署。
+9. 新需求应从本目录重新起文档，不直接修改归档版本。
 
 新需求建议最小结构：
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -1247,7 +1248,7 @@ func TestForceReleaseSeat_AlreadyReleased(t *testing.T) {
 
 func TestQualityGate_Passed(t *testing.T) {
 	art := &ArtifactInfo{Content: json.RawMessage(`{"result":"done","summary":"ok"}`)}
-	passed, reasons := runQualityGate(art, []string{"result", "summary"})
+	passed, reasons := runStructureGate(art, []string{"result", "summary"})
 	if !passed {
 		t.Fatalf("expected pass, got fail: %v", reasons)
 	}
@@ -1255,7 +1256,7 @@ func TestQualityGate_Passed(t *testing.T) {
 
 func TestQualityGate_MissingField(t *testing.T) {
 	art := &ArtifactInfo{Content: json.RawMessage(`{"other":"value"}`)}
-	passed, reasons := runQualityGate(art, []string{"result"})
+	passed, reasons := runStructureGate(art, []string{"result"})
 	if passed {
 		t.Fatal("expected fail")
 	}
@@ -1266,15 +1267,423 @@ func TestQualityGate_MissingField(t *testing.T) {
 
 func TestQualityGate_NoRequiredFields(t *testing.T) {
 	art := &ArtifactInfo{Content: json.RawMessage(`{}`)}
-	passed, _ := runQualityGate(art, nil)
+	passed, _ := runStructureGate(art, nil)
 	if !passed {
 		t.Fatal("expected pass with no required fields")
 	}
 }
 
 func TestQualityGate_NilArtifact(t *testing.T) {
-	passed, _ := runQualityGate(nil, []string{"result"})
+	passed, _ := runStructureGate(nil, []string{"result"})
 	if passed {
 		t.Fatal("expected fail with nil artifact")
+	}
+}
+
+// ============================================================
+// Process gate tests
+// ============================================================
+
+func TestProcessGate_NoSummary(t *testing.T) {
+	r := runProcessGate(nil, []string{"skill.a", "skill.b"})
+	if r.RiskLevel != "medium" {
+		t.Errorf("risk = %s, want medium", r.RiskLevel)
+	}
+	if len(r.Deviation) == 0 || r.Deviation[0] != "missing_execution_summary" {
+		t.Errorf("deviation = %v, want [missing_execution_summary]", r.Deviation)
+	}
+}
+
+func TestProcessGate_FullCoverage(t *testing.T) {
+	summary := &ExecutionSummary{UsedSkills: []string{"s.a", "s.b", "s.c"}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c"})
+	if r.RiskLevel != "low" {
+		t.Errorf("risk = %s, want low", r.RiskLevel)
+	}
+}
+
+func TestProcessGate_LowCoverage(t *testing.T) {
+	summary := &ExecutionSummary{UsedSkills: []string{"s.a"}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f", "s.g"})
+	if r.RiskLevel != "high" {
+		t.Errorf("risk = %s, want high (1/7 = 0.14)", r.RiskLevel)
+	}
+}
+
+func TestProcessGate_PartialCoverage(t *testing.T) {
+	summary := &ExecutionSummary{UsedSkills: []string{"s.a", "s.b", "s.c"}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c", "s.d", "s.e", "s.f"})
+	if r.RiskLevel != "medium" {
+		t.Errorf("risk = %s, want medium (3/6 = 0.5)", r.RiskLevel)
+	}
+}
+
+// ============================================================
+// Hard rules tests
+// ============================================================
+
+func TestHardRules_MinWordCount(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"short text"}`)
+	violations := runHardRules(content, []HardRule{{ID: "min_word_count"}}, "node-article-write")
+	if len(violations) == 0 {
+		t.Fatal("expected min_word_count violation")
+	}
+}
+
+func TestHardRules_EmptyContent(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"This is a TODO placeholder that needs to be filled in later with actual content"}`)
+	violations := runHardRules(content, []HardRule{{ID: "empty_content"}}, "node-article-write")
+	if len(violations) == 0 {
+		t.Fatal("expected empty_content violation for placeholder")
+	}
+}
+
+func TestHardRules_Pass(t *testing.T) {
+	// Generate text > 500 chars
+	longText := strings.Repeat("这是一段正常的文章内容，用于测试质量门的硬规则检查。", 30)
+	content, _ := json.Marshal(map[string]string{"final_output": longText})
+	violations := runHardRules(content, []HardRule{
+		{ID: "min_word_count"},
+		{ID: "empty_content"},
+	}, "node-article-write")
+	if len(violations) != 0 {
+		t.Fatalf("expected pass, got violations: %v", violations)
+	}
+}
+
+func TestHardRules_NodeFilter(t *testing.T) {
+	content := json.RawMessage(`{"final_output":"short"}`)
+	violations := runHardRules(content, []HardRule{
+		{ID: "min_word_count", NodeFilter: "node-article-write"},
+	}, "node-deliver")
+	if len(violations) != 0 {
+		t.Fatalf("expected skip (node filter mismatch), got: %v", violations)
+	}
+}
+
+func TestHardRules_SectionMissing(t *testing.T) {
+	// Only 1 H2 heading, needs at least 3
+	text := "# Title\n\n## Only One Section\n\nSome content here.\n"
+	longText := text + strings.Repeat("More content to pass word count. ", 30)
+	content, _ := json.Marshal(map[string]string{"final_output": longText})
+	violations := runHardRules(content, []HardRule{{ID: "section_missing"}}, "node-article-write")
+	if len(violations) == 0 {
+		t.Fatal("expected section_missing violation")
+	}
+}
+
+func TestHardRules_HighRepetition(t *testing.T) {
+	// Same line repeated > 30% of total lines
+	repeated := strings.Repeat("这是重复的一行内容。\n", 20) + "不同的一行。\n不同的第二行。\n"
+	content, _ := json.Marshal(map[string]string{"final_output": repeated})
+	violations := runHardRules(content, []HardRule{{ID: "empty_content"}}, "node-article-write")
+	if len(violations) == 0 {
+		t.Fatal("expected empty_content violation for high repetition")
+	}
+}
+
+// ============================================================
+// FinishNode integration tests for node gate
+// ============================================================
+
+func setupFinishNodeGateTest(store *mockPluginStore, content json.RawMessage) {
+	setupTestRoom(store)
+	// Use node-article-write to hit nodeGatePolicies
+	store.nodes["node-article-write"] = &NodeInfo{
+		NodeTemplateID:       "node-article-write",
+		MainCellID:           "cell-1",
+		OutputRequiredFields: []string{"final_output"},
+	}
+	store.workflows["wf-1"] = []WorkflowStep{
+		{Position: 0, NodeTemplateID: "node-article-write", IsFinal: true},
+	}
+	store.instances["inst-1"] = &InstanceInfo{
+		InstanceID:       "inst-1",
+		RoomDefinitionID: "room-1",
+		TaskID:           "task-1",
+		WorkflowPath:     "wf-1",
+		CurrentNode:      "node-article-write",
+		RetryCount:       0,
+		Status:           "running",
+	}
+	store.tasks["task-1"] = &TaskInfo{
+		TaskID:                  "task-1",
+		Status:                  "in_progress",
+		MatchedRoomDefinitionID: "room-1",
+		InputPayload:            json.RawMessage(`{}`),
+	}
+	store.seats["seat-1"] = &SeatInfo{
+		SeatID: "seat-1", InstanceID: "inst-1", Status: "occupied",
+	}
+	store.artifacts["inst-1:node-article-write"] = &ArtifactInfo{
+		ArtifactID: "art-1", InstanceID: "inst-1", NodeID: "node-article-write",
+		ArtifactRevision: 1, Content: content,
+	}
+	store.rooms["room-1"].InstancePolicy = json.RawMessage(`{"human_review_required":true}`)
+}
+
+func TestFinishNode_GatePolicy_HardRuleFail(t *testing.T) {
+	store := newMockPluginStore()
+	// Short content → min_word_count fail
+	setupFinishNodeGateTest(store, json.RawMessage(`{"final_output":"too short"}`))
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID: "inst-1", FinishRequestID: "fin-gate-1",
+		ExecutionSummary: &ExecutionSummary{ExecutionMode: "official_skill", UsedSkills: []string{"sk-1"}},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "retry" {
+		t.Fatalf("expected retry from hard rule fail, got %s", resp.Result)
+	}
+	if resp.QualityGate == nil {
+		t.Fatal("expected quality_gate in response")
+	}
+	if resp.QualityGate.HardRulePassed {
+		t.Fatal("expected hard_rule_passed = false")
+	}
+	if len(resp.QualityGate.HardRuleViolations) == 0 {
+		t.Fatal("expected hard rule violations")
+	}
+}
+
+func TestFinishNode_GatePolicy_PassWithProcessGate(t *testing.T) {
+	store := newMockPluginStore()
+	// Each section has unique content to avoid repetition detection
+	s1 := "在当今快速发展的科技领域中，人工智能正在重塑每一个行业的运作方式。从自动化流程到智能决策支持，AI的应用范围不断扩大。"
+	s2 := "数据驱动的方法论为企业提供了前所未有的洞察力。通过分析海量数据集，组织能够发现隐藏的模式并做出更明智的战略选择。"
+	s3 := "未来的技术发展将更加注重可持续性和社会责任。创新不仅需要技术突破，还需要考虑其对社会和环境的长期影响。"
+	article := "# Title\n\n## Section One\n\n" + strings.Repeat(s1, 5) + "\n\n## Section Two\n\n" + strings.Repeat(s2, 5) + "\n\n## Section Three\n\n" + strings.Repeat(s3, 5)
+	content, _ := json.Marshal(map[string]interface{}{
+		"final_output": article,
+	})
+	setupFinishNodeGateTest(store, content)
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID: "inst-1", FinishRequestID: "fin-gate-2",
+		ExecutionSummary: &ExecutionSummary{
+			ExecutionMode: "official_skill",
+			UsedSkills:    []string{"sk-1"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "pending_review" {
+		t.Fatalf("expected pending_review, got %s; reasons=%v qg=%+v", resp.Result, resp.FailureReasons, resp.QualityGate)
+	}
+	if resp.ProcessGate == nil {
+		t.Fatal("expected process_gate in response")
+	}
+	if resp.ProcessGate.RiskLevel != "low" {
+		t.Errorf("process risk = %s, want low (full coverage)", resp.ProcessGate.RiskLevel)
+	}
+	if resp.QualityGate == nil {
+		t.Fatal("expected quality_gate in response")
+	}
+	if !resp.QualityGate.HardRulePassed {
+		t.Fatalf("expected hard_rule_passed = true, violations: %v", resp.QualityGate.HardRuleViolations)
+	}
+}
+
+// ============================================================
+// Assessment track tests
+// ============================================================
+
+func TestAssessmentTrack_Shadow_WouldPass(t *testing.T) {
+	longArticle := "# Great Article\n\n"
+	sections := []string{
+		"## Introduction\n\nAI governance is critical for production systems.\n\n",
+		"## Problem Statement\n\nWithout governance, agent outputs are untraceable.\n\n",
+		"## Solution Architecture\n\nMatrix provides three-layer node gate mechanism.\n\n",
+		"## Implementation Details\n\nThe structure gate validates required fields.\n\n",
+		"## Conclusion\n\nGovernance enables trust in AI agent systems.\n\n",
+	}
+	for _, s := range sections {
+		longArticle += s + strings.Repeat("Additional content for this section. ", 20) + "\n\n"
+	}
+	content, _ := json.Marshal(map[string]string{"final_output": longArticle})
+
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "low")
+	if r.Decision != "would_pass" {
+		t.Errorf("decision = %s, want would_pass (score=%d threshold=%d)", r.Decision, r.Score, r.Threshold)
+	}
+	if r.Score == 0 {
+		t.Error("score should be > 0")
+	}
+	if len(r.Dimensions) == 0 {
+		t.Error("dimensions should be populated")
+	}
+}
+
+func TestAssessmentTrack_Shadow_WouldBlock(t *testing.T) {
+	// Very short, single section content
+	content, _ := json.Marshal(map[string]string{"final_output": "# Title\n\n## One Section\n\nShort."})
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "high") // high risk → threshold +10
+	if r.Decision != "would_block" {
+		t.Errorf("decision = %s, want would_block (score=%d threshold=%d)", r.Decision, r.Score, r.Threshold)
+	}
+	if r.RiskAdjustment != 10 {
+		t.Errorf("risk_adjustment = %d, want 10 (high risk)", r.RiskAdjustment)
+	}
+}
+
+func TestAssessmentTrack_Skip(t *testing.T) {
+	policy := &QualityPolicy{AssessmentMode: "skip"}
+	r := runAssessmentTrack(json.RawMessage(`{}`), policy, "low")
+	if r.Decision != "skipped" {
+		t.Errorf("decision = %s, want skipped", r.Decision)
+	}
+}
+
+func TestFinishNode_GatePolicy_AssessmentShadow(t *testing.T) {
+	store := newMockPluginStore()
+	// Build a valid article that passes hard rules
+	s1 := "在当今快速发展的科技领域中，AI正在重塑行业运作方式。从自动化到智能决策，应用不断扩大。"
+	s2 := "数据驱动方法论为企业提供了洞察力。通过分析海量数据，组织能发现隐藏模式做出明智选择。"
+	s3 := "未来技术发展将更注重可持续性和社会责任。创新需要技术突破也要考虑对社会环境的影响。"
+	article := "# Title\n\n## Section One\n\n" + strings.Repeat(s1, 5) + "\n\n## Section Two\n\n" + strings.Repeat(s2, 5) + "\n\n## Section Three\n\n" + strings.Repeat(s3, 5)
+	content, _ := json.Marshal(map[string]interface{}{
+		"final_output": article,
+	})
+	setupFinishNodeGateTest(store, content)
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID: "inst-1", FinishRequestID: "fin-assess-1",
+		ExecutionSummary: &ExecutionSummary{
+			ExecutionMode: "official_skill",
+			UsedSkills:    []string{"sk-1"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "pending_review" {
+		t.Fatalf("expected pending_review, got %s; reasons=%v", resp.Result, resp.FailureReasons)
+	}
+	// Assessment track should be populated in shadow mode
+	if resp.QualityGate == nil {
+		t.Fatal("expected quality_gate")
+	}
+	if resp.QualityGate.Score == 0 {
+		t.Error("expected non-zero quality score")
+	}
+	if resp.QualityGate.Decision == "" {
+		t.Error("expected decision (would_pass or would_block)")
+	}
+	if len(resp.QualityGate.Dimensions) == 0 {
+		t.Error("expected dimensions to be populated")
+	}
+	t.Logf("shadow assessment: score=%d threshold=%d decision=%s dims=%v",
+		resp.QualityGate.Score, resp.QualityGate.Threshold, resp.QualityGate.Decision, resp.QualityGate.Dimensions)
+}
+
+func TestAssessmentTrack_ServiceUnavailable(t *testing.T) {
+	// External service configured but unreachable → report error, don't fake score
+	old := qualityGateServiceURL
+	qualityGateServiceURL = "http://localhost:1"
+	defer func() { qualityGateServiceURL = old }()
+
+	content, _ := json.Marshal(map[string]string{"final_output": "any content"})
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "low")
+
+	if r.Decision != "skipped" {
+		t.Errorf("decision = %q, want skipped (service unavailable → skip, not fake)", r.Decision)
+	}
+	if r.SkipReason != "service_unavailable" {
+		t.Errorf("skip_reason = %q, want service_unavailable", r.SkipReason)
+	}
+	if r.Score != 0 {
+		t.Errorf("score = %d, want 0 (no faking scores when service is down)", r.Score)
+	}
+	t.Logf("service_unavailable: decision=%s skip_reason=%s feedback=%s", r.Decision, r.SkipReason, r.Feedback)
+}
+
+func TestAssessmentTrack_NoExternalService(t *testing.T) {
+	// No QUALITY_GATE_URL → built-in scorer (normal path, not degradation)
+	old := qualityGateServiceURL
+	qualityGateServiceURL = ""
+	defer func() { qualityGateServiceURL = old }()
+
+	longArticle := "# Great Article\n\n"
+	for i := 0; i < 5; i++ {
+		longArticle += fmt.Sprintf("## Section %d\n\nContent here. ", i+1)
+		longArticle += strings.Repeat("Additional text. ", 15) + "\n\n"
+	}
+	content, _ := json.Marshal(map[string]string{"final_output": longArticle})
+
+	policy := nodeGatePolicies["node-article-write"]
+	r := runAssessmentTrack(content, policy, "low")
+
+	if r.Decision == "skipped" {
+		t.Fatal("expected built-in score, not skip")
+	}
+	if r.Score == 0 {
+		t.Error("expected non-zero score from built-in scorer")
+	}
+	if r.SkipReason != "" {
+		t.Errorf("skip_reason = %q, want empty (built-in is normal path)", r.SkipReason)
+	}
+}
+
+func TestFinishNode_GatePolicy_MissingExecutionSummary(t *testing.T) {
+	store := newMockPluginStore()
+	s1 := "在当今快速发展的科技领域中，AI正在重塑行业。"
+	article := "# Title\n\n## One\n\n" + strings.Repeat(s1, 20) + "\n\n## Two\n\n" + strings.Repeat(s1, 20) + "\n\n## Three\n\n" + strings.Repeat(s1, 20)
+	content, _ := json.Marshal(map[string]string{"final_output": article})
+	setupFinishNodeGateTest(store, content)
+	svc := NewPluginService(store)
+
+	// No ExecutionSummary on a policy node → should fail
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID: "inst-1", FinishRequestID: "fin-no-summary",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "retry" {
+		t.Fatalf("expected retry for missing execution_summary, got %s", resp.Result)
+	}
+	found := false
+	for _, r := range resp.FailureReasons {
+		if strings.Contains(r, "execution_summary required") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("expected 'execution_summary required' in reasons, got %v", resp.FailureReasons)
+	}
+}
+
+func TestProcessGate_EmptyUsedSkills(t *testing.T) {
+	summary := &ExecutionSummary{UsedSkills: []string{}}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c"})
+	if r.RiskLevel != "high" {
+		t.Errorf("risk = %s, want high (empty used_skills = zero coverage)", r.RiskLevel)
+	}
+}
+
+func TestProcessGate_WithDeviations(t *testing.T) {
+	summary := &ExecutionSummary{
+		UsedSkills: []string{"s.a", "s.b", "s.c"},
+		Deviations: []string{"skipped: s.d"},
+	}
+	r := runProcessGate(summary, []string{"s.a", "s.b", "s.c"})
+	if r.RiskLevel != "low" {
+		t.Errorf("risk = %s, want low", r.RiskLevel)
+	}
+	found := false
+	for _, d := range r.Deviation {
+		if d == "skipped: s.d" { found = true }
+	}
+	if !found {
+		t.Errorf("deviation should include declared deviation, got %v", r.Deviation)
 	}
 }

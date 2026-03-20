@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sort"
 	"testing"
 	"time"
 )
@@ -229,6 +230,8 @@ func (m *mockReviewStore) ListCompletedInstances(_ context.Context, taskID strin
 			result = append(result, *inst)
 		}
 	}
+	// Sort by revision ASC to match real DB query behavior
+	sort.Slice(result, func(i, j int) bool { return result[i].Revision < result[j].Revision })
 	return result, nil
 }
 

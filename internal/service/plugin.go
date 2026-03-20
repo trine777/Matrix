@@ -9,9 +9,18 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"time"
 
 	"github.com/windborneos/matrix/internal/engine"
 )
+
+func init() {
+	qualityGateServiceURL = os.Getenv("QUALITY_GATE_URL")
+}
 
 // Domain errors specific to Plugin API.
 var (
@@ -117,6 +126,7 @@ type InstanceInfo struct {
 	RetryCount       int
 	Status           string
 	Resumable        bool
+	GateStatus       json.RawMessage
 }
 
 type SeatInfo struct {
@@ -243,7 +253,8 @@ type FinishNodePersist struct {
 	FailureReasons []string
 
 	// common
-	GateResult json.RawMessage
+	CurrentNode string          // node that just finished (for per-node gate_status keying)
+	GateResult  json.RawMessage
 }
 
 type ResumeParams struct {
@@ -325,22 +336,34 @@ type SubmitArtifactResp struct {
 	RoomDefinitionID string `json:"room_definition_id"`
 }
 
+type ExecutionSummary struct {
+	ExecutionMode    string   `json:"execution_mode"`              // official_skill | external_agent | human | mixed
+	UsedSkills       []string `json:"used_skills"`
+	UsedTools        []string `json:"used_tools,omitempty"`
+	UpstreamConsumed []string `json:"upstream_consumed,omitempty"`
+	Deviations       []string `json:"deviations,omitempty"`
+	Rationale        string   `json:"rationale,omitempty"`
+}
+
 type FinishNodeReq struct {
-	InstanceID      string `json:"instance_id"`
-	FinishRequestID string `json:"finish_request_id"`
+	InstanceID       string            `json:"instance_id"`
+	FinishRequestID  string            `json:"finish_request_id"`
+	ExecutionSummary *ExecutionSummary  `json:"execution_summary,omitempty"`
 }
 
 type FinishNodeResp struct {
-	Result           string          `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
-	InstanceID       string          `json:"instance_id"`
-	TaskID           string          `json:"task_id"`
-	RoomDefinitionID string          `json:"room_definition_id"`
-	NextContract     *TaskContract   `json:"next_contract,omitempty"`
-	RetryCount       int             `json:"retry_count,omitempty"`
-	MaxRetries       int             `json:"max_retries,omitempty"`
-	FailureReasons   []string        `json:"failure_reasons,omitempty"`
-	ReviewInfo       json.RawMessage `json:"review_info,omitempty"`
-	BlockedReason    string          `json:"blocked_reason,omitempty"`
+	Result           string              `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
+	InstanceID       string              `json:"instance_id"`
+	TaskID           string              `json:"task_id"`
+	RoomDefinitionID string              `json:"room_definition_id"`
+	NextContract     *TaskContract       `json:"next_contract,omitempty"`
+	RetryCount       int                 `json:"retry_count,omitempty"`
+	MaxRetries       int                 `json:"max_retries,omitempty"`
+	FailureReasons   []string            `json:"failure_reasons,omitempty"`
+	ReviewInfo       json.RawMessage     `json:"review_info,omitempty"`
+	BlockedReason    string              `json:"blocked_reason,omitempty"`
+	ProcessGate      *ProcessGateResult  `json:"process_gate,omitempty"`
+	QualityGate      *QualityGateResult  `json:"quality_gate,omitempty"`
 }
 
 type HeartbeatReq struct {
@@ -386,14 +409,15 @@ type ForceReleaseSeatResp struct {
 
 // TaskContract is the runtime contract given to an agent for a node.
 type TaskContract struct {
-	TaskID           string              `json:"task_id"`
-	InstanceID       string              `json:"instance_id"`
-	RoomDefinitionID string              `json:"room_definition_id"`
-	CurrentNode      TaskContractNode    `json:"current_node"`
-	Cell             TaskContractCell    `json:"cell"`
-	Input            TaskContractInput   `json:"input"`
-	Constraints      TaskContractConstr  `json:"constraints"`
-	Runtime          TaskContractRuntime `json:"runtime"`
+	TaskID               string              `json:"task_id"`
+	InstanceID           string              `json:"instance_id"`
+	RoomDefinitionID     string              `json:"room_definition_id"`
+	CurrentNode          TaskContractNode    `json:"current_node"`
+	Cell                 TaskContractCell    `json:"cell"`
+	Input                TaskContractInput   `json:"input"`
+	Constraints          TaskContractConstr  `json:"constraints"`
+	Runtime              TaskContractRuntime `json:"runtime"`
+	PreviousQualityGate  *QualityGateResult  `json:"previous_quality_gate,omitempty"`
 }
 
 type TaskContractNode struct {
@@ -522,8 +546,8 @@ func parseInstancePolicy(raw json.RawMessage) bool {
 	return ip.HumanReviewRequired
 }
 
-// runQualityGate performs structural validation (field_check on output_required_fields).
-func runQualityGate(artifact *ArtifactInfo, requiredFields []string) (passed bool, reasons []string) {
+// runStructureGate performs structural validation (field_check on output_required_fields).
+func runStructureGate(artifact *ArtifactInfo, requiredFields []string) (passed bool, reasons []string) {
 	if artifact == nil {
 		return false, []string{"no artifact submitted"}
 	}
@@ -543,6 +567,515 @@ func runQualityGate(artifact *ArtifactInfo, requiredFields []string) (passed boo
 	}
 
 	return len(reasons) == 0, reasons
+}
+
+// --- Node Gate: types + policy + process gate + hard rules ---
+
+type ProcessGateResult struct {
+	Violation []string `json:"violation,omitempty"`
+	Deviation []string `json:"deviation,omitempty"`
+	RiskLevel string   `json:"risk_level"`
+}
+
+type QualityGateResult struct {
+	HardRuleViolations []string       `json:"hard_rule_violations,omitempty"`
+	HardRulePassed     bool           `json:"hard_rule_passed"`
+	Score              int            `json:"score,omitempty"`
+	Threshold          int            `json:"threshold,omitempty"`
+	RiskAdjustment     int            `json:"risk_adjustment,omitempty"`
+	Decision           string         `json:"decision,omitempty"`
+	Dimensions         map[string]int `json:"dimensions,omitempty"`
+	Feedback           string         `json:"feedback,omitempty"`
+	SkipReason         string         `json:"skip_reason,omitempty"`
+}
+
+type HardRule struct {
+	ID         string
+	NodeFilter string // empty = all nodes
+}
+
+type QualityDimension struct {
+	ID     string
+	Weight float64
+}
+
+type QualityPolicy struct {
+	ForbiddenTools  []string
+	BoundSkills     []string
+	HardRules       []HardRule
+	AssessmentMode  string              // shadow | enforced | skip
+	Threshold       int
+	Dimensions      []QualityDimension
+	RiskAdjustments map[string]int      // risk_level → threshold delta
+}
+
+var nodeGatePolicies = map[string]*QualityPolicy{
+	"node-article-write": {
+		HardRules: []HardRule{
+			{ID: "min_word_count", NodeFilter: "node-article-write"},
+			{ID: "empty_content"},
+			{ID: "section_missing", NodeFilter: "node-article-write"},
+		},
+		AssessmentMode: "shadow",
+		Threshold:      70,
+		Dimensions: []QualityDimension{
+			{ID: "content_completeness", Weight: 0.3},
+			{ID: "keyword_relevance", Weight: 0.2},
+			{ID: "readability", Weight: 0.2},
+			{ID: "originality", Weight: 0.2},
+			{ID: "upstream_consistency", Weight: 0.1},
+		},
+		RiskAdjustments: map[string]int{
+			"low":    0,
+			"medium": 5,
+			"high":   10,
+		},
+	},
+}
+
+func getNodeGatePolicy(nodeID string) *QualityPolicy {
+	if p, ok := nodeGatePolicies[nodeID]; ok {
+		return p
+	}
+	// Phase 1: only node-article-write has full three-gate policy.
+	// Other nodes return nil → only structure gate runs.
+	return nil
+}
+
+func runProcessGate(summary *ExecutionSummary, skillRefs []string) ProcessGateResult {
+	result := ProcessGateResult{RiskLevel: "medium"}
+
+	if summary == nil {
+		result.Deviation = append(result.Deviation, "missing_execution_summary")
+		return result
+	}
+
+	// Skill coverage from execution_summary.used_skills
+	if len(skillRefs) > 0 {
+		if len(summary.UsedSkills) == 0 {
+			result.RiskLevel = "high"
+			result.Deviation = append(result.Deviation, "low_skill_coverage")
+			return result
+		}
+		executed := make(map[string]bool)
+		for _, s := range summary.UsedSkills {
+			executed[s] = true
+		}
+		covered := 0
+		for _, ref := range skillRefs {
+			if executed[ref] {
+				covered++
+			}
+		}
+		coverage := float64(covered) / float64(len(skillRefs))
+		if coverage >= 0.8 {
+			result.RiskLevel = "low"
+		} else if coverage > 0.15 {
+			result.RiskLevel = "medium"
+			result.Deviation = append(result.Deviation, "low_skill_coverage")
+		} else {
+			result.RiskLevel = "high"
+			result.Deviation = append(result.Deviation, "low_skill_coverage")
+		}
+	}
+
+	// Record declared deviations from summary
+	result.Deviation = append(result.Deviation, summary.Deviations...)
+
+	return result
+}
+
+func runHardRules(artifactContent json.RawMessage, rules []HardRule, nodeID string) []string {
+	var violations []string
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) != nil {
+		return nil
+	}
+
+	for _, rule := range rules {
+		if rule.NodeFilter != "" && rule.NodeFilter != nodeID {
+			continue
+		}
+		switch rule.ID {
+		case "min_word_count":
+			text := extractTextFromContent(content)
+			if len([]rune(text)) < 500 {
+				violations = append(violations, "min_word_count: 正文字数不足 500")
+			}
+		case "empty_content":
+			text := extractTextFromContent(content)
+			if isEmptyContent(text) {
+				violations = append(violations, "empty_content: 检测到空洞内容（占位符/过短/高重复率）")
+			}
+		case "section_missing":
+			text := extractTextFromContent(content)
+			if isMissingSections(text) {
+				violations = append(violations, "section_missing: 缺少关键章节（需至少 3 个 H2 标题）")
+			}
+		}
+	}
+	return violations
+}
+
+func extractTextFromContent(content map[string]json.RawMessage) string {
+	for _, key := range []string{"final_output", "article_draft"} {
+		if raw, ok := content[key]; ok {
+			var text string
+			if json.Unmarshal(raw, &text) == nil && text != "" {
+				return text
+			}
+		}
+	}
+	var parts []string
+	for k, raw := range content {
+		if k == "_process" {
+			continue
+		}
+		var s string
+		if json.Unmarshal(raw, &s) == nil && s != "" {
+			parts = append(parts, s)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+func isEmptyContent(text string) bool {
+	runes := []rune(text)
+	if len(runes) < 100 {
+		return true
+	}
+	// Placeholder detection
+	placeholders := []string{"TODO", "TBD", "placeholder", "lorem ipsum", "[待补充]", "[占位]"}
+	lower := strings.ToLower(text)
+	for _, p := range placeholders {
+		if strings.Contains(lower, strings.ToLower(p)) {
+			return true
+		}
+	}
+	// Empty title detection (title line is empty or missing)
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 {
+		firstNonEmpty := ""
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" && !strings.HasPrefix(trimmed, "---") {
+				firstNonEmpty = trimmed
+				break
+			}
+		}
+		if firstNonEmpty == "#" || firstNonEmpty == "# " {
+			return true
+		}
+	}
+	// High repetition detection (> 30% of lines are duplicates)
+	if len(lines) >= 10 {
+		seen := make(map[string]int)
+		total := 0
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" {
+				continue
+			}
+			seen[trimmed]++
+			total++
+		}
+		if total > 0 {
+			maxRepeat := 0
+			for _, count := range seen {
+				if count > maxRepeat {
+					maxRepeat = count
+				}
+			}
+			if float64(maxRepeat)/float64(total) > 0.3 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isMissingSections(text string) bool {
+	// Check for at least 3 H2 headings (## )
+	h2Count := 0
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "## ") && !strings.HasPrefix(trimmed, "### ") {
+			h2Count++
+		}
+	}
+	return h2Count < 3
+}
+
+// --- Assessment track (Phase 1b: external service + built-in fallback, shadow mode) ---
+
+type assessmentResult struct {
+	Score          int
+	Threshold      int
+	RiskAdjustment int
+	Decision       string // would_pass | would_block | skipped
+	Dimensions     map[string]int
+	Feedback       string
+	SkipReason     string // policy_disabled | service_unavailable | ""
+}
+
+// qualityGateServiceURL is the HTTP endpoint for the quality-gate scorer.
+// Set via QUALITY_GATE_URL env var. Empty = use built-in fallback.
+var qualityGateServiceURL string
+
+var qualityGateHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+func callQualityGateService(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) (assessmentResult, error) {
+	text := ""
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) == nil {
+		text = extractTextFromContent(content)
+	}
+
+	type dimReq struct {
+		ID     string  `json:"id"`
+		Weight float64 `json:"weight"`
+	}
+	dims := make([]dimReq, len(policy.Dimensions))
+	for i, d := range policy.Dimensions {
+		dims[i] = dimReq{ID: d.ID, Weight: d.Weight}
+	}
+
+	reqBody, _ := json.Marshal(map[string]interface{}{
+		"content":    text,
+		"dimensions": dims,
+	})
+
+	resp, err := qualityGateHTTPClient.Post(qualityGateServiceURL+"/evaluate", "application/json", strings.NewReader(string(reqBody)))
+	if err != nil {
+		return assessmentResult{}, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != 200 {
+		return assessmentResult{}, fmt.Errorf("quality-gate service returned %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return assessmentResult{}, err
+	}
+
+	var svcResp struct {
+		Score          int            `json:"score"`
+		DimensionScores map[string]int `json:"dimension_scores"`
+		Feedback       string         `json:"feedback"`
+	}
+	if err := json.Unmarshal(body, &svcResp); err != nil {
+		return assessmentResult{}, err
+	}
+
+	adjustment := 0
+	if v, ok := policy.RiskAdjustments[riskLevel]; ok {
+		adjustment = v
+	}
+	adjustedThreshold := policy.Threshold + adjustment
+
+	decision := "would_pass"
+	if svcResp.Score < adjustedThreshold {
+		decision = "would_block"
+	}
+
+	return assessmentResult{
+		Score:          svcResp.Score,
+		Threshold:      adjustedThreshold,
+		RiskAdjustment: adjustment,
+		Decision:       decision,
+		Dimensions:     svcResp.DimensionScores,
+		Feedback:       svcResp.Feedback,
+	}, nil
+}
+
+func runAssessmentTrack(artifactContent json.RawMessage, policy *QualityPolicy, riskLevel string) assessmentResult {
+	if policy.AssessmentMode == "skip" {
+		return assessmentResult{Decision: "skipped", SkipReason: "policy_disabled"}
+	}
+
+	// External quality-gate service.
+	if qualityGateServiceURL != "" {
+		result, err := callQualityGateService(artifactContent, policy, riskLevel)
+		if err == nil {
+			return result
+		}
+		// External service configured but unavailable → report error, don't fake it.
+		return assessmentResult{
+			Decision:   "skipped",
+			SkipReason: "service_unavailable",
+			Feedback:   "external quality-gate service unavailable: " + err.Error(),
+		}
+	}
+
+	// No external service configured → use built-in rule-based scorer.
+	text := ""
+	var content map[string]json.RawMessage
+	if json.Unmarshal(artifactContent, &content) == nil {
+		text = extractTextFromContent(content)
+	}
+
+	dimensions := make(map[string]int)
+	var totalScore float64
+	var totalWeight float64
+	var feedbackParts []string
+
+	for _, dim := range policy.Dimensions {
+		score := scoreDimension(dim.ID, text)
+		dimensions[dim.ID] = score
+		totalScore += float64(score) * dim.Weight
+		totalWeight += dim.Weight
+		if score < 60 {
+			feedbackParts = append(feedbackParts, fmt.Sprintf("%s: %d/100", dim.ID, score))
+		}
+	}
+
+	finalScore := 0
+	if totalWeight > 0 {
+		finalScore = int(totalScore / totalWeight)
+	}
+
+	adjustment := 0
+	if v, ok := policy.RiskAdjustments[riskLevel]; ok {
+		adjustment = v
+	}
+	adjustedThreshold := policy.Threshold + adjustment
+
+	decision := "would_pass"
+	if finalScore < adjustedThreshold {
+		decision = "would_block"
+	}
+
+	feedback := "All dimensions meet threshold."
+	if len(feedbackParts) > 0 {
+		feedback = "Low scores: " + strings.Join(feedbackParts, "; ")
+	}
+
+	return assessmentResult{
+		Score:          finalScore,
+		Threshold:      adjustedThreshold,
+		RiskAdjustment: adjustment,
+		Decision:       decision,
+		Dimensions:     dimensions,
+		Feedback:       feedback,
+	}
+}
+
+func scoreDimension(dimID, text string) int {
+	runes := []rune(text)
+	lines := strings.Split(text, "\n")
+	h2Count := 0
+	for _, l := range lines {
+		trimmed := strings.TrimSpace(l)
+		if strings.HasPrefix(trimmed, "## ") && !strings.HasPrefix(trimmed, "### ") {
+			h2Count++
+		}
+	}
+
+	switch dimID {
+	case "content_completeness":
+		score := 50
+		if h2Count >= 5 {
+			score += 20
+		} else if h2Count >= 3 {
+			score += 10
+		} else {
+			score -= 20
+		}
+		if len(runes) >= 3000 {
+			score += 20
+		} else if len(runes) >= 1500 {
+			score += 10
+		} else if len(runes) < 500 {
+			score -= 30
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "keyword_relevance":
+		score := 60
+		if strings.Contains(text, "# ") {
+			score += 10
+		}
+		if h2Count >= 3 {
+			score += 10
+		}
+		if len(runes) < 1000 {
+			score -= 20
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "readability":
+		nonEmpty := 0
+		totalLen := 0
+		for _, l := range lines {
+			if strings.TrimSpace(l) != "" {
+				nonEmpty++
+				totalLen += len([]rune(l))
+			}
+		}
+		avgLen := 0
+		if nonEmpty > 0 {
+			avgLen = totalLen / nonEmpty
+		}
+		score := 70
+		if avgLen > 200 {
+			score -= 15
+		} else if avgLen < 80 {
+			score += 10
+		}
+		if strings.Contains(text, "- ") || strings.Contains(text, "* ") {
+			score += 5
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "originality":
+		score := 75
+		lower := strings.ToLower(text)
+		templates := []string{"in this article", "本文将从以下", "let's dive in", "in conclusion"}
+		for _, t := range templates {
+			if strings.Contains(lower, t) {
+				score -= 5
+			}
+		}
+		if strings.Contains(text, "> ") {
+			score += 5
+		}
+		if strings.Contains(text, "**") {
+			score += 5
+		}
+		if score < 0 {
+			return 0
+		}
+		if score > 100 {
+			return 100
+		}
+		return score
+
+	case "upstream_consistency":
+		return 70 // neutral without upstream data
+
+	default:
+		return 50
+	}
 }
 
 // --- 1. request-plugin ---
@@ -731,7 +1264,7 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 
 	// Generate TaskContract for first node.
 	contract, err := s.buildContract(ctx, result.InstanceID, req.TaskID, req.RoomDefinitionID,
-		firstNode, selectedPath, steps, 0, task.InputPayload)
+		firstNode, selectedPath, steps, 0, task.InputPayload, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build contract: %w", err)
 	}
@@ -782,7 +1315,7 @@ func (s *PluginService) GetContract(ctx context.Context, instanceID string) (*Ta
 	}
 
 	return s.buildContract(ctx, instanceID, inst.TaskID, inst.RoomDefinitionID,
-		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload)
+		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload, inst.GateStatus)
 }
 
 // --- 4. submit-artifact ---
@@ -946,7 +1479,61 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	if err != nil {
 		return nil, err
 	}
-	gatePassed, gateReasons := runQualityGate(artifact, node.OutputRequiredFields)
+	gatePassed, gateReasons := runStructureGate(artifact, node.OutputRequiredFields)
+
+	// Node Gate: process gate + hard rules (Phase 1a)
+	var processGateResult *ProcessGateResult
+	var qualityGateResult *QualityGateResult
+	policy := getNodeGatePolicy(inst.CurrentNode)
+
+	if policy != nil && gatePassed {
+		// Execution summary is required for nodes with gate policy.
+		if req.ExecutionSummary == nil {
+			gatePassed = false
+			gateReasons = append(gateReasons, "execution_summary required for this node")
+			processGateResult = &ProcessGateResult{
+				RiskLevel: "high",
+				Deviation: []string{"missing_execution_summary"},
+			}
+		} else {
+			pgr := runProcessGate(req.ExecutionSummary, cell.SkillRefs)
+			processGateResult = &pgr
+			if len(pgr.Violation) > 0 {
+				gatePassed = false
+				gateReasons = append(gateReasons, pgr.Violation...)
+			}
+		}
+	}
+
+	if policy != nil && gatePassed {
+		// Hard rules (enforced)
+		hardViolations := runHardRules(artifact.Content, policy.HardRules, inst.CurrentNode)
+		if len(hardViolations) > 0 {
+			gatePassed = false
+			gateReasons = append(gateReasons, hardViolations...)
+			qualityGateResult = &QualityGateResult{
+				HardRuleViolations: hardViolations,
+				HardRulePassed:     false,
+			}
+		} else {
+			// Assessment track (shadow): score content quality, record but don't block.
+			riskLevel := "medium"
+			if processGateResult != nil {
+				riskLevel = processGateResult.RiskLevel
+			}
+			assessment := runAssessmentTrack(artifact.Content, policy, riskLevel)
+			qualityGateResult = &QualityGateResult{
+				HardRulePassed: true,
+				Score:          assessment.Score,
+				Threshold:      assessment.Threshold,
+				RiskAdjustment: assessment.RiskAdjustment,
+				Decision:       assessment.Decision,
+				Dimensions:     assessment.Dimensions,
+				Feedback:       assessment.Feedback,
+				SkipReason:     assessment.SkipReason,
+			}
+		}
+	}
 
 	// Resolve workflow steps for is_final check.
 	steps, err := s.store.GetWorkflowSteps(ctx, inst.WorkflowPath)
@@ -982,8 +1569,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
 	var resp *FinishNodeResp
 	gateResultJSON, _ := json.Marshal(map[string]any{
-		"passed":  gatePassed,
-		"reasons": gateReasons,
+		"passed":            gatePassed,
+		"reasons":           gateReasons,
+		"process_gate":      processGateResult,
+		"quality_gate":      qualityGateResult,
+		"execution_summary": req.ExecutionSummary,
 	})
 
 	if gatePassed && !currentStep.IsFinal {
@@ -996,13 +1586,14 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			SeatID:         seatID,
 			NextNode:       nextStep.NodeTemplateID,
 			CompletedNodes: completedNodes,
+			CurrentNode:    inst.CurrentNode,
 			GateResult:     gateResultJSON,
 		}); err != nil {
 			return nil, err
 		}
 
 		contract, err := s.buildContract(ctx, req.InstanceID, inst.TaskID, inst.RoomDefinitionID,
-			nextStep.NodeTemplateID, inst.WorkflowPath, steps, 0, task.InputPayload)
+			nextStep.NodeTemplateID, inst.WorkflowPath, steps, 0, task.InputPayload, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -1033,6 +1624,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			SeatID:              seatID,
 			HumanReviewRequired: humanReview,
 			ReviewRecordID:      reviewRecordID,
+			CurrentNode:         inst.CurrentNode,
 			GateResult:          gateResultJSON,
 		}); err != nil {
 			return nil, err
@@ -1069,7 +1661,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				SeatID:         seatID,
 				RetryCount:     newRetryCount,
 				FailureReasons: gateReasons,
-				GateResult:     gateResultJSON,
+				CurrentNode:    inst.CurrentNode,
+			GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -1093,7 +1686,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				RetryCount:     newRetryCount,
 				FailureReasons: gateReasons,
 				BlockedReason:  cfResult.Reason,
-				GateResult:     gateResultJSON,
+				CurrentNode:    inst.CurrentNode,
+			GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -1116,7 +1710,8 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				TaskID:         inst.TaskID,
 				SeatID:         seatID,
 				FailureReasons: append(gateReasons, cfResult.Reason),
-				GateResult:     gateResultJSON,
+				CurrentNode:    inst.CurrentNode,
+			GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -1137,6 +1732,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			TaskID:         inst.TaskID,
 			SeatID:         seatID,
 			FailureReasons: gateReasons,
+			CurrentNode:    inst.CurrentNode,
 			GateResult:     gateResultJSON,
 		}); err != nil {
 			return nil, err
@@ -1149,6 +1745,12 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			RoomDefinitionID: inst.RoomDefinitionID,
 			FailureReasons:   gateReasons,
 		}
+	}
+
+	// Attach gate results to response.
+	if resp != nil {
+		resp.ProcessGate = processGateResult
+		resp.QualityGate = qualityGateResult
 	}
 
 	// Record idempotency.
@@ -1300,7 +1902,7 @@ func (s *PluginService) ResumeInstance(ctx context.Context, req ResumeInstanceRe
 	}
 
 	contract, err := s.buildContract(ctx, req.InstanceID, inst.TaskID, inst.RoomDefinitionID,
-		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload)
+		inst.CurrentNode, inst.WorkflowPath, steps, inst.RetryCount, task.InputPayload, inst.GateStatus)
 	if err != nil {
 		return nil, err
 	}
@@ -1390,6 +1992,7 @@ func (s *PluginService) buildContract(
 	ctx context.Context,
 	instanceID, taskID, roomDefID, currentNodeID, workflowPath string,
 	steps []WorkflowStep, retryCount int, taskInput json.RawMessage,
+	gateStatus json.RawMessage,
 ) (*TaskContract, error) {
 	// Find current step.
 	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
@@ -1462,6 +2065,23 @@ func (s *PluginService) buildContract(
 		}
 	}
 
+	// Inject previous quality gate feedback for retry.
+	// gate_status is map[node_id] → gate_result. Read current node's last result.
+	var prevGate *QualityGateResult
+	if retryCount > 0 && len(gateStatus) > 0 {
+		var perNode map[string]json.RawMessage
+		if json.Unmarshal(gateStatus, &perNode) == nil {
+			if nodeGate, ok := perNode[currentNodeID]; ok {
+				var gr struct {
+					QualityGate *QualityGateResult `json:"quality_gate"`
+				}
+				if json.Unmarshal(nodeGate, &gr) == nil {
+					prevGate = gr.QualityGate
+				}
+			}
+		}
+	}
+
 	return &TaskContract{
 		TaskID:           taskID,
 		InstanceID:       instanceID,
@@ -1497,5 +2117,6 @@ func (s *PluginService) buildContract(
 			ArtifactRevision: artRev,
 			WorkflowPath:     workflowPath,
 		},
+		PreviousQualityGate: prevGate,
 	}, nil
 }

@@ -133,5 +133,5 @@ docs/                     Design docs, iteration archives, retros, issues
 - [`docs/v1-design/`](docs/v1-design/) — v1 frozen specs
 - [`docs/POST-V1.md`](docs/POST-V1.md) — post-v1 roadmap & 7 completed iterations
 - [`docs/version-iteration/`](docs/version-iteration/) — iteration archives (v0.1-v0.7)
-- [`docs/issues/`](docs/issues/) — known issues (2 open, 1 partial, 1 closed)
+- [`docs/issues/`](docs/issues/) — known issues (4 open, 1 closed)
 - [`docs/retro/`](docs/retro/) — process retrospectives

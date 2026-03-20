@@ -88,14 +88,15 @@ type AbandonTaskPersist struct {
 // --- Request / Response types ---
 
 type ReviewStatusResp struct {
-	TaskID           string            `json:"task_id"`
-	Status           string            `json:"status"`
-	RoomDefinitionID string            `json:"room_definition_id"`
-	InstanceID       string            `json:"instance_id,omitempty"`
-	Revision         int               `json:"revision"`
-	MaxRevisionRounds int              `json:"max_revision_rounds"`
-	Artifacts        []ArtifactSummary `json:"artifacts"`
-	ReviewHistory    []ReviewInfo      `json:"review_history"`
+	TaskID            string             `json:"task_id"`
+	Status            string             `json:"status"`
+	RoomDefinitionID  string             `json:"room_definition_id"`
+	InstanceID        string             `json:"instance_id,omitempty"`
+	Revision          int                `json:"revision"`
+	MaxRevisionRounds int                `json:"max_revision_rounds"`
+	Artifacts         []ArtifactSummary  `json:"artifacts"`
+	ReviewHistory     []ReviewInfo       `json:"review_history"`
+	ExecutionSummary  *ExecutionSummary  `json:"execution_summary,omitempty"`
 }
 
 type ReviewSubmitReq struct {
@@ -233,6 +234,16 @@ func (s *ReviewService) ReviewStatus(ctx context.Context, taskID string) (*Revie
 		roomDefID = task.MatchedRoomDefinitionID
 	}
 
+	// Parse execution_summary from per-node gate_status, keyed to deliverable policy node.
+	var execSummary *ExecutionSummary
+	if inst != nil && len(inst.GateStatus) > 0 {
+		rk := ""
+		if room != nil {
+			rk = room.RoomKey
+		}
+		execSummary = extractExecutionSummaryForRoom(inst.GateStatus, rk, inst.WorkflowPath)
+	}
+
 	return &ReviewStatusResp{
 		TaskID:            taskID,
 		Status:            task.Status,
@@ -242,6 +253,7 @@ func (s *ReviewService) ReviewStatus(ctx context.Context, taskID string) (*Revie
 		MaxRevisionRounds: maxRevRounds,
 		Artifacts:         artifacts,
 		ReviewHistory:     reviews,
+		ExecutionSummary:  execSummary,
 	}, nil
 }
 
@@ -560,7 +572,8 @@ type DeliverableResp struct {
 	ReviewInfo        *DeliverableReviewInfo    `json:"review_info"`
 	VersionInfo       DeliverableVersionInfo    `json:"version_info"`
 	History           []DeliverableHistoryEntry `json:"history"`
-	HasExplicitPolicy bool                      `json:"-"` // internal, for download handler
+	HasExplicitPolicy bool                      `json:"-"`
+	ExecutionSummary  *ExecutionSummary         `json:"execution_summary,omitempty"`
 }
 
 type DeliverableArtifact struct {
@@ -707,6 +720,12 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		return nil, err
 	}
 
+	// Parse execution_summary keyed to deliverable policy node.
+	var execSummary *ExecutionSummary
+	if len(inst.GateStatus) > 0 {
+		execSummary = extractExecutionSummaryForRoom(inst.GateStatus, roomKey, inst.WorkflowPath)
+	}
+
 	return &DeliverableResp{
 		TaskID:            taskID,
 		Status:            task.Status,
@@ -719,6 +738,7 @@ func (s *ReviewService) GetDeliverable(ctx context.Context, taskID string) (*Del
 		},
 		History:           history,
 		HasExplicitPolicy: policy.HasExplicitPolicy,
+		ExecutionSummary:  execSummary,
 	}, nil
 }
 
@@ -740,6 +760,41 @@ func (s *ReviewService) resolveFinalNode(ctx context.Context, workflowTemplateID
 		}
 	}
 	return "", fmt.Errorf("no is_final step in workflow %s", workflowTemplateID)
+}
+
+// extractExecutionSummaryForRoom reads execution_summary from the deliverable policy node
+// in per-node gate_status. Returns nil if no policy is registered (no random fallback).
+func extractExecutionSummaryForRoom(gateStatus json.RawMessage, roomKey, workflowPath string) *ExecutionSummary {
+	var perNode map[string]json.RawMessage
+	if json.Unmarshal(gateStatus, &perNode) != nil {
+		return nil
+	}
+
+	// Priority: deliverable policy node → any node with summary
+	policy := getDeliverablePolicy(roomKey, workflowPath)
+	if policy.DeliverableNodeID != "" {
+		if nodeGate, ok := perNode[policy.DeliverableNodeID]; ok {
+			if es := parseExecSummary(nodeGate); es != nil {
+				return es
+			}
+		}
+	}
+
+	// No policy → no deterministic node to pick.
+	// Return nil rather than randomly picking from map iteration.
+	// Rooms that want execution_summary in review/deliverable must
+	// register a deliverable policy.
+	return nil
+}
+
+func parseExecSummary(nodeGate json.RawMessage) *ExecutionSummary {
+	var gr struct {
+		ExecutionSummary *ExecutionSummary `json:"execution_summary"`
+	}
+	if json.Unmarshal(nodeGate, &gr) == nil {
+		return gr.ExecutionSummary
+	}
+	return nil
 }
 
 func mapDeliverableArtifact(a *ArtifactFull) *DeliverableArtifact {

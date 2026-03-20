@@ -33,7 +33,7 @@ Owner: `Matrix post-v1`
 
 ## 当前工作区
 
-`current/` — 已重置，等待下一轮需求。
+`current/` — **v0.8 Node Gate（节点放行三门）**。需求 v0.8 + 分析 v0.3 + 技术方案 v0.3 + 项目管理 v0.2。Module A+B+C 全部完成，待 PR + 部署。
 
 ## 归档规则
 
