@@ -1,10 +1,10 @@
 # Node Gate：节点放行三门 — 需求分析
 
-Version: `v0.2`
-Date: `2026-03-19`
-Status: `Draft`
+Version: `v0.3`
+Date: `2026-03-20`
+Status: `Active`
 Owner: `Matrix post-v1`
-Depends: `NODE-QUALITY-GATE.md v0.7`
+Depends: `NODE-QUALITY-GATE.md v0.8`
 
 ---
 
@@ -155,11 +155,11 @@ GET  /api/review/deliverable/{task_id} → final artifact
 
 | 检查项 | 当前状态 | 本次改动 |
 |--------|---------|---------|
-| review-status | 有 | **增加** quality_gate 信息在 artifacts 旁展示（Phase 2） |
+| review-status | 有 | **增加** execution_summary + quality_gate 在响应中返回 |
 | review-submit | 有 | 不改 |
-| deliverable | 有 | 不改 |
+| deliverable | 有 | **增加** execution_summary 在响应中返回 |
 
-Phase 1 不改 review 接口。影子模式的 quality_gate 记录存在 finish-node 的 gate_result 里，Phase 2 可以在 review-status 中暴露。
+Phase 1 在 review-status 和 deliverable 响应中返回 execution_summary 和 quality_gate，供 reviewer 和 Agent 消费。数据来源：finish-node 写入的 gate_result + execution_summary。
 
 ---
 

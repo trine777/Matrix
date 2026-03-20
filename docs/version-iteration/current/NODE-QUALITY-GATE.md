@@ -10,7 +10,8 @@ Owner: `Matrix post-v1`
 - 需求分析已通过
 - 技术方案已通过
 - `Phase 1a` 已实现并完成本地验收
-- `Phase 1b`（LLM 评定轨 shadow）尚未开始
+- `Phase 1b`（HTTP LLM 评定轨 shadow + 反馈注入 contract）已完成
+- 待补齐：`FinishNodeReq` 增加 `ExecutionSummary` 字段 + `runProcessGate` 改读 `execution_summary`
 
 ---
 
@@ -313,7 +314,7 @@ LLM 评定 5-15 秒。不影响心跳（Agent 在等 HTTP 响应，不需要发�
 |------|---------|
 | 影子模式下，quality_score 与 reviewer reject 有显著相关性 | 对照表统计 |
 | process_risk = high 的样本，reviewer reject 率显著更高 | 对照表分组 |
-| 明显空洞稿（字数不足 / 占位符 / 重复率高）被 would_block 高概率标记 | 硬规则命中率 |
+| 明显空洞稿（字数不足 / 占位符 / 重复率高）被硬规则拦截进 retry | 硬规则命中 → retry 日志 |
 | finish-node 延迟增加在可接受范围（< 20 秒） | 监控 |
 | reviewer 能理解 quality_gate 输出，不增加操作负担 | 人工反馈 |
 
