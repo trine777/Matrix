@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SEO 文章试点生成 — WindborneOS</title>
+<meta name="description" content="AI 驱动的 SEO 长文生成服务。提交主题，24-48 小时内收到经过人工审核的高质量文章。">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg: #fafaf9;
+  --fg: #1a1a2e;
+  --accent: #2d5ba0;
+  --accent-light: #4a90d9;
+  --border: #e5e5e4;
+  --muted: #78716c;
+  --card: #ffffff;
+  --radius: 8px;
+}
+
+body {
+  font-family: -apple-system, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  line-height: 1.6;
+  min-height: 100vh;
+}
+
+.container { max-width: 720px; margin: 0 auto; padding: 0 24px; }
+
+/* Header */
+header {
+  padding: 40px 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+header .container { display: flex; justify-content: space-between; align-items: center; }
+.logo { font-size: 14px; color: var(--muted); letter-spacing: 1px; }
+.lang-switch {
+  font-size: 13px; color: var(--accent); cursor: pointer;
+  background: none; border: 1px solid var(--accent); border-radius: 4px;
+  padding: 4px 12px;
+}
+
+/* Hero */
+.hero { padding: 60px 0 40px; text-align: center; }
+.hero h1 { font-size: 32px; font-weight: 700; margin-bottom: 16px; line-height: 1.3; }
+.hero p { font-size: 17px; color: var(--muted); max-width: 560px; margin: 0 auto; }
+
+/* Scope */
+.scope {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 28px;
+  margin-bottom: 40px;
+}
+.scope h2 { font-size: 16px; font-weight: 600; margin-bottom: 16px; }
+.scope-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.scope-item { font-size: 14px; padding: 8px 0; }
+.scope-item .label { color: var(--muted); display: block; font-size: 12px; margin-bottom: 2px; }
+.scope-item .value { font-weight: 500; }
+.scope-note {
+  margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--border);
+  font-size: 13px; color: var(--muted);
+}
+
+/* Form */
+.form-section { padding-bottom: 80px; }
+.form-section h2 { font-size: 20px; font-weight: 600; margin-bottom: 24px; }
+
+form { display: flex; flex-direction: column; gap: 20px; }
+
+label {
+  display: flex; flex-direction: column; gap: 6px;
+  font-size: 14px; font-weight: 500;
+}
+label .hint { font-weight: 400; color: var(--muted); font-size: 13px; }
+label .required { color: #e53e3e; }
+
+input, textarea, select {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--card);
+  transition: border-color 0.2s;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none; border-color: var(--accent);
+}
+textarea { resize: vertical; min-height: 80px; }
+
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+button[type="submit"] {
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: var(--radius);
+  padding: 14px 28px;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s;
+  margin-top: 8px;
+}
+button[type="submit"]:hover { background: var(--accent-light); }
+button[type="submit"]:disabled { background: var(--muted); cursor: not-allowed; }
+
+/* Success */
+.success {
+  display: none;
+  text-align: center;
+  padding: 60px 0;
+}
+.success h2 { font-size: 24px; margin-bottom: 12px; color: var(--accent); }
+.success p { color: var(--muted); margin-bottom: 8px; }
+.success .order-id { font-family: monospace; font-size: 14px; color: var(--fg); margin-top: 16px; }
+
+/* Footer */
+footer {
+  border-top: 1px solid var(--border);
+  padding: 24px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Mobile */
+@media (max-width: 640px) {
+  .hero h1 { font-size: 24px; }
+  .scope-grid { grid-template-columns: 1fr; }
+  .form-row { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="container">
+    <span class="logo">WINDBORNE<span style="color:var(--accent)">OS</span></span>
+    <button class="lang-switch" onclick="toggleLang()">EN</button>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="container">
+    <h1 data-zh="SEO 文章试点生成" data-en="SEO Article Pilot">SEO 文章试点生成</h1>
+    <p data-zh="提交你的主题，24-48 小时内收到一篇经过 AI 生产 + 人工审核的 SEO 长文。" data-en="Submit your topic, receive an AI-generated, human-reviewed SEO article within 24-48 hours.">提交你的主题，24-48 小时内收到一篇经过 AI 生产 + 人工审核的 SEO 长文。</p>
+  </div>
+</section>
+
+<section class="container">
+  <div class="scope">
+    <h2 data-zh="服务范围" data-en="Service Scope">服务范围</h2>
+    <div class="scope-grid">
+      <div class="scope-item">
+        <span class="label" data-zh="支持类型" data-en="Supported">支持类型</span>
+        <span class="value" data-zh="SEO 长文（行业分析、产品介绍、技术解读、指南）" data-en="SEO long-form (industry analysis, product intro, tech explainer, guides)">SEO 长文（行业分析、产品介绍、技术解读、指南）</span>
+      </div>
+      <div class="scope-item">
+        <span class="label" data-zh="不支持" data-en="Not Supported">不支持</span>
+        <span class="value" data-zh="新闻稿、社交短文、广告文案、学术论文" data-en="Press releases, social posts, ad copy, academic papers">新闻稿、社交短文、广告文案、学术论文</span>
+      </div>
+      <div class="scope-item">
+        <span class="label" data-zh="语言" data-en="Languages">语言</span>
+        <span class="value" data-zh="中文 / English" data-en="Chinese / English">中文 / English</span>
+      </div>
+      <div class="scope-item">
+        <span class="label" data-zh="交付物" data-en="Deliverable">交付物</span>
+        <span class="value" data-zh="Markdown 格式 SEO 文章（3000-5000 字）" data-en="Markdown SEO article (3000-5000 words)">Markdown 格式 SEO 文章（3000-5000 字）</span>
+      </div>
+      <div class="scope-item">
+        <span class="label" data-zh="交付时间" data-en="Delivery">交付时间</span>
+        <span class="value" data-zh="24-48 小时" data-en="24-48 hours">24-48 小时</span>
+      </div>
+      <div class="scope-item">
+        <span class="label" data-zh="流程" data-en="Process">流程</span>
+        <span class="value" data-zh="AI 生产 → 人工审核 → 邮件发送" data-en="AI generation → Human review → Email delivery">AI 生产 → 人工审核 → 邮件发送</span>
+      </div>
+    </div>
+    <div class="scope-note" data-zh="试点阶段免费，限前 100 次。" data-en="Free during pilot phase, limited to first 100 submissions.">试点阶段免费，限前 100 次。</div>
+  </div>
+</section>
+
+<section class="form-section">
+  <div class="container">
+    <h2 data-zh="提交需求" data-en="Submit Your Request">提交需求</h2>
+    <form id="orderForm" onsubmit="return submitForm(event)">
+
+      <label>
+        <span><span data-zh="文章主题" data-en="Article Topic">文章主题</span> <span class="required">*</span></span>
+        <span class="hint" data-zh="你想写什么？一句话描述" data-en="What do you want to write about? One sentence.">你想写什么？一句话描述</span>
+        <input type="text" name="topic" required placeholder="例：跨境电商独立站SEO实操指南">
+      </label>
+
+      <label>
+        <span data-zh="目标关键词" data-en="Target Keywords">目标关键词</span>
+        <span class="hint" data-zh="希望排名的关键词（可留空，系统自动研究）" data-en="Keywords you want to rank for (optional, auto-researched if empty)">希望排名的关键词（可留空，系统自动研究）</span>
+        <input type="text" name="keywords" placeholder="例：跨境电商 SEO, 独立站优化">
+      </label>
+
+      <label>
+        <span><span data-zh="目标受众" data-en="Target Audience">目标受众</span> <span class="required">*</span></span>
+        <span class="hint" data-zh="谁会读这篇文章？" data-en="Who will read this article?">谁会读这篇文章？</span>
+        <input type="text" name="audience" required placeholder="例：跨境电商卖家、独立站运营">
+      </label>
+
+      <div class="form-row">
+        <label>
+          <span><span data-zh="语言" data-en="Language">语言</span> <span class="required">*</span></span>
+          <select name="language" required>
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+
+        <label>
+          <span data-zh="文章风格" data-en="Writing Style">文章风格</span>
+          <select name="style">
+            <option value="professional" data-zh="专业严谨" data-en="Professional">专业严谨</option>
+            <option value="casual" data-zh="轻松易懂" data-en="Casual & accessible">轻松易懂</option>
+            <option value="brand" data-zh="品牌调性" data-en="Brand voice">品牌调性</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="form-row">
+        <label>
+          <span data-zh="字数偏好" data-en="Word Count">字数偏好</span>
+          <select name="word_count">
+            <option value="3000">~3000</option>
+            <option value="4000">~4000</option>
+            <option value="5000">~5000</option>
+          </select>
+        </label>
+
+        <label>
+          <span><span data-zh="联系邮箱" data-en="Email">联系邮箱</span> <span class="required">*</span></span>
+          <input type="email" name="email" required placeholder="your@email.com">
+        </label>
+      </div>
+
+      <label>
+        <span data-zh="公司 / 品牌名" data-en="Company / Brand">公司 / 品牌名</span>
+        <input type="text" name="company" placeholder="例：WindborneOS">
+      </label>
+
+      <label>
+        <span data-zh="补充说明" data-en="Additional Notes">补充说明</span>
+        <textarea name="notes" placeholder="其他要求或参考资料..."></textarea>
+      </label>
+
+      <button type="submit" id="submitBtn" data-zh="提交需求" data-en="Submit Request">提交需求</button>
+    </form>
+
+    <div class="success" id="successMsg">
+      <h2 data-zh="已收到！" data-en="Received!">已收到！</h2>
+      <p data-zh="我们将在 24-48 小时内通过邮件发送成品。" data-en="We'll deliver your article via email within 24-48 hours.">我们将在 24-48 小时内通过邮件发送成品。</p>
+      <p data-zh="请留意你的邮箱。" data-en="Please check your inbox.">请留意你的邮箱。</p>
+      <div class="order-id" id="orderId"></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <span>WindborneOS &copy; 2026</span>
+  </div>
+</footer>
+
+<script>
+let currentLang = 'zh';
+
+function toggleLang() {
+  currentLang = currentLang === 'zh' ? 'en' : 'zh';
+  document.querySelector('.lang-switch').textContent = currentLang === 'zh' ? 'EN' : '中文';
+  document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
+
+  document.querySelectorAll('[data-zh]').forEach(el => {
+    el.textContent = el.getAttribute('data-' + currentLang);
+  });
+
+  // Update placeholders
+  const placeholders = {
+    zh: {
+      topic: '例：跨境电商独立站SEO实操指南',
+      keywords: '例：跨境电商 SEO, 独立站优化',
+      audience: '例：跨境电商卖家、独立站运营',
+      company: '例：WindborneOS',
+      notes: '其他要求或参考资料...',
+    },
+    en: {
+      topic: 'e.g., Complete Guide to E-commerce SEO',
+      keywords: 'e.g., ecommerce SEO, Shopify optimization',
+      audience: 'e.g., E-commerce store owners, marketers',
+      company: 'e.g., WindborneOS',
+      notes: 'Any additional requirements...',
+    }
+  };
+  Object.keys(placeholders[currentLang]).forEach(name => {
+    const el = document.querySelector(`[name="${name}"]`);
+    if (el) el.placeholder = placeholders[currentLang][name];
+  });
+}
+
+async function submitForm(e) {
+  e.preventDefault();
+  const btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  btn.textContent = currentLang === 'zh' ? '提交中...' : 'Submitting...';
+
+  const form = document.getElementById('orderForm');
+  const data = Object.fromEntries(new FormData(form));
+
+  try {
+    const resp = await fetch('/api/landing/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({}));
+      throw new Error(err.detail || 'Submission failed');
+    }
+
+    const result = await resp.json();
+    form.style.display = 'none';
+    document.querySelector('.form-section h2').style.display = 'none';
+    const success = document.getElementById('successMsg');
+    success.style.display = 'block';
+    document.getElementById('orderId').textContent =
+      (currentLang === 'zh' ? '订单编号：' : 'Order ID: ') + result.order_id;
+  } catch (err) {
+    alert((currentLang === 'zh' ? '提交失败：' : 'Failed: ') + err.message);
+    btn.disabled = false;
+    btn.textContent = currentLang === 'zh' ? '提交需求' : 'Submit Request';
+  }
+}
+</script>
+</body>
+</html>
