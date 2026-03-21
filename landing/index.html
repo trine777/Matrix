@@ -1206,7 +1206,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
   }
 
   function sendJSON(payload) {
-    fetch('/api/landing/submit', {
+    fetch('https://windborne-landing.fly.dev/api/landing/submit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
