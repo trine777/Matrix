@@ -685,6 +685,90 @@ footer {
   border-top: 1px solid var(--border);
 }
 
+/* ══════════════════════════════════════
+   Samples / Proof Section
+   ══════════════════════════════════════ */
+.samples {
+  padding: 80px 0;
+}
+.samples h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 12px;
+  letter-spacing: -0.3px;
+}
+.samples .samples-sub {
+  text-align: center;
+  font-size: 16px;
+  color: var(--muted);
+  margin-bottom: 40px;
+}
+.samples-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  max-width: 700px;
+  margin: 0 auto;
+}
+.sample-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px 28px;
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  color: inherit;
+  transition: box-shadow 0.25s ease, transform 0.25s ease, border-color 0.25s ease;
+}
+.sample-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-3px);
+  border-color: rgba(99,102,241,0.3);
+}
+.sample-card-content { flex: 1; }
+.sample-card h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: var(--text);
+}
+.sample-card .sample-meta {
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  gap: 12px;
+}
+.sample-card .sample-arrow {
+  font-size: 20px;
+  color: var(--primary-light);
+  flex-shrink: 0;
+}
+.sample-featured {
+  border-left: 3px solid var(--primary);
+  background: linear-gradient(135deg, rgba(30,64,175,0.02) 0%, var(--card) 100%);
+}
+.sample-featured .sample-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--primary);
+  background: rgba(30,64,175,0.08);
+  border-radius: 4px;
+  padding: 3px 8px;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 640px) {
+  .sample-card { padding: 20px; }
+}
+
 /* ── Reduced motion ── */
 @media (prefers-reduced-motion: reduce) {
   .fade-section { opacity: 1; transform: none; transition: none; }
@@ -803,8 +887,11 @@ footer {
 <header>
   <div class="container">
     <div class="header-inner">
-      <a href="#" class="logo">WINDBORNE<span>OS</span></a>
-      <button class="lang-btn" id="langBtn" onclick="toggleLang()">中文</button>
+      <a href="/" class="logo">WINDBORNE<span>OS</span></a>
+      <div style="display:flex;align-items:center;gap:16px">
+        <a href="/blog" style="font-size:14px;color:var(--primary);text-decoration:none;font-weight:500">Blog</a>
+        <button class="lang-btn" id="langBtn" onclick="toggleLang()">中文</button>
+      </div>
     </div>
   </div>
 </header>
@@ -942,6 +1029,38 @@ footer {
           <li data-zh="小说 / 创意写作" data-en="Fiction / creative writing">Fiction / creative writing</li>
         </ul>
       </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 5.5 Sample Deliverables ══════════ -->
+<section class="samples fade-section" id="samples">
+  <div class="container">
+    <h2 data-zh="这就是我们交付的质量" data-en="This Is the Quality We Deliver">This Is the Quality We Deliver</h2>
+    <p class="samples-sub" data-zh="以下文章由我们的 AI + 人工审核流水线生产。不是模板，不是 demo——是真实交付物。" data-en="These articles were produced by our AI + human review pipeline. Not templates, not demos — real deliverables.">These articles were produced by our AI + human review pipeline. Not templates, not demos — real deliverables.</p>
+    <div class="samples-grid">
+      <a href="/blog/the-real-cost-of-seo-content" class="sample-card sample-featured">
+        <div class="sample-card-content">
+          <div class="sample-badge" data-zh="推荐样稿" data-en="Sample Deliverable">Sample Deliverable</div>
+          <h3 data-zh="2026 年 SEO 内容的真实成本：自己写 vs 外包 vs AI 辅助" data-en="The Real Cost of SEO Content in 2026: DIY vs Freelancers vs AI-Assisted">The Real Cost of SEO Content in 2026: DIY vs Freelancers vs AI-Assisted</h3>
+          <div class="sample-meta"><span data-zh="3,900 字" data-en="3,900 words">3,900 words</span><span data-zh="61 条引用" data-en="61 citations">61 citations</span><span data-zh="9 个章节" data-en="9 sections">9 sections</span></div>
+        </div>
+        <span class="sample-arrow">&#8594;</span>
+      </a>
+      <a href="/blog/can-ai-content-rank-on-google" class="sample-card">
+        <div class="sample-card-content">
+          <h3 data-zh="AI 生成的内容能在 Google 排名吗？证据分析" data-en="Can AI-Generated Content Actually Rank on Google? What the Evidence Shows">Can AI-Generated Content Actually Rank on Google? What the Evidence Shows</h3>
+          <div class="sample-meta"><span data-zh="4,000 字" data-en="4,000 words">4,000 words</span><span data-zh="59 条引用" data-en="59 citations">59 citations</span></div>
+        </div>
+        <span class="sample-arrow">&#8594;</span>
+      </a>
+      <a href="/blog/seo-content-strategy-for-startups" class="sample-card">
+        <div class="sample-card-content">
+          <h3 data-zh="创业公司 SEO 内容策略：没有内容团队也能获取自然流量" data-en="SEO Content Strategy for Startups: How to Get Organic Traffic Without a Content Team">SEO Content Strategy for Startups: How to Get Organic Traffic Without a Content Team</h3>
+          <div class="sample-meta"><span data-zh="4,100 字" data-en="4,100 words">4,100 words</span><span data-zh="65 条引用" data-en="65 citations">65 citations</span></div>
+        </div>
+        <span class="sample-arrow">&#8594;</span>
+      </a>
     </div>
   </div>
 </section>
