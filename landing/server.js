@@ -24,6 +24,73 @@ if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
 
 const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
 
+// --- Minimal Markdown to HTML (zero deps) ---
+
+function markdownToHtml(md) {
+  return md
+    .replace(/^### (.+)$/gm, "<h3>$1</h3>")
+    .replace(/^## (.+)$/gm, "<h2>$1</h2>")
+    .replace(/^# (.+)$/gm, "<h1>$1</h1>")
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(.+?)\*/g, "<em>$1</em>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/^\- (.+)$/gm, "<li>$1</li>")
+    .replace(/^(\d+)\. (.+)$/gm, "<li>$2</li>")
+    .replace(/(<li>.*<\/li>\n?)+/gs, m => `<ul>${m}</ul>`)
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>')
+    .replace(/^(?!<[hulo]|<li|<a|$)(.+)$/gm, "<p>$1</p>")
+    .replace(/\n{2,}/g, "\n");
+}
+
+function blogLayout(title, content) {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${title}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{margin:0;padding:0;box-sizing:border-box}
+body{font-family:"Inter",-apple-system,sans-serif;background:#F8FAFC;color:#0F172A;line-height:1.8;-webkit-font-smoothing:antialiased}
+header{background:rgba(248,250,252,0.85);backdrop-filter:blur(16px);border-bottom:1px solid rgba(226,232,240,0.6);padding:14px 0;position:sticky;top:0;z-index:100}
+.container{max-width:720px;margin:0 auto;padding:0 24px}
+.header-inner{display:flex;justify-content:space-between;align-items:center;max-width:720px;margin:0 auto;padding:0 24px}
+.logo{font-size:15px;font-weight:600;letter-spacing:1.5px;color:#64748B;text-decoration:none}
+.logo span{color:#1E40AF}
+nav a{font-size:14px;color:#1E40AF;text-decoration:none;font-weight:500}
+.blog-list{padding:64px 0}
+.blog-list h1{font-size:36px;font-weight:800;margin-bottom:40px;letter-spacing:-0.5px}
+.blog-card{margin-bottom:24px;padding:28px;background:#fff;border:1px solid #E2E8F0;border-radius:12px;transition:box-shadow 0.2s,transform 0.2s}
+.blog-card:hover{box-shadow:0 8px 24px rgba(15,23,42,0.08);transform:translateY(-2px)}
+.blog-card a{text-decoration:none;color:inherit}
+.blog-card h2{font-size:20px;font-weight:700;margin-bottom:8px;color:#0F172A}
+.blog-card p{font-size:15px;color:#64748B;margin-bottom:8px;line-height:1.6}
+.blog-card time{font-size:13px;color:#94A3B8}
+.blog-article{padding:64px 0 80px}
+.blog-article h1{font-size:36px;font-weight:800;line-height:1.2;margin-bottom:24px;letter-spacing:-0.5px}
+.blog-article h2{font-size:26px;font-weight:700;margin:40px 0 16px;letter-spacing:-0.2px}
+.blog-article h3{font-size:20px;font-weight:600;margin:32px 0 12px}
+.blog-article p{font-size:16px;margin-bottom:16px;color:#334155}
+.blog-article ul,.blog-article ol{margin:0 0 16px 24px}
+.blog-article li{font-size:16px;color:#334155;margin-bottom:6px}
+.blog-article strong{color:#0F172A}
+.blog-article code{background:#F1F5F9;padding:2px 6px;border-radius:4px;font-size:14px}
+.blog-article hr{border:none;border-top:1px solid #E2E8F0;margin:48px 0 24px}
+.blog-cta{font-size:16px;color:#64748B}
+.blog-cta a{color:#1E40AF;font-weight:600;text-decoration:none}
+footer{padding:28px 0;text-align:center;font-size:13px;color:#94A3B8;border-top:1px solid #E2E8F0}
+</style>
+</head>
+<body>
+<header><div class="header-inner"><a href="/" class="logo">WINDBORNE<span>OS</span></a><nav><a href="/blog">Blog</a></nav></div></header>
+<main><div class="container">${content}</div></main>
+<footer><div class="container">WindborneOS &copy; 2026</div></footer>
+</body>
+</html>`;
+}
+
 // --- Order storage (JSON file, good enough for 100 orders) ---
 
 function loadOrders() {
@@ -256,6 +323,58 @@ const server = http.createServer(async (req, res) => {
     const orders = loadOrders();
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ count: orders.length, quota: 300, orders }));
+    return;
+  }
+
+  // --- Blog ---
+  if (req.method === "GET" && req.url.startsWith("/blog")) {
+    const urlPath = req.url.split("?")[0].replace(/\/$/, "");
+    if (urlPath === "/blog" || urlPath === "/blog/index") {
+      // Blog index — list all articles
+      const blogDir = path.join(__dirname, "blog");
+      const articles = [];
+      if (fs.existsSync(blogDir)) {
+        for (const file of fs.readdirSync(blogDir)) {
+          if (!file.endsWith(".md")) continue;
+          const content = fs.readFileSync(path.join(blogDir, file), "utf-8");
+          const slug = file.replace(/\.md$/, "");
+          const titleMatch = content.match(/^#\s+(.+)/m);
+          const metaMatch = content.match(/^<!--\s*(.+?)\s*-->/s);
+          let meta = {};
+          if (metaMatch) try { meta = JSON.parse(metaMatch[1]); } catch {}
+          articles.push({
+            slug,
+            title: titleMatch ? titleMatch[1] : slug,
+            description: meta.description || "",
+            date: meta.date || "",
+          });
+        }
+        articles.sort((a, b) => b.date.localeCompare(a.date));
+      }
+      const listHtml = articles.map(a =>
+        `<article class="blog-card"><a href="/blog/${a.slug}"><h2>${a.title}</h2><p>${a.description}</p><time>${a.date}</time></a></article>`
+      ).join("\n");
+      const html = blogLayout("Blog — WindborneOS", `<div class="blog-list"><h1>Blog</h1>${listHtml}</div>`);
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+      return;
+    }
+    // Single article
+    const slug = urlPath.replace("/blog/", "");
+    const mdPath = path.join(__dirname, "blog", slug + ".md");
+    if (fs.existsSync(mdPath)) {
+      const raw = fs.readFileSync(mdPath, "utf-8");
+      const bodyMd = raw.replace(/^<!--[\s\S]*?-->\n?/, ""); // strip front matter
+      const titleMatch = bodyMd.match(/^#\s+(.+)/m);
+      const title = titleMatch ? titleMatch[1] : slug;
+      const articleHtml = markdownToHtml(bodyMd);
+      const html = blogLayout(title + " — WindborneOS", `<article class="blog-article">${articleHtml}<hr><p class="blog-cta">Need SEO content like this? <a href="/#form">Get your first article free</a>.</p></article>`);
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(html);
+    } else {
+      res.writeHead(404);
+      res.end("Article not found");
+    }
     return;
   }
 
