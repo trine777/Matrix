@@ -1,0 +1,10 @@
+{
+  "name": "matrix-landing",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js 3000",
+    "dev:prod": "MATRIX_API=https://matrix-os.fly.dev node server.js 3000"
+  }
+}

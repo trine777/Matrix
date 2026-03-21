@@ -123,5 +123,5 @@ Module A ──► Module B ──► Module C ──► Module D
 - [x] **Module A** — 三门骨架
 - [x] **Module B** — 评定轨 shadow + LLM + 反馈注入
 - [x] **Module C** — execution_summary 全链路 — `a3a6d5a`
-- [ ] PR + 部署
-- [ ] **Module D** — 观测 + 决策
+- [x] PR #13 merged + 部署（2026-03-20）
+- [ ] **Module D** — 观测 + 决策 ← **当前（观测期开始）**

@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title data-zh="SEO 文章试点服务 — WindborneOS" data-en="SEO Article Pilot — WindborneOS">SEO Article Pilot — WindborneOS</title>
+<meta name="description" content="AI + human-reviewed SEO long-form article service. Submit a topic, receive a quality article within 12 hours. First 100 free during pilot.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* ── Reset & Tokens ── */
+*, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --primary: #1E40AF;
+  --primary-light: #3B82F6;
+  --primary-dark: #1E3A8A;
+  --secondary: #6366F1;
+  --accent: #818CF8;
+  --bg: #F8FAFC;
+  --card: #FFFFFF;
+  --text: #0F172A;
+  --text-secondary: #334155;
+  --muted: #64748B;
+  --border: #E2E8F0;
+  --radius: 10px;
+  --radius-lg: 16px;
+  --shadow-sm: 0 1px 2px rgba(15,23,42,0.04);
+  --shadow: 0 4px 6px -1px rgba(15,23,42,0.07), 0 2px 4px -2px rgba(15,23,42,0.05);
+  --shadow-md: 0 10px 25px -3px rgba(15,23,42,0.08), 0 4px 6px -4px rgba(15,23,42,0.04);
+  --shadow-lg: 0 20px 40px -4px rgba(15,23,42,0.12);
+  --pain-accent: #DC2626;
+  --green: #059669;
+  --green-bg: #ECFDF5;
+  --gray-bg: #F1F5F9;
+  --gradient-hero: linear-gradient(135deg, #EFF6FF 0%, #F8FAFC 40%, #EEF2FF 100%);
+  --gradient-cta: linear-gradient(135deg, #1E40AF 0%, #4338CA 50%, #6366F1 100%);
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  font-family: "Inter", -apple-system, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.7;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
+}
+
+/* ── Layout ── */
+.container { max-width: 1040px; margin: 0 auto; padding: 0 32px; }
+.container--narrow { max-width: 720px; margin: 0 auto; padding: 0 32px; }
+
+/* ── Fade-in animation ── */
+.fade-section {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 0.6s ease, transform 0.6s ease;
+}
+.fade-section.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ══════════════════════════════════════
+   1. Header
+   ══════════════════════════════════════ */
+header {
+  position: sticky;
+  top: 0;
+  z-index: 100;
+  background: rgba(248, 250, 252, 0.85);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border-bottom: 1px solid rgba(226, 232, 240, 0.6);
+}
+.header-inner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 14px 0;
+}
+.logo {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 1.5px;
+  color: var(--muted);
+  text-decoration: none;
+}
+.logo span { color: var(--primary); }
+.lang-btn {
+  font-size: 13px;
+  color: var(--primary);
+  cursor: pointer;
+  background: none;
+  border: 1px solid var(--primary);
+  border-radius: 4px;
+  padding: 5px 14px;
+  font-family: inherit;
+  transition: background 0.2s, color 0.2s;
+}
+.lang-btn:hover {
+  background: var(--primary);
+  color: #fff;
+}
+
+/* ══════════════════════════════════════
+   2. Hero
+   ══════════════════════════════════════ */
+.hero {
+  padding: 96px 0 80px;
+  text-align: center;
+  background: var(--gradient-hero);
+  position: relative;
+  overflow: hidden;
+}
+.hero::before {
+  content: "";
+  position: absolute;
+  top: -40%;
+  right: -20%;
+  width: 600px;
+  height: 600px;
+  background: radial-gradient(circle, rgba(99,102,241,0.08) 0%, transparent 70%);
+  pointer-events: none;
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  bottom: -30%;
+  left: -15%;
+  width: 500px;
+  height: 500px;
+  background: radial-gradient(circle, rgba(59,130,246,0.06) 0%, transparent 70%);
+  pointer-events: none;
+}
+.hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--primary);
+  background: rgba(30, 64, 175, 0.06);
+  border: 1px solid rgba(30, 64, 175, 0.15);
+  border-radius: 24px;
+  padding: 7px 20px;
+  margin-bottom: 24px;
+  letter-spacing: 0.3px;
+}
+.hero-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  animation: pulse-dot 2s ease infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(1.4); }
+}
+.hero h1 {
+  font-size: 48px;
+  font-weight: 800;
+  line-height: 1.15;
+  margin-bottom: 20px;
+  letter-spacing: -0.8px;
+  position: relative;
+  background: linear-gradient(135deg, var(--text) 0%, var(--primary-dark) 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.hero p {
+  font-size: 19px;
+  color: var(--muted);
+  max-width: 560px;
+  margin: 0 auto 36px;
+  line-height: 1.7;
+}
+.hero-cta {
+  display: inline-block;
+  background: var(--gradient-cta);
+  color: #fff;
+  text-decoration: none;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 15px 40px;
+  border-radius: var(--radius);
+  box-shadow: 0 4px 14px rgba(30, 64, 175, 0.3), 0 0 0 0 rgba(30, 64, 175, 0);
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+.hero-cta:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(30, 64, 175, 0.35), 0 0 0 0 rgba(30, 64, 175, 0);
+}
+
+/* ══════════════════════════════════════
+   3. Pain Points
+   ══════════════════════════════════════ */
+.pain {
+  padding: 80px 0;
+}
+.pain h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 48px;
+  letter-spacing: -0.3px;
+}
+.pain-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+.pain-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 32px 28px;
+  box-shadow: var(--shadow);
+  border-top: 3px solid var(--pain-accent);
+  transition: box-shadow 0.25s ease, transform 0.25s ease;
+}
+.pain-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-3px);
+}
+.pain-card .pain-icon {
+  font-size: 32px;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  background: #FEF2F2;
+}
+.pain-card h3 {
+  font-size: 17px;
+  font-weight: 700;
+  margin-bottom: 10px;
+  color: var(--text);
+}
+.pain-card p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+/* ══════════════════════════════════════
+   4. How It Works (Steps)
+   ══════════════════════════════════════ */
+.steps {
+  padding: 80px 0;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.steps h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 56px;
+  letter-spacing: -0.3px;
+}
+.steps-row {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  position: relative;
+}
+.step {
+  flex: 1;
+  max-width: 200px;
+  text-align: center;
+  position: relative;
+}
+.step-num {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: var(--gradient-cta);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 16px;
+  box-shadow: 0 4px 12px rgba(30, 64, 175, 0.25);
+}
+.step h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+.step p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.step-connector {
+  position: absolute;
+  top: 22px;
+  left: calc(50% + 30px);
+  width: calc(100% - 60px);
+  height: 2px;
+  background: linear-gradient(90deg, var(--primary-light), var(--accent));
+  opacity: 0.3;
+}
+.step:last-child .step-connector { display: none; }
+
+/* ══════════════════════════════════════
+   5. Features (6 cards)
+   ══════════════════════════════════════ */
+.features {
+  padding: 80px 0;
+}
+.features h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 48px;
+  letter-spacing: -0.3px;
+}
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+.feature-card {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 32px 28px;
+  box-shadow: var(--shadow);
+  transition: box-shadow 0.3s ease, transform 0.3s ease, border-color 0.3s ease;
+}
+.feature-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-4px);
+  border-color: rgba(99,102,241,0.3);
+}
+.feature-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(30,64,175,0.08) 0%, rgba(99,102,241,0.12) 100%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 18px;
+  font-size: 22px;
+}
+.feature-card h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+.feature-card p {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.65;
+}
+
+/* ══════════════════════════════════════
+   6. Scope
+   ══════════════════════════════════════ */
+.scope {
+  padding: 80px 0;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.scope h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 48px;
+  letter-spacing: -0.3px;
+}
+.scope-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  max-width: 700px;
+  margin: 0 auto;
+}
+.scope-col {
+  border-radius: var(--radius-lg);
+  padding: 32px 28px;
+}
+.scope-col--yes {
+  background: var(--green-bg);
+  border: 1px solid #BBF7D0;
+}
+.scope-col--no {
+  background: var(--gray-bg);
+  border: 1px solid var(--border);
+}
+.scope-col h3 {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.scope-col--yes h3 { color: var(--green); }
+.scope-col--no h3 { color: var(--muted); }
+.scope-col ul {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.scope-col li {
+  font-size: 14px;
+  padding-left: 22px;
+  position: relative;
+  line-height: 1.5;
+}
+.scope-col--yes li::before {
+  content: "\2713";
+  position: absolute;
+  left: 0;
+  color: var(--green);
+  font-weight: 700;
+}
+.scope-col--no li::before {
+  content: "\2717";
+  position: absolute;
+  left: 0;
+  color: #A8A29E;
+  font-weight: 700;
+}
+
+/* ══════════════════════════════════════
+   7. Form
+   ══════════════════════════════════════ */
+.form-section {
+  padding: 80px 0 96px;
+}
+.form-section h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 12px;
+  letter-spacing: -0.3px;
+}
+.form-section .form-subtitle {
+  text-align: center;
+  font-size: 15px;
+  color: var(--muted);
+  margin-bottom: 40px;
+}
+.form-wrapper {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 40px 36px;
+  box-shadow: var(--shadow-md);
+  max-width: 640px;
+  margin: 0 auto;
+}
+
+form { display: flex; flex-direction: column; gap: 20px; }
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+label .hint { font-weight: 400; color: var(--muted); font-size: 13px; }
+label .req { color: var(--pain-accent); margin-left: 2px; }
+
+input, textarea, select {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 15px;
+  font-family: inherit;
+  background: var(--bg);
+  color: var(--text);
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none;
+  border-color: var(--primary-light);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.12);
+}
+textarea { resize: vertical; min-height: 80px; }
+
+input[type="file"] {
+  padding: 10px 14px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.submit-btn {
+  background: var(--gradient-cta);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius);
+  padding: 15px 28px;
+  font-size: 16px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+  margin-top: 8px;
+  box-shadow: 0 4px 14px rgba(30, 64, 175, 0.25);
+}
+.submit-btn:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(30, 64, 175, 0.3); }
+.submit-btn:disabled { background: var(--muted); cursor: not-allowed; box-shadow: none; transform: none; }
+
+/* Success message */
+.success-msg {
+  display: none;
+  text-align: center;
+  padding: 48px 24px;
+}
+.success-msg h3 {
+  font-size: 24px;
+  margin-bottom: 12px;
+  color: var(--primary);
+}
+.success-msg p {
+  color: var(--muted);
+  margin-bottom: 8px;
+  font-size: 15px;
+}
+.success-msg .order-id {
+  font-family: "SF Mono", "Fira Code", monospace;
+  font-size: 14px;
+  color: var(--text);
+  margin-top: 16px;
+  background: var(--bg);
+  display: inline-block;
+  padding: 8px 20px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+
+/* ══════════════════════════════════════
+   8. FAQ
+   ══════════════════════════════════════ */
+.faq {
+  padding: 80px 0;
+  background: var(--card);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.faq h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 48px;
+  letter-spacing: -0.3px;
+}
+.faq-list {
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  overflow: hidden;
+  transition: box-shadow 0.2s;
+}
+details[open] {
+  box-shadow: var(--shadow);
+}
+summary {
+  padding: 16px 20px;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  transition: background 0.2s;
+}
+summary:hover { background: rgba(0,0,0,0.02); }
+summary::-webkit-details-marker { display: none; }
+summary::after {
+  content: "+";
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--muted);
+  transition: transform 0.2s;
+}
+details[open] summary::after {
+  content: "\2212";
+}
+details[open] summary {
+  border-bottom: 1px solid var(--border);
+}
+.faq-answer {
+  padding: 16px 20px;
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+/* ══════════════════════════════════════
+   9. Footer CTA
+   ══════════════════════════════════════ */
+.footer-cta {
+  padding: 80px 0;
+  background: var(--gradient-cta);
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+.footer-cta::before {
+  content: "";
+  position: absolute;
+  top: -50%;
+  left: -20%;
+  width: 500px;
+  height: 500px;
+  background: radial-gradient(circle, rgba(255,255,255,0.08) 0%, transparent 60%);
+  pointer-events: none;
+}
+.footer-cta h2 {
+  font-size: 32px;
+  font-weight: 800;
+  color: #fff;
+  margin-bottom: 14px;
+  letter-spacing: -0.3px;
+  position: relative;
+}
+.footer-cta p {
+  font-size: 17px;
+  color: rgba(255,255,255,0.85);
+  margin-bottom: 32px;
+  position: relative;
+}
+.footer-cta-btn {
+  display: inline-block;
+  background: #fff;
+  color: var(--primary);
+  text-decoration: none;
+  font-size: 16px;
+  font-weight: 700;
+  padding: 15px 40px;
+  border-radius: var(--radius);
+  box-shadow: 0 4px 14px rgba(0,0,0,0.15);
+  transition: transform 0.2s, box-shadow 0.2s;
+  position: relative;
+}
+.footer-cta-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+}
+
+/* ══════════════════════════════════════
+   10. Footer
+   ══════════════════════════════════════ */
+footer {
+  padding: 28px 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+}
+
+/* ── Reduced motion ── */
+@media (prefers-reduced-motion: reduce) {
+  .fade-section { opacity: 1; transform: none; transition: none; }
+  .hero-cta, .footer-cta-btn, .submit-btn, .feature-card, .pain-card { transition: none; }
+  .hero-badge::before { animation: none; }
+}
+
+/* ══════════════════════════════════════
+   Quota Modal
+   ══════════════════════════════════════ */
+.modal-overlay {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0,0,0,0.45);
+  z-index: 200;
+  align-items: center;
+  justify-content: center;
+}
+.modal-overlay.active { display: flex; }
+.modal-box {
+  background: var(--card);
+  border-radius: 12px;
+  padding: 36px 32px;
+  max-width: 440px;
+  width: 90%;
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.15);
+  animation: modalIn 0.25s ease;
+}
+@keyframes modalIn {
+  from { opacity: 0; transform: scale(0.95) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.modal-box h3 {
+  font-size: 20px;
+  font-weight: 700;
+  margin-bottom: 12px;
+  color: var(--text);
+}
+.modal-box p {
+  font-size: 15px;
+  color: var(--muted);
+  line-height: 1.7;
+  margin-bottom: 24px;
+}
+.modal-close-btn {
+  background: var(--primary);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius);
+  padding: 10px 28px;
+  font-size: 15px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.modal-close-btn:hover { background: var(--secondary); }
+
+/* ══════════════════════════════════════
+   Responsive: Mobile first adjustments
+   ══════════════════════════════════════ */
+@media (max-width: 640px) {
+  .hero { padding: 64px 0 56px; }
+  .hero h1 { font-size: 32px; }
+  .hero p { font-size: 16px; }
+
+  .pain-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .steps-row {
+    flex-direction: column;
+    align-items: center;
+    gap: 28px;
+  }
+  .step { max-width: 100%; }
+  .step-connector {
+    top: auto;
+    bottom: -16px;
+    left: 50%;
+    width: 2px;
+    height: 16px;
+    transform: translateX(-50%);
+  }
+
+  .features-grid {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .scope-columns {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .form-row { grid-template-columns: 1fr; }
+
+  .form-wrapper { padding: 24px 20px; }
+
+  .faq h2, .features h2, .steps h2, .pain h2, .scope h2, .form-section h2 {
+    font-size: 26px;
+  }
+
+  .footer-cta h2 { font-size: 26px; }
+
+  .form-wrapper { padding: 28px 22px; }
+}
+</style>
+</head>
+<body>
+
+<!-- ══════════ Header ══════════ -->
+<header>
+  <div class="container">
+    <div class="header-inner">
+      <a href="#" class="logo">WINDBORNE<span>OS</span></a>
+      <button class="lang-btn" id="langBtn" onclick="toggleLang()">中文</button>
+    </div>
+  </div>
+</header>
+
+<main>
+
+<!-- ══════════ 1. Hero ══════════ -->
+<section class="hero fade-section" id="hero">
+  <div class="container">
+    <div class="hero-badge" data-zh="限时试点 &middot; 前 100 篇免费" data-en="Limited Pilot &middot; First 100 Articles Free">Limited Pilot &middot; First 100 Articles Free</div>
+    <h1 data-zh="一个主题，12 小时变成 4000 字 SEO 长文" data-en="Turn One Topic Into a 4,000-Word SEO Article in 12 Hours">Turn One Topic Into a 4,000-Word SEO Article in 12 Hours</h1>
+    <p data-zh="你提需求，AI 调研、撰写、优化，真人编辑逐篇审核后交付到你邮箱。" data-en="You submit a brief. Our AI researches, writes, and optimizes. A human editor reviews it before delivery.">You submit a brief. Our AI researches, writes, and optimizes. A human editor reviews it before delivery.</p>
+    <a href="#form" class="hero-cta" data-zh="免费获取你的第一篇文章" data-en="Get Your First Article Free">Get Your First Article Free</a>
+  </div>
+</section>
+
+<!-- ══════════ 2. Pain Points ══════════ -->
+<section class="pain fade-section" id="pain">
+  <div class="container">
+    <h2 data-zh="SEO 内容是不是一直在拖你后腿？" data-en="Sound Familiar?">Sound Familiar?</h2>
+    <div class="pain-grid">
+      <div class="pain-card">
+        <span class="pain-icon" aria-hidden="true">$</span>
+        <h3 data-zh="一篇文章 $200+，还不一定能用" data-en="$200+ Per Article, and It Might Not Even Rank">$200+ Per Article, and It Might Not Even Rank</h3>
+        <p data-zh="外包写手收费高、质量波动大。花了钱拿到的文章可能连关键词调研都没做，发了也没流量。" data-en="Freelance writers are expensive and inconsistent. You pay top dollar and still get articles with no keyword strategy, no structure, no rankings.">Freelance writers are expensive and inconsistent. You pay top dollar and still get articles with no keyword strategy, no structure, no rankings.</p>
+      </div>
+      <div class="pain-card">
+        <span class="pain-icon" aria-hidden="true">&#9201;</span>
+        <h3 data-zh="一篇文章耗两天，业务没人管" data-en="2 Days Per Article. Your Business Can't Wait.">2 Days Per Article. Your Business Can't Wait.</h3>
+        <p data-zh="关键词调研、大纲、写作、优化——做完一篇要 8-15 小时。你是创始人，不是内容编辑。" data-en="Keyword research, outlining, writing, optimizing — one article eats 8-15 hours. You're a founder, not a content editor.">Keyword research, outlining, writing, optimizing — one article eats 8-15 hours. You're a founder, not a content editor.</p>
+      </div>
+      <div class="pain-card">
+        <span class="pain-icon" aria-hidden="true">&#9888;</span>
+        <h3 data-zh="ChatGPT 直出？Google 不买账" data-en="Raw ChatGPT Output? Google Sees Right Through It.">Raw ChatGPT Output? Google Sees Right Through It.</h3>
+        <p data-zh="AI 直接生成的文章千篇一律，没有深度、没有数据、没有真实观点。搜索引擎正在大规模降权这类内容。" data-en="Generic AI content has no depth, no data, no real perspective. Search engines are actively demoting it. Your competitors who invest in quality will outrank you.">Generic AI content has no depth, no data, no real perspective. Search engines are actively demoting it. Your competitors who invest in quality will outrank you.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 3. How It Works ══════════ -->
+<section class="steps fade-section" id="steps">
+  <div class="container">
+    <h2 data-zh="从提交到发布，只需三步" data-en="From Brief to Published — Three Steps">From Brief to Published — Three Steps</h2>
+    <div class="steps-row">
+      <div class="step">
+        <div class="step-num">1</div>
+        <h3 data-zh="告诉我们写什么" data-en="Tell Us What to Write">Tell Us What to Write</h3>
+        <p data-zh="2 分钟填个表：主题、受众、语言。关键词可以留空，我们帮你调研。" data-en="2-minute form: topic, audience, language. Leave keywords blank — we'll research them for you.">2-minute form: topic, audience, language. Leave keywords blank — we'll research them for you.</p>
+        <div class="step-connector"></div>
+      </div>
+      <div class="step">
+        <div class="step-num">2</div>
+        <h3 data-zh="AI + 真人完成全流程" data-en="AI + Humans Do the Heavy Lifting">AI + Humans Do the Heavy Lifting</h3>
+        <p data-zh="关键词调研 → 大纲 → 撰写 → SEO 优化 → 人工审核——你不用参与任何环节。" data-en="Keyword research, outline, draft, SEO optimization, human review — you don't lift a finger.">Keyword research, outline, draft, SEO optimization, human review — you don't lift a finger.</p>
+        <div class="step-connector"></div>
+      </div>
+      <div class="step">
+        <div class="step-num">3</div>
+        <h3 data-zh="收邮件，直接发布" data-en="Check Your Inbox. Hit Publish.">Check Your Inbox. Hit Publish.</h3>
+        <p data-zh="12 小时内收到 Markdown 成品，复制粘贴到你的 CMS 就能上线。" data-en="Markdown article in your inbox within 12 hours. Copy, paste into your CMS, done.">Markdown article in your inbox within 12 hours. Copy, paste into your CMS, done.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 4. Features ══════════ -->
+<section class="features fade-section" id="features">
+  <div class="container">
+    <h2 data-zh="为什么选我们，而不是自己写或找外包" data-en="Why Us Instead of DIY or Freelancers">Why Us Instead of DIY or Freelancers</h2>
+    <div class="features-grid">
+
+      <div class="feature-card">
+        <div class="feature-icon" aria-hidden="true">&#9733;</div>
+        <h3 data-zh="AI 写初稿，真人把关质量" data-en="AI Drafts It. A Human Approves It.">AI Drafts It. A Human Approves It.</h3>
+        <p data-zh="每篇文章都经过真人编辑审核事实、逻辑和 SEO 规范。不合格？打回重做，直到过关。" data-en="Every article is reviewed by a human editor for facts, logic, and SEO. Doesn't pass? It gets sent back and redone.">Every article is reviewed by a human editor for facts, logic, and SEO. Doesn't pass? It gets sent back and redone.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" aria-hidden="true">&#9776;</div>
+        <h3 data-zh="不只是写文章——整套 SEO 帮你做了" data-en="We Don't Just Write — We Do Your Entire SEO Workflow">We Don't Just Write — We Do Your Entire SEO Workflow</h3>
+        <p data-zh="关键词调研、竞品分析、大纲规划、正文撰写、SEO 优化——全部自动化完成。你只需要提交一个主题。" data-en="Keyword research, competitor analysis, outline, draft, SEO optimization — all done automatically. You just submit one topic.">Keyword research, competitor analysis, outline, draft, SEO optimization — all done automatically. You just submit one topic.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" aria-hidden="true">&#127760;</div>
+        <h3 data-zh="中文英文，一次搞定两个市场" data-en="Chinese + English. Two Markets, One Brief.">Chinese + English. Two Markets, One Brief.</h3>
+        <p data-zh="同一个主题分别提交中英文版本，同时覆盖国内和海外搜索流量。" data-en="Submit the same topic in both languages. Cover domestic and international search traffic at once.">Submit the same topic in both languages. Cover domestic and international search traffic at once.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" aria-hidden="true">&#9889;</div>
+        <h3 data-zh="12 小时交付，不是 2 周" data-en="12-Hour Delivery. Not 2 Weeks.">12-Hour Delivery. Not 2 Weeks.</h3>
+        <p data-zh="传统外包要等 1-2 周，而且还得来回改。我们 12 小时一步到位。" data-en="Freelancers take 1-2 weeks and still need revisions. We deliver in 12 hours, ready to go.">Freelancers take 1-2 weeks and still need revisions. We deliver in 12 hours, ready to go.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" aria-hidden="true">&#128196;</div>
+        <h3 data-zh="Markdown 格式，复制粘贴就上线" data-en="Markdown Format. Copy, Paste, Publish.">Markdown Format. Copy, Paste, Publish.</h3>
+        <p data-zh="含完整标题层级和 meta description，直接粘贴到 WordPress、Ghost 或 Notion。" data-en="Complete with heading hierarchy and meta description. Paste into WordPress, Ghost, or Notion — done.">Complete with heading hierarchy and meta description. Paste into WordPress, Ghost, or Notion — done.</p>
+      </div>
+
+      <div class="feature-card">
+        <div class="feature-icon" aria-hidden="true">&#127873;</div>
+        <h3 data-zh="免费试，不要钱，没套路" data-en="Free to Try. No Card. No Catch.">Free to Try. No Card. No Catch.</h3>
+        <p data-zh="前 100 篇完全免费。不满意就不用了——没有合同，没有扣费，没有自动续订。" data-en="First 100 articles free. Don't like it? Walk away — no contract, no charge, no auto-renewal.">First 100 articles free. Don't like it? Walk away — no contract, no charge, no auto-renewal.</p>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 5. Scope ══════════ -->
+<section class="scope fade-section" id="scope">
+  <div class="container">
+    <h2 data-zh="我们最擅长这些" data-en="What We're Best At">What We're Best At</h2>
+    <div class="scope-columns">
+      <div class="scope-col scope-col--yes">
+        <h3><span aria-hidden="true">&#10003;</span> <span data-zh="我们的主场" data-en="Our Sweet Spot">Our Sweet Spot</span></h3>
+        <ul>
+          <li data-zh="行业深度分析与趋势洞察" data-en="Industry deep-dives & trend analysis">Industry deep-dives & trend analysis</li>
+          <li data-zh="产品对比评测与选购指南" data-en="Product comparisons & buyer's guides">Product comparisons & buyer's guides</li>
+          <li data-zh="技术教程与实操指南" data-en="Technical tutorials & how-to guides">Technical tutorials & how-to guides</li>
+          <li data-zh="3000-5000 字 SEO 长文" data-en="3,000-5,000 word SEO pillar content">3,000-5,000 word SEO pillar content</li>
+          <li data-zh="中文 / English 双语" data-en="Chinese & English bilingual">Chinese & English bilingual</li>
+        </ul>
+      </div>
+      <div class="scope-col scope-col--no">
+        <h3><span aria-hidden="true">&#10007;</span> <span data-zh="不是我们的菜" data-en="Not Our Thing">Not Our Thing</span></h3>
+        <ul>
+          <li data-zh="新闻稿 / 时效性内容" data-en="Press releases / breaking news">Press releases / breaking news</li>
+          <li data-zh="社交媒体短文 / 推文" data-en="Social media posts / tweets">Social media posts / tweets</li>
+          <li data-zh="广告文案 / 营销邮件" data-en="Ad copy / email campaigns">Ad copy / email campaigns</li>
+          <li data-zh="学术论文 / 法律文件" data-en="Academic papers / legal docs">Academic papers / legal docs</li>
+          <li data-zh="小说 / 创意写作" data-en="Fiction / creative writing">Fiction / creative writing</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 6. Form ══════════ -->
+<section class="form-section fade-section" id="form">
+  <div class="container--narrow">
+    <h2 data-zh="你的下一篇文章，从这里开始" data-en="Your Next Article Starts Here">Your Next Article Starts Here</h2>
+    <p class="form-subtitle" data-zh="2 分钟填完，12 小时后收到成品。不需要注册，不需要信用卡。" data-en="2 minutes to fill out. 12 hours to deliver. No signup, no credit card.">2 minutes to fill out. 12 hours to deliver. No signup, no credit card.</p>
+
+    <div class="form-wrapper" id="formWrapper">
+      <form id="orderForm">
+
+        <label>
+          <span><span data-zh="文章主题" data-en="Article Topic">文章主题</span><span class="req">*</span></span>
+          <span class="hint" data-zh="你希望这篇文章讲什么？" data-en="What should the article be about?">What should the article be about?</span>
+          <input type="text" name="topic" required data-ph-zh="例：2026 年跨境电商独立站 SEO 完全指南" data-ph-en="e.g., The Complete Guide to E-commerce SEO in 2026">
+        </label>
+
+        <label>
+          <span data-zh="目标关键词" data-en="Target Keywords">目标关键词</span>
+          <span class="hint" data-zh="留空也行——我们帮你调研" data-en="Leave blank and we'll research them for you">Leave blank and we'll research them for you</span>
+          <input type="text" name="keywords" data-ph-zh="例：跨境电商 SEO, 独立站优化" data-ph-en="e.g., ecommerce SEO, Shopify optimization">
+        </label>
+
+        <label>
+          <span><span data-zh="目标受众" data-en="Target Audience">目标受众</span><span class="req">*</span></span>
+          <span class="hint" data-zh="谁会读这篇文章？" data-en="Who will read this article?">谁会读这篇文章？</span>
+          <input type="text" name="audience" required data-ph-zh="例：跨境电商卖家、独立站运营" data-ph-en="e.g., E-commerce store owners, marketers">
+        </label>
+
+        <div class="form-row">
+          <label>
+            <span><span data-zh="文章语言" data-en="Article Language">文章语言</span><span class="req">*</span></span>
+            <select name="language" required>
+              <option value="zh" data-zh="中文" data-en="Chinese">中文</option>
+              <option value="en" data-zh="English" data-en="English">English</option>
+            </select>
+          </label>
+          <label>
+            <span data-zh="文章风格" data-en="Writing Style">文章风格</span>
+            <select name="style">
+              <option value="professional" data-zh="专业严谨" data-en="Professional">专业严谨</option>
+              <option value="casual" data-zh="轻松易懂" data-en="Casual & Accessible">轻松易懂</option>
+              <option value="brand" data-zh="品牌调性" data-en="Brand Voice">品牌调性</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="form-row">
+          <label>
+            <span data-zh="字数偏好" data-en="Word Count Preference">字数偏好</span>
+            <select name="word_count">
+              <option value="3000">~3000</option>
+              <option value="4000" selected>~4000</option>
+              <option value="5000">~5000</option>
+            </select>
+          </label>
+          <label>
+            <span><span data-zh="联系邮箱" data-en="Contact Email">联系邮箱</span><span class="req">*</span></span>
+            <input type="email" name="email" required data-ph-zh="your@email.com" data-ph-en="your@email.com">
+          </label>
+        </div>
+
+        <label>
+          <span data-zh="公司 / 品牌名" data-en="Company / Brand Name">公司 / 品牌名</span>
+          <input type="text" name="company" data-ph-zh="例：WindborneOS" data-ph-en="e.g., WindborneOS">
+        </label>
+
+        <label>
+          <span data-zh="品牌调性描述" data-en="Brand Voice Description">品牌调性描述</span>
+          <span class="hint" data-zh="如果选了"品牌调性"风格，请描述你的品牌语气和风格" data-en="If you chose 'Brand Voice' style, describe your brand's tone and style">如果选了"品牌调性"风格，请描述你的品牌语气和风格</span>
+          <textarea name="brand_voice" rows="2" data-ph-zh="例：专业但不呆板，偶尔幽默，偏好短句" data-ph-en="e.g., Professional but not stiff, occasionally humorous, prefers short sentences"></textarea>
+        </label>
+
+        <label>
+          <span data-zh="参考附件（供人工审核参考）" data-en="Reference Files (for human reviewer)">Reference Files (for human reviewer)</span>
+          <span class="hint" data-zh="品牌指南、竞品文章等，编辑审核时参考。单文件 ≤5MB" data-en="Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.">Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.</span>
+          <input type="file" name="attachments" multiple accept=".pdf,.doc,.docx,.txt,.md">
+        </label>
+
+        <label>
+          <span data-zh="补充说明" data-en="Additional Notes">补充说明</span>
+          <textarea name="notes" rows="3" data-ph-zh="其他要求、竞品链接、参考文章等..." data-ph-en="Other requirements, competitor links, reference articles..."></textarea>
+        </label>
+
+        <button type="submit" class="submit-btn" id="submitBtn" data-zh="免费获取文章" data-en="Get My Free Article">Get My Free Article</button>
+      </form>
+
+      <div class="success-msg" id="successMsg">
+        <h3 id="successTitle"></h3>
+        <p id="successBody"></p>
+        <p id="successNote"></p>
+        <div class="order-id" id="orderId"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 7. FAQ ══════════ -->
+<section class="faq fade-section" id="faq">
+  <div class="container--narrow">
+    <h2 data-zh="你可能想知道" data-en="You Might Be Wondering">You Might Be Wondering</h2>
+    <div class="faq-list">
+
+      <details>
+        <summary data-zh="「AI 生产」不就是 ChatGPT 套壳吗？" data-en="&quot;AI-produced&quot; — so it's just a ChatGPT wrapper?">&quot;AI-produced&quot; — so it's just a ChatGPT wrapper?</summary>
+        <div class="faq-answer" data-zh="不是。我们的 AI 运行一个 13 步 SEO 工作流：种子词提取 → 关键词聚类 → 价值评估 → 内容缺口分析 → 大纲 → 撰写 → SEO 终检。每一步输出都经过结构化校验。最后由真人审核员检查事实、逻辑和可读性——不合格会打回重做。ChatGPT 做不了这个。" data-en="No. Our AI runs a 13-step SEO pipeline: seed extraction, keyword clustering, value assessment, content gap analysis, outlining, writing, and SEO audit. Each step has structured validation. Then a human editor reviews for accuracy, logic, and readability — and sends it back if it doesn't pass. ChatGPT can't do this.">No. Our AI runs a 13-step SEO pipeline: seed extraction, keyword clustering, value assessment, content gap analysis, outlining, writing, and SEO audit. Each step has structured validation. Then a human editor reviews for accuracy, logic, and readability — and sends it back if it doesn't pass. ChatGPT can't do this.</div>
+      </details>
+
+      <details>
+        <summary data-zh="真的免费？有什么套路？" data-en="Actually free? What's the catch?">Actually free? What's the catch?</summary>
+        <div class="faq-answer" data-zh="没有套路。试点阶段前 100 篇完全免费，没有合同、没有信用卡、没有自动续费。我们需要真实用户的反馈来打磨产品，所以你用服务，我们收反馈——双赢。试点结束后会根据反馈定价，届时提前通知。" data-en="No catch. The first 100 articles during the pilot are completely free. No contract, no credit card, no auto-renewal. We need real user feedback to refine the product — you get free content, we get data. After the pilot, pricing will be based on feedback, and you'll be notified in advance.">No catch. The first 100 articles during the pilot are completely free. No contract, no credit card, no auto-renewal. We need real user feedback to refine the product — you get free content, we get data. After the pilot, pricing will be based on feedback, and you'll be notified in advance.</div>
+      </details>
+
+      <details>
+        <summary data-zh="我能提交英文主题吗？" data-en="Can I submit topics in English?">Can I submit topics in English?</summary>
+        <div class="faq-answer" data-zh="当然。中文和英文都支持——表单里选择语言就行。你甚至可以同一个主题提交两次，分别生成中英版本，覆盖两个市场。" data-en="Absolutely. Both Chinese and English are supported — just pick the language in the form. You can even submit the same topic twice for both languages to cover two markets.">Absolutely. Both Chinese and English are supported — just pick the language in the form. You can even submit the same topic twice for both languages to cover two markets.</div>
+      </details>
+
+      <details>
+        <summary data-zh="文章不满意怎么办？" data-en="What if I don't like the article?">What if I don't like the article?</summary>
+        <div class="faq-answer" data-zh="每篇文章包含一次免费修改。收到后回复邮件，告诉我们哪里需要改，24 小时内交付修订版。" data-en="Each article includes one free revision. Reply to the delivery email with your feedback, and we'll send a revised version within 24 hours.">Each article includes one free revision. Reply to the delivery email with your feedback, and we'll send a revised version within 24 hours.</div>
+      </details>
+
+    </div>
+  </div>
+</section>
+
+<!-- ══════════ 8. Footer CTA ══════════ -->
+<section class="footer-cta fade-section" id="cta">
+  <div class="container">
+    <h2 data-zh="2 分钟提交，12 小时拿到成品" data-en="2 Minutes to Submit. 12 Hours to Deliver.">2 Minutes to Submit. 12 Hours to Deliver.</h2>
+    <p data-zh="你负责告诉我们写什么，剩下的交给我们。免费，没有套路。" data-en="You tell us what to write. We handle everything else. Free, no strings attached.">You tell us what to write. We handle everything else. Free, no strings attached.</p>
+    <a href="#form" class="footer-cta-btn" data-zh="免费获取第一篇文章" data-en="Get My Free Article">Get My Free Article</a>
+  </div>
+</section>
+
+</main>
+
+<!-- ══════════ Footer ══════════ -->
+<footer>
+  <div class="container">
+    <span>WindborneOS &copy; 2026</span>
+  </div>
+</footer>
+
+<!-- ══════════ Quota Modal ══════════ -->
+<div class="modal-overlay" id="quotaModal">
+  <div class="modal-box">
+    <h3 id="quotaModalTitle" data-zh="试点名额已满" data-en="Pilot Quota Reached">Pilot Quota Reached</h3>
+    <p id="quotaModalBody" data-zh="感谢你的关注！试点阶段的免费名额已全部用完。我们正在准备正式版本，届时会开放更多名额并提供有竞争力的定价。请关注我们的最新动态。" data-en="Thank you for your interest! All free pilot spots have been claimed. We are preparing our official launch with more capacity and competitive pricing. Stay tuned for updates.">Thank you for your interest! All free pilot spots have been claimed. We are preparing our official launch with more capacity and competitive pricing. Stay tuned for updates.</p>
+    <button class="modal-close-btn" onclick="closeQuotaModal()" data-zh="知道了" data-en="Got It">Got It</button>
+  </div>
+</div>
+
+<script>
+/* ── Language Toggle ── */
+var currentLang = 'en';
+
+function toggleLang() {
+  currentLang = currentLang === 'zh' ? 'en' : 'zh';
+  document.getElementById('langBtn').textContent = currentLang === 'zh' ? 'EN' : '\u4E2D\u6587';
+  document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
+
+  /* Switch all data-zh / data-en text */
+  var els = document.querySelectorAll('[data-zh]');
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i];
+    var val = el.getAttribute('data-' + currentLang);
+    if (val !== null) {
+      /* For option elements, set both textContent and display text */
+      el.textContent = val;
+    }
+  }
+
+  /* Switch placeholders */
+  var phEls = document.querySelectorAll('[data-ph-zh]');
+  for (var j = 0; j < phEls.length; j++) {
+    var phEl = phEls[j];
+    var phVal = phEl.getAttribute('data-ph-' + currentLang);
+    if (phVal !== null) {
+      phEl.placeholder = phVal;
+    }
+  }
+
+  /* Update page title */
+  document.title = currentLang === 'zh'
+    ? 'SEO \u6587\u7AE0\u8BD5\u70B9\u670D\u52A1 \u2014 WindborneOS'
+    : 'SEO Article Pilot \u2014 WindborneOS';
+}
+
+/* ── Quota Modal ── */
+function showQuotaModal() {
+  document.getElementById('quotaModal').classList.add('active');
+}
+function closeQuotaModal() {
+  document.getElementById('quotaModal').classList.remove('active');
+}
+document.getElementById('quotaModal').addEventListener('click', function(e) {
+  if (e.target === this) closeQuotaModal();
+});
+
+/* ── Initialize: default to English ── */
+(function initDefaults() {
+  /* Set placeholders to English */
+  var phEls = document.querySelectorAll('[data-ph-zh]');
+  for (var i = 0; i < phEls.length; i++) {
+    phEls[i].placeholder = phEls[i].getAttribute('data-ph-en');
+  }
+  /* Set all data-en text as default */
+  var els = document.querySelectorAll('[data-en]');
+  for (var j = 0; j < els.length; j++) {
+    var val = els[j].getAttribute('data-en');
+    if (val !== null) els[j].textContent = val;
+  }
+})();
+
+/* ── Form Submission ── */
+document.getElementById('orderForm').addEventListener('submit', function(e) {
+  e.preventDefault();
+  var btn = document.getElementById('submitBtn');
+  btn.disabled = true;
+  btn.textContent = currentLang === 'zh' ? '\u751F\u6210\u4E2D...' : 'Creating your article...';
+
+  var form = document.getElementById('orderForm');
+  var fd = new FormData(form);
+
+  /* Always send JSON — encode files as base64 */
+  var data = {};
+  fd.forEach(function(value, key) {
+    if (key !== 'attachments') data[key] = value;
+  });
+
+  var fileInput = form.querySelector('input[type="file"]');
+  var files = fileInput && fileInput.files ? fileInput.files : [];
+
+  if (files.length > 0) {
+    var readers = [];
+    for (var fi = 0; fi < files.length; fi++) {
+      readers.push((function(file) {
+        return new Promise(function(resolve, reject) {
+          if (file.size > 5 * 1024 * 1024) {
+            reject(new Error(currentLang === 'zh'
+              ? '\u6587\u4EF6 "' + file.name + '" \u8D85\u8FC7 5MB \u9650\u5236'
+              : 'File "' + file.name + '" exceeds 5MB limit'));
+            return;
+          }
+          var reader = new FileReader();
+          reader.onload = function() { resolve({ name: file.name, type: file.type, size: file.size, data: reader.result }); };
+          reader.onerror = function() { reject(new Error('Failed to read ' + file.name)); };
+          reader.readAsDataURL(file);
+        });
+      })(files[fi]));
+    }
+    Promise.all(readers).then(function(encoded) {
+      data.attachments = encoded;
+      sendJSON(data);
+    }).catch(handleError);
+  } else {
+    sendJSON(data);
+  }
+
+  function sendJSON(payload) {
+    fetch('/api/landing/submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    })
+    .then(handleResponse)
+    .catch(handleError);
+  }
+
+  function handleResponse(resp) {
+    if (!resp.ok) {
+      return resp.json().catch(function() { return {}; }).then(function(err) {
+        if (resp.status === 429 || err.quota_reached) {
+          showQuotaModal();
+          btn.disabled = false;
+          btn.textContent = currentLang === 'zh' ? '\u514D\u8D39\u83B7\u53D6\u6587\u7AE0' : 'Get My Free Article';
+          return;
+        }
+        throw new Error(err.detail || err.message || 'Submission failed');
+      });
+    }
+    return resp.json().then(function(result) {
+      form.style.display = 'none';
+      var successEl = document.getElementById('successMsg');
+      successEl.style.display = 'block';
+      var isZh = currentLang === 'zh';
+      if (result.status === 'task_created') {
+        document.getElementById('successTitle').textContent = isZh ? '已收到！文章生产已启动。' : 'Received! Your article is in production.';
+        document.getElementById('successBody').textContent = isZh ? 'AI 正在调研关键词、撰写内容，真人编辑审核后发到你邮箱。' : 'Our AI is researching and writing. A human editor will review it before delivery.';
+        document.getElementById('successNote').textContent = isZh ? '预计 12 小时内交付，请留意收件箱。' : 'Expect delivery within 12 hours. Check your inbox (and spam folder).';
+      } else {
+        document.getElementById('successTitle').textContent = isZh ? '已收到你的需求！' : 'Request received!';
+        document.getElementById('successBody').textContent = isZh ? '我们会人工确认后安排生产，届时邮件通知你。' : 'Our team will review your request and begin production. We\'ll notify you by email.';
+        document.getElementById('successNote').textContent = isZh ? '通常在 24 小时内确认。' : 'Usually confirmed within 24 hours.';
+      }
+      var prefix = isZh ? '\u8BA2\u5355\u7F16\u53F7\uFF1A' : 'Order ID: ';
+      document.getElementById('orderId').textContent = prefix + (result.order_id || '--');
+    });
+  }
+
+  function handleError(err) {
+    var prefix = currentLang === 'zh' ? '\u63D0\u4EA4\u5931\u8D25\uFF1A' : 'Failed: ';
+    alert(prefix + err.message);
+    btn.disabled = false;
+    btn.textContent = currentLang === 'zh' ? '\u514D\u8D39\u83B7\u53D6\u6587\u7AE0' : 'Get My Free Article';
+  }
+});
+
+/* ── Scroll fade-in (IntersectionObserver) ── */
+(function initFadeIn() {
+  var sections = document.querySelectorAll('.fade-section');
+
+  if ('IntersectionObserver' in window) {
+    var observer = new IntersectionObserver(function(entries) {
+      for (var i = 0; i < entries.length; i++) {
+        if (entries[i].isIntersecting) {
+          entries[i].target.classList.add('visible');
+          observer.unobserve(entries[i].target);
+        }
+      }
+    }, {
+      threshold: 0.12,
+      rootMargin: '0px 0px -40px 0px'
+    });
+
+    for (var j = 0; j < sections.length; j++) {
+      observer.observe(sections[j]);
+    }
+  } else {
+    /* Fallback: show all immediately */
+    for (var k = 0; k < sections.length; k++) {
+      sections[k].classList.add('visible');
+    }
+  }
+})();
+</script>
+</body>
+</html>
