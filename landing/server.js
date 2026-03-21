@@ -326,6 +326,42 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // --- SEO: robots.txt + sitemap.xml ---
+  if (req.method === "GET" && req.url === "/robots.txt") {
+    const blogDir = path.join(__dirname, "blog");
+    const slugs = fs.existsSync(blogDir)
+      ? fs.readdirSync(blogDir).filter(f => f.endsWith(".md")).map(f => f.replace(/\.md$/, ""))
+      : [];
+    let txt = "User-agent: *\nAllow: /\n\nSitemap: https://windborneos.com/sitemap.xml\n";
+    res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
+    res.end(txt);
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/sitemap.xml") {
+    const blogDir = path.join(__dirname, "blog");
+    const articles = fs.existsSync(blogDir)
+      ? fs.readdirSync(blogDir).filter(f => f.endsWith(".md")).map(f => {
+          const content = fs.readFileSync(path.join(blogDir, f), "utf-8");
+          const metaMatch = content.match(/^<!--\s*(\{.+?\})\s*-->/s);
+          let date = new Date().toISOString().split("T")[0];
+          if (metaMatch) try { date = JSON.parse(metaMatch[1]).date || date; } catch {}
+          return { slug: f.replace(/\.md$/, ""), date };
+        })
+      : [];
+    const urls = [
+      `  <url><loc>https://windborneos.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+      `  <url><loc>https://windborneos.com/blog</loc><changefreq>weekly</changefreq><priority>0.8</priority></url>`,
+      ...articles.map(a =>
+        `  <url><loc>https://windborneos.com/blog/${a.slug}</loc><lastmod>${a.date}</lastmod><changefreq>monthly</changefreq><priority>0.7</priority></url>`
+      )
+    ];
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.join("\n")}\n</urlset>`;
+    res.writeHead(200, { "Content-Type": "application/xml; charset=utf-8" });
+    res.end(xml);
+    return;
+  }
+
   // --- Blog ---
   if (req.method === "GET" && req.url.startsWith("/blog")) {
     const urlPath = req.url.split("?")[0].replace(/\/$/, "");
