@@ -16,7 +16,7 @@ import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || "3000", 10);
-const MATRIX_API = process.env.MATRIX_API || "https://matrix-os.fly.dev";
+const MATRIX_API = process.env.MATRIX_API || "http://localhost:8080";
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 
 // Ensure data directory exists
@@ -87,19 +87,8 @@ async function createMatrixTask(order) {
     }),
   });
 
-  // accept might fail if room is deprecated — try latest
   if (!acceptResp.ok) {
-    const acceptResp2 = await fetch(`${MATRIX_API}/api/admin/accept-task`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        task_id: taskId,
-        room_definition_id: "seo_engine_room-v3",
-      }),
-    });
-    if (!acceptResp2.ok) {
-      console.error(`accept-task failed for both room versions`);
-    }
+    console.error(`accept-task failed: ${acceptResp.status} ${await acceptResp.text()}`);
   }
 
   return taskId;
@@ -234,9 +223,7 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({
           order_id: orderId,
           task_id: taskId,
-          message: data.language === "zh"
-            ? "已收到，我们将在 12 小时内通过邮件发送成品。"
-            : "Received. We will deliver your article via email within 12 hours.",
+          status: taskId ? "task_created" : "pending",
         }));
       } catch (err) {
         console.error("Submit error:", err);

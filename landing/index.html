@@ -1018,8 +1018,8 @@ footer {
         </label>
 
         <label>
-          <span data-zh="参考附件" data-en="Reference Attachments">参考附件</span>
-          <span class="hint" data-zh="上传参考资料（PDF、Word、TXT、MD 格式，可多选）" data-en="Upload reference files (PDF, Word, TXT, MD format, multiple allowed)">上传参考资料（PDF、Word、TXT、MD 格式，可多选）</span>
+          <span data-zh="参考附件（供人工审核参考）" data-en="Reference Files (for human reviewer)">Reference Files (for human reviewer)</span>
+          <span class="hint" data-zh="品牌指南、竞品文章等，编辑审核时参考。单文件 ≤5MB" data-en="Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.">Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.</span>
           <input type="file" name="attachments" multiple accept=".pdf,.doc,.docx,.txt,.md">
         </label>
 
@@ -1032,9 +1032,9 @@ footer {
       </form>
 
       <div class="success-msg" id="successMsg">
-        <h3 data-zh="搞定！你的文章正在生产中。" data-en="Done! Your article is being crafted.">Done! Your article is being crafted.</h3>
-        <p data-zh="AI 正在调研关键词、规划大纲、撰写内容。真人编辑审核后会发到你邮箱。" data-en="Our AI is researching, outlining, and writing right now. A human editor will review it before sending to your inbox.">Our AI is researching, outlining, and writing right now. A human editor will review it before sending to your inbox.</p>
-        <p data-zh="12 小时内查收邮件（也看看垃圾邮件文件夹）。" data-en="Check your inbox within 12 hours (and your spam folder, just in case).">Check your inbox within 12 hours (and your spam folder, just in case).</p>
+        <h3 id="successTitle"></h3>
+        <p id="successBody"></p>
+        <p id="successNote"></p>
         <div class="order-id" id="orderId"></div>
       </div>
     </div>
@@ -1231,8 +1231,18 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
       form.style.display = 'none';
       var successEl = document.getElementById('successMsg');
       successEl.style.display = 'block';
-      var prefix = currentLang === 'zh' ? '\u8BA2\u5355\u7F16\u53F7\uFF1A' : 'Order ID: ';
-      document.getElementById('orderId').textContent = prefix + (result.order_id || result.id || '--');
+      var isZh = currentLang === 'zh';
+      if (result.status === 'task_created') {
+        document.getElementById('successTitle').textContent = isZh ? '已收到！文章生产已启动。' : 'Received! Your article is in production.';
+        document.getElementById('successBody').textContent = isZh ? 'AI 正在调研关键词、撰写内容，真人编辑审核后发到你邮箱。' : 'Our AI is researching and writing. A human editor will review it before delivery.';
+        document.getElementById('successNote').textContent = isZh ? '预计 12 小时内交付，请留意收件箱。' : 'Expect delivery within 12 hours. Check your inbox (and spam folder).';
+      } else {
+        document.getElementById('successTitle').textContent = isZh ? '已收到你的需求！' : 'Request received!';
+        document.getElementById('successBody').textContent = isZh ? '我们会人工确认后安排生产，届时邮件通知你。' : 'Our team will review your request and begin production. We\'ll notify you by email.';
+        document.getElementById('successNote').textContent = isZh ? '通常在 24 小时内确认。' : 'Usually confirmed within 24 hours.';
+      }
+      var prefix = isZh ? '\u8BA2\u5355\u7F16\u53F7\uFF1A' : 'Order ID: ';
+      document.getElementById('orderId').textContent = prefix + (result.order_id || '--');
     });
   }
 
