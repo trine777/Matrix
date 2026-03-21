@@ -1,0 +1,285 @@
+// Landing page backend — independent from Matrix core.
+// Receives form submissions, creates Matrix tasks, stores orders.
+//
+// Usage:
+//   MATRIX_API=https://matrix-os.fly.dev node server.js [port]
+//
+// Env vars:
+//   MATRIX_API    — Matrix API base URL (required)
+//   PORT          — listen port (default: 3000)
+//   DATA_DIR      — directory for orders.json (default: ./data)
+
+import http from "http";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = parseInt(process.env.PORT || "3000", 10);
+const MATRIX_API = process.env.MATRIX_API || "https://matrix-os.fly.dev";
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+
+// Ensure data directory exists
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const ORDERS_FILE = path.join(DATA_DIR, "orders.json");
+
+// --- Order storage (JSON file, good enough for 100 orders) ---
+
+function loadOrders() {
+  if (!fs.existsSync(ORDERS_FILE)) return [];
+  return JSON.parse(fs.readFileSync(ORDERS_FILE, "utf-8"));
+}
+
+function saveOrder(order) {
+  const orders = loadOrders();
+  orders.push(order);
+  fs.writeFileSync(ORDERS_FILE, JSON.stringify(orders, null, 2));
+}
+
+function getOrderCount() {
+  return loadOrders().length;
+}
+
+// --- Matrix API client ---
+
+async function createMatrixTask(order) {
+  const taskId = `task-landing-${order.order_id}`;
+  const idempotencyKey = `ik-landing-${order.order_id}`;
+
+  // create-task
+  const createResp = await fetch(`${MATRIX_API}/api/admin/create-task`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      task_id: taskId,
+      task_type: "seo_content",
+      requester_id: `landing:${order.email}`,
+      idempotency_key: idempotencyKey,
+      input_payload: {
+        topic: order.topic,
+        keywords: order.keywords || "",
+        audience: order.audience,
+        language: order.language,
+        style: order.style || "professional",
+        word_count: parseInt(order.word_count || "3000", 10),
+        company: order.company || "",
+        brand_voice: order.brand_voice || "",
+        notes: order.notes || "",
+        source: "landing_page",
+        email: order.email,
+      },
+    }),
+  });
+
+  if (!createResp.ok) {
+    const err = await createResp.text();
+    throw new Error(`create-task failed: ${createResp.status} ${err}`);
+  }
+
+  // accept-task
+  const acceptResp = await fetch(`${MATRIX_API}/api/admin/accept-task`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      task_id: taskId,
+      room_definition_id: "room-seo-engine-v1",
+    }),
+  });
+
+  // accept might fail if room is deprecated — try latest
+  if (!acceptResp.ok) {
+    const acceptResp2 = await fetch(`${MATRIX_API}/api/admin/accept-task`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        task_id: taskId,
+        room_definition_id: "seo_engine_room-v3",
+      }),
+    });
+    if (!acceptResp2.ok) {
+      console.error(`accept-task failed for both room versions`);
+    }
+  }
+
+  return taskId;
+}
+
+// --- HTTP Server ---
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+};
+
+function serveStatic(res, filePath) {
+  const fullPath = path.join(__dirname, filePath);
+  if (!fs.existsSync(fullPath)) {
+    res.writeHead(404);
+    res.end("Not Found");
+    return;
+  }
+  const ext = path.extname(fullPath);
+  const contentType = MIME_TYPES[ext] || "application/octet-stream";
+  const content = fs.readFileSync(fullPath);
+  res.writeHead(200, { "Content-Type": contentType });
+  res.end(content);
+}
+
+const server = http.createServer(async (req, res) => {
+  // CORS headers
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204);
+    res.end();
+    return;
+  }
+
+  // --- API: submit order ---
+  if (req.method === "POST" && req.url === "/api/landing/submit") {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", async () => {
+      try {
+        const raw = Buffer.concat(chunks);
+        if (raw.length > 10 * 1024 * 1024) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Payload too large (max 10MB)" }));
+          return;
+        }
+        const data = JSON.parse(raw.toString("utf-8"));
+
+        // Validate required fields
+        if (!data.topic || !data.audience || !data.email || !data.language) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Missing required fields: topic, audience, email, language" }));
+          return;
+        }
+
+        // Email format check
+        if (!data.email.includes("@")) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Invalid email format" }));
+          return;
+        }
+
+        // Check quota
+        const count = getOrderCount();
+        if (count >= 300) {
+          res.writeHead(429, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Pilot quota reached. Stay tuned for pricing.", quota_reached: true }));
+          return;
+        }
+
+        // Generate order ID
+        const orderId = `order-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+        // Save attachments to disk (strip base64 data from order JSON)
+        let attachmentMeta = [];
+        if (Array.isArray(data.attachments) && data.attachments.length > 0) {
+          const attDir = path.join(DATA_DIR, "attachments", orderId);
+          fs.mkdirSync(attDir, { recursive: true });
+          for (const att of data.attachments) {
+            if (!att.name || !att.data) continue;
+            const safeName = att.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
+            const match = att.data.match(/^data:[^;]+;base64,(.+)$/);
+            if (match) {
+              fs.writeFileSync(path.join(attDir, safeName), Buffer.from(match[1], "base64"));
+              attachmentMeta.push({ name: att.name, size: att.size || 0, saved: safeName });
+            }
+          }
+          delete data.attachments;
+        }
+
+        // Create Matrix task
+        let taskId = null;
+        try {
+          taskId = await createMatrixTask({ order_id: orderId, ...data });
+        } catch (err) {
+          console.error("Matrix task creation failed:", err.message);
+          // Still save the order — task can be created manually later
+        }
+
+        // Save order
+        const order = {
+          order_id: orderId,
+          task_id: taskId,
+          email: data.email,
+          topic: data.topic,
+          audience: data.audience,
+          language: data.language,
+          style: data.style || "professional",
+          word_count: data.word_count || "3000",
+          company: data.company || "",
+          brand_voice: data.brand_voice || "",
+          notes: data.notes || "",
+          attachments: attachmentMeta,
+          status: taskId ? "task_created" : "pending",
+          created_at: new Date().toISOString(),
+        };
+        saveOrder(order);
+
+        console.log(`[ORDER] ${orderId} | ${data.email} | ${data.topic.substring(0, 50)} | task=${taskId || "pending"}`);
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          order_id: orderId,
+          task_id: taskId,
+          message: data.language === "zh"
+            ? "已收到，我们将在 12 小时内通过邮件发送成品。"
+            : "Received. We will deliver your article via email within 12 hours.",
+        }));
+      } catch (err) {
+        console.error("Submit error:", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: "Internal error: " + err.message }));
+      }
+    });
+    return;
+  }
+
+  // --- API: list orders (token-protected) ---
+  if (req.method === "GET" && req.url.startsWith("/api/landing/orders")) {
+    const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "windborne-local-dev";
+    const authHeader = req.headers["authorization"] || "";
+    if (authHeader !== `Bearer ${ADMIN_TOKEN}`) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "unauthorized" }));
+      return;
+    }
+    const orders = loadOrders();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ count: orders.length, quota: 300, orders }));
+    return;
+  }
+
+  // --- Static files ---
+  if (req.method === "GET") {
+    const urlPath = req.url.split("?")[0];
+    if (urlPath === "/" || urlPath === "/index.html") {
+      serveStatic(res, "index.html");
+    } else {
+      serveStatic(res, urlPath);
+    }
+    return;
+  }
+
+  res.writeHead(404);
+  res.end("Not Found");
+});
+
+server.listen(PORT, () => {
+  console.log(`Landing server on :${PORT}`);
+  console.log(`  Matrix API: ${MATRIX_API}`);
+  console.log(`  Orders: ${ORDERS_FILE}`);
+  console.log(`  Quota: ${getOrderCount()}/300`);
+});
