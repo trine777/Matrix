@@ -68,6 +68,9 @@ async function createMatrixTask(order) {
         notes: order.notes || "",
         source: "landing_page",
         email: order.email,
+        ...(order.reference_files && order.reference_files.length > 0
+          ? { reference_files: order.reference_files }
+          : {}),
       },
     }),
   });
@@ -172,8 +175,9 @@ const server = http.createServer(async (req, res) => {
         // Generate order ID
         const orderId = `order-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
-        // Save attachments to disk (strip base64 data from order JSON)
+        // Save attachments to disk + extract text content for Matrix
         let attachmentMeta = [];
+        let referenceFiles = []; // text content to pass into Matrix task
         if (Array.isArray(data.attachments) && data.attachments.length > 0) {
           const attDir = path.join(DATA_DIR, "attachments", orderId);
           fs.mkdirSync(attDir, { recursive: true });
@@ -182,8 +186,14 @@ const server = http.createServer(async (req, res) => {
             const safeName = att.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 100);
             const match = att.data.match(/^data:[^;]+;base64,(.+)$/);
             if (match) {
-              fs.writeFileSync(path.join(attDir, safeName), Buffer.from(match[1], "base64"));
+              const buf = Buffer.from(match[1], "base64");
+              fs.writeFileSync(path.join(attDir, safeName), buf);
               attachmentMeta.push({ name: att.name, size: att.size || 0, saved: safeName });
+              // Include text files (≤100KB) as reference for the agent
+              const isText = /\.(md|txt|csv)$/i.test(att.name);
+              if (isText && buf.length <= 100 * 1024) {
+                referenceFiles.push({ name: att.name, content: buf.toString("utf-8") });
+              }
             }
           }
           delete data.attachments;
@@ -192,7 +202,7 @@ const server = http.createServer(async (req, res) => {
         // Create Matrix task
         let taskId = null;
         try {
-          taskId = await createMatrixTask({ order_id: orderId, ...data });
+          taskId = await createMatrixTask({ order_id: orderId, ...data, reference_files: referenceFiles });
         } catch (err) {
           console.error("Matrix task creation failed:", err.message);
           // Still save the order — task can be created manually later
