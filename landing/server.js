@@ -217,12 +217,17 @@ const server = http.createServer(async (req, res) => {
         }
         const data = JSON.parse(raw.toString("utf-8"));
 
-        // Validate required fields
-        if (!data.topic || !data.audience || !data.email || !data.language) {
+        // Validate required fields (only topic + email)
+        if (!data.topic || !data.email) {
           res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ detail: "Missing required fields: topic, audience, email, language" }));
+          res.end(JSON.stringify({ detail: "Missing required fields: topic, email" }));
           return;
         }
+        // Auto-fill defaults for optional fields
+        data.language = data.language || "en";
+        data.audience = data.audience || "auto";
+        data.style = data.style || "professional";
+        data.word_count = data.word_count || "4000";
 
         // Email format check
         if (!data.email.includes("@")) {

@@ -769,6 +769,13 @@ footer {
   .sample-card { padding: 20px; }
 }
 
+/* ── Form more options ── */
+.form-more { border: 1px solid var(--border); border-radius: var(--radius); margin-top: 4px; }
+.form-more summary { padding: 12px 16px; font-size: 14px; color: var(--muted); cursor: pointer; list-style: none; }
+.form-more summary::-webkit-details-marker { display: none; }
+.form-more summary::after { content: "+"; float: right; font-size: 18px; color: var(--muted); }
+.form-more[open] summary::after { content: "\2212"; }
+
 /* ── Reduced motion ── */
 @media (prefers-reduced-motion: reduce) {
   .fade-section { opacity: 1; transform: none; transition: none; }
@@ -901,10 +908,10 @@ footer {
 <!-- ══════════ 1. Hero ══════════ -->
 <section class="hero fade-section" id="hero">
   <div class="container">
-    <div class="hero-badge" data-zh="4,000 字 &middot; 60+ 引用 &middot; 12 小时交付" data-en="4,000 Words &middot; 60+ Citations &middot; 12-Hour Delivery">4,000 Words &middot; 60+ Citations &middot; 12-Hour Delivery</div>
-    <h1 data-zh="SEO 长文，有深度、有引用、能排名" data-en="SEO Articles With Real Depth, Real Sources, Real Rankings">SEO Articles With Real Depth, Real Sources, Real Rankings</h1>
-    <p data-zh="你提需求，AI 调研、撰写、优化，真人编辑逐篇审核后交付到你邮箱。不是 AI 直出——每篇文章 60+ 条外部引用。" data-en="You submit a brief. Our AI researches, writes, and optimizes. A human editor reviews every article. Not raw AI — each piece cites 60+ external sources.">You submit a brief. Our AI researches, writes, and optimizes. A human editor reviews every article. Not raw AI — each piece cites 60+ external sources.</p>
-    <a href="#samples" class="hero-cta" data-zh="看交付样稿" data-en="See a Sample Article">See a Sample Article</a>
+    <div class="hero-badge" data-zh="首篇免费 &middot; 12 小时交付" data-en="First Article Free &middot; 12-Hour Delivery">First Article Free &middot; 12-Hour Delivery</div>
+    <h1 data-zh="给我一个主题，12 小时后收到成品文章" data-en="Give Us a Topic. Get a Publish-Ready Article in 12 Hours.">Give Us a Topic. Get a Publish-Ready Article in 12 Hours.</h1>
+    <p data-zh="4000 字 SEO 长文，AI 撰写 + 真人审核，60+ 引用，Markdown 格式直接发布。" data-en="4,000-word SEO article. AI-written, human-reviewed. 60+ real citations. Markdown format, ready to publish.">4,000-word SEO article. AI-written, human-reviewed. 60+ real citations. Markdown format, ready to publish.</p>
+    <a href="#form" class="hero-cta" data-zh="免费试一篇" data-en="Try One Free">Try One Free</a>
   </div>
 </section>
 
@@ -1068,86 +1075,67 @@ footer {
 <!-- ══════════ 6. Form ══════════ -->
 <section class="form-section fade-section" id="form">
   <div class="container--narrow">
-    <h2 data-zh="看完样稿了？轮到你的主题了" data-en="Liked the Samples? Now Submit Your Topic.">Liked the Samples? Now Submit Your Topic.</h2>
-    <p class="form-subtitle" data-zh="同样的质量标准，同样的引用密度。2 分钟填完，12 小时交付。首篇免费。" data-en="Same quality standard. Same citation density. 2 minutes to submit, 12 hours to deliver. First article free.">Same quality standard. Same citation density. 2 minutes to submit, 12 hours to deliver. First article free.</p>
+    <h2 data-zh="试一篇" data-en="Try One Free">Try One Free</h2>
+    <p class="form-subtitle" data-zh="填主题和邮箱，12 小时后查收成品。" data-en="Enter your topic and email. Article delivered in 12 hours.">Enter your topic and email. Article delivered in 12 hours.</p>
 
     <div class="form-wrapper" id="formWrapper">
       <form id="orderForm">
 
         <label>
-          <span><span data-zh="文章主题" data-en="Article Topic">文章主题</span><span class="req">*</span></span>
-          <span class="hint" data-zh="你希望这篇文章讲什么？" data-en="What should the article be about?">What should the article be about?</span>
-          <input type="text" name="topic" required data-ph-zh="例：2026 年跨境电商独立站 SEO 完全指南" data-ph-en="e.g., The Complete Guide to E-commerce SEO in 2026">
-        </label>
-
-        <label>
-          <span data-zh="目标关键词" data-en="Target Keywords">目标关键词</span>
-          <span class="hint" data-zh="留空也行——我们帮你调研" data-en="Leave blank and we'll research them for you">Leave blank and we'll research them for you</span>
-          <input type="text" name="keywords" data-ph-zh="例：跨境电商 SEO, 独立站优化" data-ph-en="e.g., ecommerce SEO, Shopify optimization">
-        </label>
-
-        <label>
-          <span><span data-zh="目标受众" data-en="Target Audience">目标受众</span><span class="req">*</span></span>
-          <span class="hint" data-zh="谁会读这篇文章？" data-en="Who will read this article?">谁会读这篇文章？</span>
-          <input type="text" name="audience" required data-ph-zh="例：跨境电商卖家、独立站运营" data-ph-en="e.g., E-commerce store owners, marketers">
+          <span><span data-zh="文章主题" data-en="What should we write about?">What should we write about?</span><span class="req">*</span></span>
+          <input type="text" name="topic" required data-ph-zh="例：跨境电商独立站 SEO 完全指南" data-ph-en="e.g., The Complete Guide to E-commerce SEO">
         </label>
 
         <div class="form-row">
           <label>
-            <span><span data-zh="文章语言" data-en="Article Language">文章语言</span><span class="req">*</span></span>
-            <select name="language" required>
-              <option value="zh" data-zh="中文" data-en="Chinese">中文</option>
-              <option value="en" data-zh="English" data-en="English">English</option>
-            </select>
-          </label>
-          <label>
-            <span data-zh="文章风格" data-en="Writing Style">文章风格</span>
-            <select name="style">
-              <option value="professional" data-zh="专业严谨" data-en="Professional">专业严谨</option>
-              <option value="casual" data-zh="轻松易懂" data-en="Casual & Accessible">轻松易懂</option>
-              <option value="brand" data-zh="品牌调性" data-en="Brand Voice">品牌调性</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="form-row">
-          <label>
-            <span data-zh="字数偏好" data-en="Word Count Preference">字数偏好</span>
-            <select name="word_count">
-              <option value="3000">~3000</option>
-              <option value="4000" selected>~4000</option>
-              <option value="5000">~5000</option>
-            </select>
-          </label>
-          <label>
-            <span><span data-zh="联系邮箱" data-en="Contact Email">联系邮箱</span><span class="req">*</span></span>
+            <span><span data-zh="邮箱" data-en="Email">Email</span><span class="req">*</span></span>
             <input type="email" name="email" required data-ph-zh="your@email.com" data-ph-en="your@email.com">
           </label>
+          <label>
+            <span data-zh="语言" data-en="Language">Language</span>
+            <select name="language">
+              <option value="en">English</option>
+              <option value="zh" data-zh="中文" data-en="Chinese">中文</option>
+            </select>
+          </label>
         </div>
 
-        <label>
-          <span data-zh="公司 / 品牌名" data-en="Company / Brand Name">公司 / 品牌名</span>
-          <input type="text" name="company" data-ph-zh="例：WindborneOS" data-ph-en="e.g., WindborneOS">
-        </label>
+        <details class="form-more">
+          <summary data-zh="更多选项（可选）" data-en="More options (optional)">More options (optional)</summary>
+          <div style="display:flex;flex-direction:column;gap:16px;padding-top:16px">
+            <label>
+              <span data-zh="目标受众" data-en="Target Audience">Target Audience</span>
+              <input type="text" name="audience" data-ph-zh="例：创业者" data-ph-en="e.g., startup founders">
+            </label>
+            <label>
+              <span data-zh="目标关键词" data-en="Target Keywords">Target Keywords</span>
+              <input type="text" name="keywords" data-ph-zh="留空自动调研" data-ph-en="Leave blank for auto-research">
+            </label>
+            <div class="form-row">
+              <label>
+                <span data-zh="风格" data-en="Style">Style</span>
+                <select name="style">
+                  <option value="professional" data-en="Professional">Professional</option>
+                  <option value="casual" data-en="Casual">Casual</option>
+                </select>
+              </label>
+              <label>
+                <span data-zh="字数" data-en="Words">Words</span>
+                <select name="word_count">
+                  <option value="3000">~3000</option>
+                  <option value="4000" selected>~4000</option>
+                  <option value="5000">~5000</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              <span data-zh="补充说明" data-en="Notes">Notes</span>
+              <textarea name="notes" rows="2" data-ph-zh="其他要求..." data-ph-en="Any other requirements..."></textarea>
+            </label>
+          </div>
+        </details>
 
-        <label>
-          <span data-zh="品牌调性描述" data-en="Brand Voice Description">品牌调性描述</span>
-          <span class="hint" data-zh="如果选了"品牌调性"风格，请描述你的品牌语气和风格" data-en="If you chose 'Brand Voice' style, describe your brand's tone and style">如果选了"品牌调性"风格，请描述你的品牌语气和风格</span>
-          <textarea name="brand_voice" rows="2" data-ph-zh="例：专业但不呆板，偶尔幽默，偏好短句" data-ph-en="e.g., Professional but not stiff, occasionally humorous, prefers short sentences"></textarea>
-        </label>
-
-        <label>
-          <span data-zh="参考附件（供人工审核参考）" data-en="Reference Files (for human reviewer)">Reference Files (for human reviewer)</span>
-          <span class="hint" data-zh="品牌指南、竞品文章等，编辑审核时参考。单文件 ≤5MB" data-en="Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.">Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.</span>
-          <input type="file" name="attachments" multiple accept=".pdf,.doc,.docx,.txt,.md">
-        </label>
-
-        <label>
-          <span data-zh="补充说明" data-en="Additional Notes">补充说明</span>
-          <textarea name="notes" rows="3" data-ph-zh="其他要求、竞品链接、参考文章等..." data-ph-en="Other requirements, competitor links, reference articles..."></textarea>
-        </label>
-
-        <button type="submit" class="submit-btn" id="submitBtn" data-zh="提交我的主题" data-en="Submit My Topic">Submit My Topic</button>
+        <button type="submit" class="submit-btn" id="submitBtn" data-zh="免费试一篇" data-en="Get My Free Article">Get My Free Article</button>
       </form>
 
       <div class="success-msg" id="successMsg">
@@ -1340,7 +1328,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
         if (resp.status === 429 || err.quota_reached) {
           showQuotaModal();
           btn.disabled = false;
-          btn.textContent = currentLang === 'zh' ? '\u63D0\u4EA4\u6211\u7684\u4E3B\u9898' : 'Submit My Topic';
+          btn.textContent = currentLang === 'zh' ? '\u514D\u8D39\u8BD5\u4E00\u7BC7' : 'Get My Free Article';
           return;
         }
         throw new Error(err.detail || err.message || 'Submission failed');
@@ -1369,7 +1357,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
     var prefix = currentLang === 'zh' ? '\u63D0\u4EA4\u5931\u8D25\uFF1A' : 'Failed: ';
     alert(prefix + err.message);
     btn.disabled = false;
-    btn.textContent = currentLang === 'zh' ? '\u63D0\u4EA4\u6211\u7684\u4E3B\u9898' : 'Submit My Topic';
+    btn.textContent = currentLang === 'zh' ? '\u514D\u8D39\u8BD5\u4E00\u7BC7' : 'Get My Free Article';
   }
 });
 
