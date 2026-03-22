@@ -769,6 +769,29 @@ footer {
   .sample-card { padding: 20px; }
 }
 
+/* ══════════════════════════════════════
+   Comparison Section
+   ══════════════════════════════════════ */
+.compare { padding: 80px 0; background: var(--card); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.compare h2 { text-align: center; font-size: 32px; font-weight: 800; margin-bottom: 8px; letter-spacing: -0.3px; }
+.compare-sub { text-align: center; font-size: 15px; color: var(--muted); margin-bottom: 36px; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 900px; margin: 0 auto; }
+.compare-col { border-radius: var(--radius-lg); padding: 28px 24px; }
+.compare-col--bad { background: #FEF2F2; border: 1px solid #FECACA; }
+.compare-col--good { background: var(--green-bg); border: 1px solid #BBF7D0; }
+.compare-label { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 16px; }
+.compare-col--bad .compare-label { color: var(--pain-accent); }
+.compare-col--good .compare-label { color: var(--green); }
+.compare-text { font-size: 14px; line-height: 1.7; color: var(--text-secondary); margin-bottom: 16px; }
+.compare-text p { margin-bottom: 12px; }
+.compare-text a { color: var(--primary); text-decoration: none; }
+.compare-text strong { color: var(--pain-accent); }
+.compare-col--good .compare-text strong { color: var(--green); }
+.compare-verdict { font-size: 13px; font-weight: 600; padding: 8px 12px; border-radius: 6px; text-align: center; }
+.compare-col--bad .compare-verdict { color: var(--pain-accent); background: rgba(220,38,38,0.08); }
+.compare-col--good .compare-verdict { color: var(--green); background: rgba(5,150,105,0.08); }
+@media (max-width: 640px) { .compare-grid { grid-template-columns: 1fr; } }
+
 /* ── Form more options ── */
 .form-more { border: 1px solid var(--border); border-radius: var(--radius); margin-top: 4px; }
 .form-more summary { padding: 12px 16px; font-size: 14px; color: var(--muted); cursor: pointer; list-style: none; }
@@ -912,6 +935,32 @@ footer {
     <h1 data-zh="给我一个主题，12 小时后收到成品文章" data-en="Give Us a Topic. Get a Publish-Ready Article in 12 Hours.">Give Us a Topic. Get a Publish-Ready Article in 12 Hours.</h1>
     <p data-zh="4000 字 SEO 长文，AI 撰写 + 真人审核，60+ 引用，Markdown 格式直接发布。" data-en="4,000-word SEO article. AI-written, human-reviewed. 60+ real citations. Markdown format, ready to publish.">4,000-word SEO article. AI-written, human-reviewed. 60+ real citations. Markdown format, ready to publish.</p>
     <a href="#form" class="hero-cta" data-zh="免费试一篇" data-en="Try One Free">Try One Free</a>
+  </div>
+</section>
+
+<!-- ══════════ 1.5 Side-by-Side Comparison ══════════ -->
+<section class="compare fade-section" id="compare">
+  <div class="container">
+    <h2 data-zh="同一个主题，不同的产出" data-en="Same Topic. Different Output.">Same Topic. Different Output.</h2>
+    <p class="compare-sub" data-zh="左边是 ChatGPT 直接生成。右边是我们的交付。" data-en="Left: raw ChatGPT. Right: our delivery.">Left: raw ChatGPT. Right: our delivery.</p>
+    <div class="compare-grid">
+      <div class="compare-col compare-col--bad">
+        <div class="compare-label" data-zh="ChatGPT 直出" data-en="Raw ChatGPT">Raw ChatGPT</div>
+        <div class="compare-text">
+          <p>SEO content is an important part of any digital marketing strategy. <strong>Many businesses</strong> find that investing in quality content can lead to <strong>significant improvements</strong> in their search rankings. There are <strong>several key factors</strong> to consider when creating SEO content, including keyword research, content structure, and readability.</p>
+          <p>It's important to note that <strong>every business is different</strong>, and what works for one may not work for another. However, by following <strong>best practices</strong> and staying up to date with the latest trends, you can create content that resonates with your target audience.</p>
+        </div>
+        <div class="compare-verdict" data-zh="零引用 · 零数据 · 套话" data-en="0 citations · 0 data · generic filler">0 citations &middot; 0 data &middot; generic filler</div>
+      </div>
+      <div class="compare-col compare-col--good">
+        <div class="compare-label" data-zh="我们的交付" data-en="Our Output">Our Output</div>
+        <div class="compare-text">
+          <p>Freelance SEO writers charge $0.10&ndash;$0.50 per word, putting a 4,000-word article at $400&ndash;$2,000 (<a href="https://seoprofy.com/blog/saas-seo/">SeoProfy, 2025</a>). Companies publishing 16+ posts per month generate 3.5x more traffic than those publishing 0&ndash;4 (<a href="https://blog.hubspot.com/marketing/blogging-frequency-benchmarks">HubSpot</a>). At that rate, content alone costs $6,400&ndash;$32,000/month &mdash; before ad spend.</p>
+          <p>The Orbit Media 2024 blogger survey found the average blog post now takes 4 hours and 1 minute to produce, up from 2.5 hours in 2014 (<a href="https://www.orbitmedia.com/blog/blogging-statistics/">Orbit Media, 2024</a>). For a founder billing their time at $150/hour, each DIY article carries a $600 opportunity cost.</p>
+        </div>
+        <div class="compare-verdict" data-zh="3 条引用 · 具体数据 · 可验证" data-en="3 citations · specific data · verifiable">3 citations &middot; specific data &middot; verifiable</div>
+      </div>
+    </div>
   </div>
 </section>
 
