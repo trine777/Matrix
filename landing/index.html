@@ -1184,9 +1184,17 @@ footer {
           </div>
         </details>
 
-        <button type="submit" class="submit-btn" id="submitBtn" data-zh="提交并付款 $5" data-en="Submit & Pay $5">Submit &amp; Pay $5</button>
+        <button type="submit" class="submit-btn" id="submitBtn" data-zh="提交订单" data-en="Submit Order">Submit Order</button>
       </form>
 
+      <!-- Step 2: PayPal payment (shown after form submit) -->
+      <div id="paymentStep" style="display:none;text-align:center;padding:24px 0">
+        <h3 style="margin-bottom:8px" data-zh="订单已创建，请付款" data-en="Order Created — Complete Payment">Order Created — Complete Payment</h3>
+        <p style="color:var(--muted);margin-bottom:20px;font-size:14px" id="paymentOrderId"></p>
+        <div id="paypal-button-container" style="max-width:400px;margin:0 auto"></div>
+      </div>
+
+      <!-- Step 3: Success (shown after payment) -->
       <div class="success-msg" id="successMsg">
         <h3 id="successTitle"></h3>
         <p id="successBody"></p>
@@ -1316,7 +1324,9 @@ document.getElementById('quotaModal').addEventListener('click', function(e) {
   }
 })();
 
-/* ── Form Submission ── */
+/* ── Form Submission → PayPal Payment → Success ── */
+var currentOrderId = null;
+
 document.getElementById('orderForm').addEventListener('submit', function(e) {
   e.preventDefault();
   var btn = document.getElementById('submitBtn');
@@ -1325,91 +1335,69 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
 
   var form = document.getElementById('orderForm');
   var fd = new FormData(form);
-
-  /* Always send JSON — encode files as base64 */
   var data = {};
-  fd.forEach(function(value, key) {
-    if (key !== 'attachments') data[key] = value;
-  });
+  fd.forEach(function(v, k) { if (k !== 'attachments') data[k] = v; });
 
-  var fileInput = form.querySelector('input[type="file"]');
-  var files = fileInput && fileInput.files ? fileInput.files : [];
-
-  if (files.length > 0) {
-    var readers = [];
-    for (var fi = 0; fi < files.length; fi++) {
-      readers.push((function(file) {
-        return new Promise(function(resolve, reject) {
-          if (file.size > 5 * 1024 * 1024) {
-            reject(new Error(currentLang === 'zh'
-              ? '\u6587\u4EF6 "' + file.name + '" \u8D85\u8FC7 5MB \u9650\u5236'
-              : 'File "' + file.name + '" exceeds 5MB limit'));
-            return;
-          }
-          var reader = new FileReader();
-          reader.onload = function() { resolve({ name: file.name, type: file.type, size: file.size, data: reader.result }); };
-          reader.onerror = function() { reject(new Error('Failed to read ' + file.name)); };
-          reader.readAsDataURL(file);
-        });
-      })(files[fi]));
-    }
-    Promise.all(readers).then(function(encoded) {
-      data.attachments = encoded;
-      sendJSON(data);
-    }).catch(handleError);
-  } else {
-    sendJSON(data);
-  }
-
-  function sendJSON(payload) {
-    fetch('https://windborne-landing.fly.dev/api/landing/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    })
-    .then(handleResponse)
-    .catch(handleError);
-  }
-
-  function handleResponse(resp) {
-    if (!resp.ok) {
-      return resp.json().catch(function() { return {}; }).then(function(err) {
-        if (resp.status === 429 || err.quota_reached) {
-          showQuotaModal();
-          btn.disabled = false;
-          btn.textContent = currentLang === 'zh' ? '\u63D0\u4EA4\u5E76\u4ED8\u6B3E $5' : 'Submit & Pay $5';
-          return;
-        }
-        throw new Error(err.detail || err.message || 'Submission failed');
-      });
-    }
-    return resp.json().then(function(result) {
-      /* Order saved. Redirect to PayPal with order_id in note */
-      var orderId = result.order_id || 'unknown';
-      var paypalUrl = 'https://paypal.me/trine777/5USD?note=' + encodeURIComponent('Order: ' + orderId);
-      /* Show brief confirmation then redirect */
-      form.style.display = 'none';
-      var successEl = document.getElementById('successMsg');
-      successEl.style.display = 'block';
-      var isZh = currentLang === 'zh';
-      document.getElementById('successTitle').textContent = isZh ? '订单已创建！正在跳转 PayPal...' : 'Order created! Redirecting to PayPal...';
-      document.getElementById('successBody').innerHTML = (isZh
-        ? '付款后，在此页面查看和下载文章：<br><a href="/order/' + orderId + '" style="color:#1E40AF;font-weight:600">/order/' + orderId + '</a>'
-        : 'After payment, preview and download here:<br><a href="/order/' + orderId + '" style="color:#1E40AF;font-weight:600">/order/' + orderId + '</a>');
-      document.getElementById('successNote').textContent = isZh ? '请收藏此链接' : 'Bookmark this link';
-      document.getElementById('orderId').textContent = '';
-      /* Redirect to PayPal after 2 seconds */
-      setTimeout(function() { window.open(paypalUrl, '_blank'); }, 2000);
-    });
-  }
-
-  function handleError(err) {
-    var prefix = currentLang === 'zh' ? '\u63D0\u4EA4\u5931\u8D25\uFF1A' : 'Failed: ';
-    alert(prefix + err.message);
+  fetch('/api/landing/submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  })
+  .then(function(resp) {
+    if (!resp.ok) return resp.json().then(function(err) { throw new Error(err.detail || 'Failed'); });
+    return resp.json();
+  })
+  .then(function(result) {
+    currentOrderId = result.order_id;
+    /* Hide form, show PayPal button */
+    form.style.display = 'none';
+    document.getElementById('paymentStep').style.display = 'block';
+    document.getElementById('paymentOrderId').textContent = 'Order: ' + currentOrderId;
+    /* Render PayPal buttons */
+    if (window.paypal) renderPayPalButtons();
+  })
+  .catch(function(err) {
+    alert((currentLang === 'zh' ? '\u5931\u8D25\uFF1A' : 'Failed: ') + err.message);
     btn.disabled = false;
-    btn.textContent = currentLang === 'zh' ? '\u63D0\u4EA4\u5E76\u4ED8\u6B3E $5' : 'Submit & Pay $5';
-  }
+    btn.textContent = currentLang === 'zh' ? '\u63D0\u4EA4\u8BA2\u5355' : 'Submit Order';
+  });
 });
+
+function renderPayPalButtons() {
+  paypal.Buttons({
+    style: { layout: 'vertical', color: 'blue', shape: 'rect', label: 'pay', height: 45 },
+    createOrder: function() {
+      return fetch('/api/paypal/create-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order_id: currentOrderId })
+      }).then(function(r) { return r.json(); }).then(function(d) { return d.id; });
+    },
+    onApprove: function(data) {
+      return fetch('/api/paypal/capture-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paypal_order_id: data.orderID, order_id: currentOrderId })
+      }).then(function(r) { return r.json(); }).then(function(d) {
+        /* Payment complete — show success */
+        document.getElementById('paymentStep').style.display = 'none';
+        var successEl = document.getElementById('successMsg');
+        successEl.style.display = 'block';
+        var isZh = currentLang === 'zh';
+        document.getElementById('successTitle').textContent = isZh ? '\u4ED8\u6B3E\u6210\u529F\uFF01\u6587\u7AE0\u751F\u4EA7\u5DF2\u542F\u52A8' : 'Payment Complete! Article Production Started.';
+        document.getElementById('successBody').innerHTML = (isZh
+          ? '\u67E5\u770B\u8FDB\u5EA6\u548C\u4E0B\u8F7D\uFF1A<br><a href="/order/' + currentOrderId + '" style="color:#1E40AF;font-weight:700;font-size:16px">\u67E5\u770B\u6211\u7684\u8BA2\u5355 →</a>'
+          : 'Track progress and download:<br><a href="/order/' + currentOrderId + '" style="color:#1E40AF;font-weight:700;font-size:16px">View My Order →</a>');
+        document.getElementById('successNote').textContent = '';
+        document.getElementById('orderId').textContent = '';
+      });
+    },
+    onCancel: function() {
+      /* User closed PayPal — let them try again */
+      alert(currentLang === 'zh' ? '\u4ED8\u6B3E\u5DF2\u53D6\u6D88\u3002\u4F60\u53EF\u4EE5\u91CD\u65B0\u70B9\u51FB PayPal \u6309\u94AE\u4ED8\u6B3E\u3002' : 'Payment cancelled. You can click the PayPal button again to pay.');
+    }
+  }).render('#paypal-button-container');
+}
 
 /* ── Scroll fade-in (IntersectionObserver) ── */
 (function initFadeIn() {
@@ -1439,5 +1427,6 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
   }
 })();
 </script>
+<script src="https://www.paypal.com/sdk/js?client-id=AQkdlPX2RBu2zf2iVINYEvK0BnXi1fpeshQEu1eRTOh53w76RUuW0BMbWeQ1K6gptIwYjXm_WObH4rAX&currency=USD" defer></script>
 </body>
 </html>

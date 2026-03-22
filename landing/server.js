@@ -18,6 +18,48 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const MATRIX_API = process.env.MATRIX_API || "http://localhost:8080";
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const PAYPAL_CLIENT_ID = process.env.PAYPAL_CLIENT_ID || "";
+const PAYPAL_CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET || "";
+const PAYPAL_API = process.env.PAYPAL_API || "https://api-m.sandbox.paypal.com"; // switch to https://api-m.paypal.com for live
+
+// --- PayPal API helpers ---
+
+async function getPayPalAccessToken() {
+  const auth = Buffer.from(`${PAYPAL_CLIENT_ID}:${PAYPAL_CLIENT_SECRET}`).toString("base64");
+  const resp = await fetch(`${PAYPAL_API}/v1/oauth2/token`, {
+    method: "POST",
+    headers: { "Authorization": `Basic ${auth}`, "Content-Type": "application/x-www-form-urlencoded" },
+    body: "grant_type=client_credentials",
+  });
+  const data = await resp.json();
+  return data.access_token;
+}
+
+async function createPayPalOrder(orderId) {
+  const token = await getPayPalAccessToken();
+  const resp = await fetch(`${PAYPAL_API}/v2/checkout/orders`, {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      intent: "CAPTURE",
+      purchase_units: [{
+        reference_id: orderId,
+        amount: { currency_code: "USD", value: "5.00" },
+        description: "SEO Article — " + orderId,
+      }],
+    }),
+  });
+  return resp.json();
+}
+
+async function capturePayPalOrder(paypalOrderId) {
+  const token = await getPayPalAccessToken();
+  const resp = await fetch(`${PAYPAL_API}/v2/checkout/orders/${paypalOrderId}/capture`, {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${token}`, "Content-Type": "application/json" },
+  });
+  return resp.json();
+}
 
 // Ensure data directory exists
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -328,6 +370,56 @@ const server = http.createServer(async (req, res) => {
     const orders = loadOrders();
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ count: orders.length, quota: 300, orders }));
+    return;
+  }
+
+  // --- PayPal: create order ---
+  if (req.method === "POST" && req.url === "/api/paypal/create-order") {
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", async () => {
+      try {
+        const { order_id } = JSON.parse(Buffer.concat(chunks).toString());
+        const ppOrder = await createPayPalOrder(order_id);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ id: ppOrder.id }));
+      } catch (err) {
+        console.error("PayPal create error:", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: err.message }));
+      }
+    });
+    return;
+  }
+
+  // --- PayPal: capture order ---
+  if (req.method === "POST" && req.url === "/api/paypal/capture-order") {
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", async () => {
+      try {
+        const { paypal_order_id, order_id } = JSON.parse(Buffer.concat(chunks).toString());
+        const capture = await capturePayPalOrder(paypal_order_id);
+        if (capture.status === "COMPLETED") {
+          // Update order status to paid
+          const orders = loadOrders();
+          const order = orders.find(o => o.order_id === order_id);
+          if (order) {
+            order.status = "paid";
+            order.paypal_order_id = paypal_order_id;
+            order.paid_at = new Date().toISOString();
+            fs.writeFileSync(ORDERS_FILE, JSON.stringify(orders, null, 2));
+            console.log(`[PAID] ${order_id} | PayPal: ${paypal_order_id}`);
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ status: capture.status, order_id }));
+      } catch (err) {
+        console.error("PayPal capture error:", err);
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ detail: err.message }));
+      }
+    });
     return;
   }
 
