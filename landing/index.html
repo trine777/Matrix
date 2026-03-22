@@ -1392,10 +1392,12 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
       var successEl = document.getElementById('successMsg');
       successEl.style.display = 'block';
       var isZh = currentLang === 'zh';
-      document.getElementById('successTitle').textContent = isZh ? '订单已创建！正在跳转 PayPal 付款...' : 'Order created! Redirecting to PayPal...';
-      document.getElementById('successBody').textContent = isZh ? '付款完成后，12 小时内你将在此页面查看和下载文章。' : 'After payment, preview and download your article on this page within 12 hours.';
-      document.getElementById('successNote').textContent = '';
-      document.getElementById('orderId').textContent = (isZh ? '\u8BA2\u5355\u7F16\u53F7\uFF1A' : 'Order ID: ') + orderId;
+      document.getElementById('successTitle').textContent = isZh ? '订单已创建！正在跳转 PayPal...' : 'Order created! Redirecting to PayPal...';
+      document.getElementById('successBody').innerHTML = (isZh
+        ? '付款后，在此页面查看和下载文章：<br><a href="/order/' + orderId + '" style="color:#1E40AF;font-weight:600">/order/' + orderId + '</a>'
+        : 'After payment, preview and download here:<br><a href="/order/' + orderId + '" style="color:#1E40AF;font-weight:600">/order/' + orderId + '</a>');
+      document.getElementById('successNote').textContent = isZh ? '请收藏此链接' : 'Bookmark this link';
+      document.getElementById('orderId').textContent = '';
       /* Redirect to PayPal after 2 seconds */
       setTimeout(function() { window.open(paypalUrl, '_blank'); }, 2000);
     });

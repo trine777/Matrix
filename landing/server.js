@@ -331,6 +331,112 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // --- Order status page ---
+  if (req.method === "GET" && req.url.startsWith("/order/")) {
+    const orderId = req.url.split("/order/")[1].split("?")[0];
+    const orders = loadOrders();
+    const order = orders.find(o => o.order_id === orderId);
+    if (!order) {
+      res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(blogLayout("Order Not Found", '<div style="padding:80px 0;text-align:center"><h1>Order Not Found</h1><p>Check your order ID and try again.</p></div>'));
+      return;
+    }
+    // Try to fetch deliverable from Matrix
+    let articleContent = null;
+    let taskStatus = order.status;
+    if (order.task_id) {
+      try {
+        const dlResp = await fetch(`${MATRIX_API}/api/review/deliverable/${order.task_id}/download`);
+        if (dlResp.ok) {
+          articleContent = await dlResp.text();
+          taskStatus = "delivered";
+        } else {
+          const stResp = await fetch(`${MATRIX_API}/api/review/status/${order.task_id}`);
+          if (stResp.ok) {
+            const st = await stResp.json();
+            taskStatus = st.status || taskStatus;
+          }
+        }
+      } catch {}
+    }
+    // Render order page
+    let statusBadge, bodyHtml;
+    if (articleContent && articleContent.length > 100) {
+      statusBadge = '<span style="background:#ECFDF5;color:#059669;padding:4px 12px;border-radius:4px;font-size:13px;font-weight:600">Ready</span>';
+      const previewHtml = markdownToHtml(articleContent);
+      bodyHtml = `
+        <div style="padding:64px 0">
+          <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
+            <h1 style="font-size:24px;font-weight:700">Order: ${order.order_id}</h1>
+            ${statusBadge}
+          </div>
+          <p style="color:#64748B;margin-bottom:32px">Topic: ${order.topic}</p>
+          <div style="display:flex;gap:12px;margin-bottom:32px">
+            <a href="/api/order/${order.order_id}/download" style="background:#1E40AF;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px">Download Markdown</a>
+          </div>
+          <div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:32px;margin-bottom:32px">
+            ${previewHtml}
+          </div>
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:24px">
+            <h3 style="font-size:16px;margin-bottom:12px">Request a Revision (${2} remaining)</h3>
+            <form action="/api/order/${order.order_id}/revision" method="POST">
+              <textarea name="feedback" rows="4" placeholder="What would you like changed?" style="width:100%;padding:10px;border:1px solid #E2E8F0;border-radius:8px;font-size:14px;font-family:inherit;margin-bottom:12px"></textarea>
+              <button type="submit" style="background:#1E40AF;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">Submit Revision Request</button>
+            </form>
+          </div>
+        </div>`;
+    } else {
+      const statusMap = {
+        task_created: "In Production",
+        pending: "Pending Payment",
+        pending_review: "Under Review",
+        in_progress: "In Production",
+      };
+      const label = statusMap[taskStatus] || taskStatus;
+      statusBadge = '<span style="background:#FEF3C7;color:#92400E;padding:4px 12px;border-radius:4px;font-size:13px;font-weight:600">' + label + '</span>';
+      bodyHtml = `
+        <div style="padding:80px 0;text-align:center">
+          <div style="display:flex;align-items:center;justify-content:center;gap:12px;margin-bottom:8px">
+            <h1 style="font-size:24px;font-weight:700">Order: ${order.order_id}</h1>
+            ${statusBadge}
+          </div>
+          <p style="color:#64748B;margin-bottom:16px">Topic: ${order.topic}</p>
+          <p style="color:#64748B">Your article is being produced. Check back in a few hours.</p>
+          <p style="color:#94A3B8;font-size:13px;margin-top:24px">Bookmark this page — your article will appear here when ready.</p>
+        </div>`;
+    }
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(blogLayout("Order " + order.order_id, bodyHtml));
+    return;
+  }
+
+  // --- Order download API ---
+  if (req.method === "GET" && req.url.startsWith("/api/order/") && req.url.endsWith("/download")) {
+    const orderId = req.url.split("/api/order/")[1].split("/download")[0];
+    const orders = loadOrders();
+    const order = orders.find(o => o.order_id === orderId);
+    if (!order || !order.task_id) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    try {
+      const dlResp = await fetch(`${MATRIX_API}/api/review/deliverable/${order.task_id}/download`);
+      if (dlResp.ok) {
+        const md = await dlResp.text();
+        res.writeHead(200, {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${orderId}.md"`,
+        });
+        res.end(md);
+        return;
+      }
+    } catch {}
+    res.writeHead(404);
+    res.end("Article not ready yet");
+    return;
+  }
+
   // --- SEO: robots.txt + sitemap.xml ---
   if (req.method === "GET" && req.url === "/robots.txt") {
     const blogDir = path.join(__dirname, "blog");
