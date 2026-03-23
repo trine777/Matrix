@@ -18,6 +18,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const MATRIX_API = process.env.MATRIX_API || "http://localhost:8080";
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
+const KIMI_API_KEY = process.env.KIMI_API_KEY || "";
+const KIMI_BASE_URL = "https://api.moonshot.cn/v1";
+
 const PAYPAL_CLIENT_ID = process.env.PAYPAL_CLIENT_ID || "";
 const PAYPAL_CLIENT_SECRET = process.env.PAYPAL_CLIENT_SECRET || "";
 const PAYPAL_API = process.env.PAYPAL_API || "https://api-m.sandbox.paypal.com"; // switch to https://api-m.paypal.com for live
@@ -470,11 +473,15 @@ const server = http.createServer(async (req, res) => {
             ${previewHtml}
           </div>
           <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:24px">
-            <h3 style="font-size:16px;margin-bottom:12px">Request a Revision (${2} remaining)</h3>
+            ${(order.revisions || []).length >= 2
+              ? '<p style="color:#64748B">All 2 revision rounds used.</p>'
+              : order.status === "revision_requested"
+                ? '<p style="color:#92400E;background:#FEF3C7;padding:10px 16px;border-radius:8px">Revision request submitted. We are working on it.</p>'
+                : `<h3 style="font-size:16px;margin-bottom:12px">Request a Revision (${2 - (order.revisions || []).length} remaining)</h3>
             <form action="/api/order/${order.order_id}/revision" method="POST">
               <textarea name="feedback" rows="4" placeholder="What would you like changed?" style="width:100%;padding:10px;border:1px solid #E2E8F0;border-radius:8px;font-size:14px;font-family:inherit;margin-bottom:12px"></textarea>
               <button type="submit" style="background:#1E40AF;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">Submit Revision Request</button>
-            </form>
+            </form>`}
           </div>
         </div>`;
     } else {
@@ -526,6 +533,44 @@ const server = http.createServer(async (req, res) => {
     } catch {}
     res.writeHead(404);
     res.end("Article not ready yet");
+    return;
+  }
+
+  // --- Order revision API ---
+  if (req.method === "POST" && req.url.startsWith("/api/order/") && req.url.endsWith("/revision")) {
+    const orderId = req.url.split("/api/order/")[1].split("/revision")[0];
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks).toString();
+      const params = new URLSearchParams(body);
+      const feedback = params.get("feedback") || "";
+
+      const orders = loadOrders();
+      const order = orders.find(o => o.order_id === orderId);
+      if (!order) {
+        res.writeHead(404, { "Content-Type": "text/html" });
+        res.end("Order not found");
+        return;
+      }
+
+      // Track revisions
+      if (!order.revisions) order.revisions = [];
+      if (order.revisions.length >= 2) {
+        res.writeHead(302, { "Location": `/order/${orderId}?msg=no_revisions_left` });
+        res.end();
+        return;
+      }
+
+      order.revisions.push({ feedback, submitted_at: new Date().toISOString() });
+      order.status = "revision_requested";
+      fs.writeFileSync(ORDERS_FILE, JSON.stringify(orders, null, 2));
+
+      console.log(`[REVISION] ${orderId} | #${order.revisions.length} | ${feedback.substring(0, 80)}`);
+
+      res.writeHead(302, { "Location": `/order/${orderId}?msg=revision_submitted` });
+      res.end();
+    });
     return;
   }
 
