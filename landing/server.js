@@ -436,54 +436,95 @@ const server = http.createServer(async (req, res) => {
       res.end(blogLayout("Order Not Found", '<div style="padding:80px 0;text-align:center"><h1>Order Not Found</h1><p>Check your order ID and try again.</p></div>'));
       return;
     }
-    // Try to fetch deliverable from Matrix
-    let articleContent = null;
+    // Collect all versions
+    const allTaskIds = order.versions && order.versions.length > 0
+      ? order.versions
+      : (order.task_id ? [order.task_id] : []);
+    const versions = []; // [{version, taskId, content}]
     let taskStatus = order.status;
-    if (order.task_id) {
+
+    for (let i = 0; i < allTaskIds.length; i++) {
+      const tid = allTaskIds[i];
       try {
-        const dlResp = await fetch(`${MATRIX_API}/api/review/deliverable/${order.task_id}/download`);
+        const dlResp = await fetch(`${MATRIX_API}/api/review/deliverable/${tid}/download`);
         if (dlResp.ok) {
-          articleContent = await dlResp.text();
+          const content = await dlResp.text();
+          versions.push({ version: i + 1, taskId: tid, content });
           taskStatus = "delivered";
-        } else {
-          const stResp = await fetch(`${MATRIX_API}/api/review/status/${order.task_id}`);
-          if (stResp.ok) {
-            const st = await stResp.json();
-            taskStatus = st.status || taskStatus;
-          }
+        }
+      } catch {}
+    }
+    // Check latest task status if no deliverable yet
+    if (versions.length === 0 && allTaskIds.length > 0) {
+      try {
+        const stResp = await fetch(`${MATRIX_API}/api/review/status/${allTaskIds[allTaskIds.length - 1]}`);
+        if (stResp.ok) {
+          const st = await stResp.json();
+          taskStatus = st.status || taskStatus;
         }
       } catch {}
     }
     // Render order page
     let statusBadge, bodyHtml;
-    if (articleContent && articleContent.length > 100) {
+    if (versions.length > 0) {
       statusBadge = '<span style="background:#ECFDF5;color:#059669;padding:4px 12px;border-radius:4px;font-size:13px;font-weight:600">Ready</span>';
-      const previewHtml = markdownToHtml(articleContent);
+
+      // Version tabs
+      const versionTabs = versions.map((v, i) => {
+        const label = v.version === 1 ? 'Original' : `Revision ${v.version - 1}`;
+        const active = i === versions.length - 1;
+        return `<button onclick="showVersion(${i})" class="vtab" id="vtab-${i}" style="padding:8px 16px;border:1px solid ${active ? '#1E40AF' : '#E2E8F0'};background:${active ? '#EFF6FF' : '#fff'};border-radius:6px;cursor:pointer;font-size:13px;font-weight:${active ? '600' : '400'};color:${active ? '#1E40AF' : '#64748B'}">${label}</button>`;
+      }).join('');
+
+      const versionPanels = versions.map((v, i) => {
+        const active = i === versions.length - 1;
+        const previewHtml = markdownToHtml(v.content);
+        return `<div id="vpanel-${i}" style="display:${active ? 'block' : 'none'}">
+          <div style="display:flex;gap:12px;margin-bottom:24px">
+            <a href="/api/order/${order.order_id}/download?v=${v.version}" style="background:#1E40AF;color:#fff;padding:8px 20px;border-radius:8px;text-decoration:none;font-weight:600;font-size:13px">Download v${v.version}</a>
+            <span style="color:#94A3B8;font-size:13px;line-height:36px">${v.content.split(/\s+/).length} words</span>
+          </div>
+          <div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:32px">${previewHtml}</div>
+        </div>`;
+      }).join('');
+
+      const revisionsUsed = (order.revisions || []).length;
+      let revisionSection;
+      if (revisionsUsed >= 2) {
+        revisionSection = '<p style="color:#64748B">All 2 revision rounds used.</p>';
+      } else if (order.status === "revision_requested") {
+        revisionSection = '<p style="color:#92400E;background:#FEF3C7;padding:10px 16px;border-radius:8px">Revision request submitted. We are working on it.</p>';
+      } else {
+        revisionSection = `<h3 style="font-size:16px;margin-bottom:12px">Request a Revision (${2 - revisionsUsed} remaining)</h3>
+          <form action="/api/order/${order.order_id}/revision" method="POST">
+            <textarea name="feedback" rows="4" placeholder="What would you like changed?" style="width:100%;padding:10px;border:1px solid #E2E8F0;border-radius:8px;font-size:14px;font-family:inherit;margin-bottom:12px"></textarea>
+            <button type="submit" style="background:#1E40AF;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">Submit Revision Request</button>
+          </form>`;
+      }
+
       bodyHtml = `
         <div style="padding:64px 0">
           <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px">
             <h1 style="font-size:24px;font-weight:700">Order: ${order.order_id}</h1>
             ${statusBadge}
+            <span style="color:#94A3B8;font-size:13px">${versions.length} version${versions.length > 1 ? 's' : ''}</span>
           </div>
-          <p style="color:#64748B;margin-bottom:32px">Topic: ${order.topic}</p>
-          <div style="display:flex;gap:12px;margin-bottom:32px">
-            <a href="/api/order/${order.order_id}/download" style="background:#1E40AF;color:#fff;padding:10px 24px;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px">Download Markdown</a>
+          <p style="color:#64748B;margin-bottom:24px">Topic: ${order.topic}</p>
+          <div style="display:flex;gap:8px;margin-bottom:24px">${versionTabs}</div>
+          ${versionPanels}
+          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:24px;margin-top:32px">
+            ${revisionSection}
           </div>
-          <div style="background:#fff;border:1px solid #E2E8F0;border-radius:12px;padding:32px;margin-bottom:32px">
-            ${previewHtml}
-          </div>
-          <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:24px">
-            ${(order.revisions || []).length >= 2
-              ? '<p style="color:#64748B">All 2 revision rounds used.</p>'
-              : order.status === "revision_requested"
-                ? '<p style="color:#92400E;background:#FEF3C7;padding:10px 16px;border-radius:8px">Revision request submitted. We are working on it.</p>'
-                : `<h3 style="font-size:16px;margin-bottom:12px">Request a Revision (${2 - (order.revisions || []).length} remaining)</h3>
-            <form action="/api/order/${order.order_id}/revision" method="POST">
-              <textarea name="feedback" rows="4" placeholder="What would you like changed?" style="width:100%;padding:10px;border:1px solid #E2E8F0;border-radius:8px;font-size:14px;font-family:inherit;margin-bottom:12px"></textarea>
-              <button type="submit" style="background:#1E40AF;color:#fff;border:none;padding:10px 24px;border-radius:8px;font-weight:600;cursor:pointer;font-size:14px">Submit Revision Request</button>
-            </form>`}
-          </div>
-        </div>`;
+        </div>
+        <script>
+        function showVersion(idx) {
+          document.querySelectorAll('[id^="vpanel-"]').forEach(function(el) { el.style.display = 'none'; });
+          document.querySelectorAll('.vtab').forEach(function(el) { el.style.border = '1px solid #E2E8F0'; el.style.background = '#fff'; el.style.fontWeight = '400'; el.style.color = '#64748B'; });
+          document.getElementById('vpanel-' + idx).style.display = 'block';
+          var tab = document.getElementById('vtab-' + idx);
+          tab.style.border = '1px solid #1E40AF'; tab.style.background = '#EFF6FF'; tab.style.fontWeight = '600'; tab.style.color = '#1E40AF';
+        }
+        </script>`;
     } else {
       const statusMap = {
         task_created: "In Production",
@@ -510,22 +551,33 @@ const server = http.createServer(async (req, res) => {
   }
 
   // --- Order download API ---
-  if (req.method === "GET" && req.url.startsWith("/api/order/") && req.url.endsWith("/download")) {
-    const orderId = req.url.split("/api/order/")[1].split("/download")[0];
+  if (req.method === "GET" && req.url.startsWith("/api/order/") && req.url.includes("/download")) {
+    const urlParts = req.url.split("?");
+    const orderId = urlParts[0].split("/api/order/")[1].split("/download")[0];
+    const params = new URLSearchParams(urlParts[1] || "");
+    const versionNum = parseInt(params.get("v") || "0", 10);
+
     const orders = loadOrders();
     const order = orders.find(o => o.order_id === orderId);
-    if (!order || !order.task_id) {
-      res.writeHead(404);
-      res.end("Not found");
-      return;
-    }
+    if (!order) { res.writeHead(404); res.end("Not found"); return; }
+
+    // Determine which task_id to download
+    const allTaskIds = order.versions && order.versions.length > 0
+      ? order.versions : (order.task_id ? [order.task_id] : []);
+    const targetTaskId = versionNum > 0 && versionNum <= allTaskIds.length
+      ? allTaskIds[versionNum - 1]
+      : allTaskIds[allTaskIds.length - 1];
+
+    if (!targetTaskId) { res.writeHead(404); res.end("Not found"); return; }
+
     try {
-      const dlResp = await fetch(`${MATRIX_API}/api/review/deliverable/${order.task_id}/download`);
+      const dlResp = await fetch(`${MATRIX_API}/api/review/deliverable/${targetTaskId}/download`);
       if (dlResp.ok) {
         const md = await dlResp.text();
+        const filename = versionNum > 1 ? `${orderId}-v${versionNum}.md` : `${orderId}.md`;
         res.writeHead(200, {
           "Content-Type": "text/markdown; charset=utf-8",
-          "Content-Disposition": `attachment; filename="${orderId}.md"`,
+          "Content-Disposition": `attachment; filename="${filename}"`,
         });
         res.end(md);
         return;
@@ -570,6 +622,33 @@ const server = http.createServer(async (req, res) => {
 
       res.writeHead(302, { "Location": `/order/${orderId}?msg=revision_submitted` });
       res.end();
+    });
+    return;
+  }
+
+  // --- Order version API (called by poller after revision) ---
+  if (req.method === "POST" && req.url.startsWith("/api/order/") && req.url.endsWith("/version")) {
+    const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "windborne-local-dev";
+    if ((req.headers["authorization"] || "") !== `Bearer ${ADMIN_TOKEN}`) {
+      res.writeHead(401, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "unauthorized" }));
+      return;
+    }
+    const orderId = req.url.split("/api/order/")[1].split("/version")[0];
+    const chunks = [];
+    req.on("data", c => chunks.push(c));
+    req.on("end", () => {
+      const { task_id, revision } = JSON.parse(Buffer.concat(chunks).toString());
+      const orders = loadOrders();
+      const order = orders.find(o => o.order_id === orderId);
+      if (!order) { res.writeHead(404); res.end("Not found"); return; }
+      if (!order.versions) order.versions = [order.task_id]; // v1 = original
+      order.versions.push(task_id);
+      order.status = "delivered";
+      fs.writeFileSync(ORDERS_FILE, JSON.stringify(orders, null, 2));
+      console.log(`[VERSION] ${orderId} v${order.versions.length}: ${task_id}`);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, version: order.versions.length }));
     });
     return;
   }
