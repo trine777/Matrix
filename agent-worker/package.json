@@ -1,0 +1,9 @@
+{
+  "name": "matrix-agent-worker",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node worker.js",
+    "dev": "MATRIX_API=https://matrix-os.fly.dev node worker.js"
+  }
+}
