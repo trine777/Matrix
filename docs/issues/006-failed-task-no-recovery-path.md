@@ -1,7 +1,7 @@
 # ISSUE-006: failed/in_progress 任务无管理恢复路径
 
 Created: 2026-03-21T20:00+08:00
-Status: open
+Status: resolved (2026-03-24, PR #16 — POST /api/admin/reset-task)
 Severity: High
 Component: admin API, reaper, task lifecycle
 

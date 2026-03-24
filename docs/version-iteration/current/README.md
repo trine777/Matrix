@@ -2,42 +2,38 @@
 
 Version: `v0.9`
 Date: `2026-03-24`
-Status: `Active — 遗留项处理`
+Status: `Active — 编译器升级 + Module D 数据积累`
 Owner: `Matrix post-v1`
 
 ---
 
 ## 已归档
 
-1. `v0.1` Room Bundle design
-2. `v0.2` Single-command room deployment
-3. `v0.3` SEO Room Evolution
-4. `v0.4` Execution Contract
-5. `v0.5` Task Intake
-6. `v0.6` SEO Quality Runtime
-7. `v0.7` Task Deliverable Access
-8. `v0.8` Node Quality Gate（三门骨架 + 评定轨 + 执行摘要）→ PR #13 合并，已部署
+1. `v0.1` ~ `v0.8` — see `../archive/`
+2. `v0.9-reset-task` — Issue-006 reset-task 端点（PR #16, 2026-03-24 merged + deployed）
 
-## v0.8 遗留项
+## 已关闭
 
-### Module D：评定轨 shadow → enforced（进行中）
+- **Issue-006**: `POST /api/admin/reset-task` → resolved (PR #16, 2026-03-24)
+
+## 活跃需求
+
+### Room Compiler：skill → room 声明式编译器
+
+- **文档**：`ROOM-COMPILER.md` v0.1
+- **状态**：Draft — 技术方案已写，待 review + 实现
+- **目标**：统一 compile_seo_engine.py 和 compile_deliverable_package.py 为四阶段管线（Parse → Validate → Resolve → Freeze）
+- **优先级**：P1（Minecraft 模式的基础设施）
+
+### Module D：评定轨 shadow → enforced（被动）
 
 - **状态**：数据积累中
-- **gate_status 记录**：10 条（硬规则 + 过程门全部通过）
-- **评定轨 LLM 服务**：`matrix-quality-gate.fly.dev` 已部署（Kimi k2.5），2026-03-24 上线
-- **下一步**：再积累 20-30 条评定轨评分数据，分析 quality_score vs 实际文章质量的相关性
-- **决策条件**：相关性 > 0.7 且误判率 < 10% 时切换为 enforced
-- **预计时间**：2-4 周
-
-### Issue-006：failed 任务无管理恢复路径
-
-- **文档**：`docs/issues/006-failed-task-no-recovery-path.md`
-- **状态**：open
-- **方案**：新增 `POST /api/admin/reset-task` 端点
-- **优先级**：High（已在生产中遇到 2 次）
+- **quality-gate 服务**：`matrix-quality-gate.fly.dev` 已上线
+- **决策条件**：30+ 条评定轨数据 + 相关性 > 0.7
+- **预计**：2-4 周
 
 ## 开发规则
 
 1. 新文档必须带 Version / Date / Status / Owner
-2. 引用历史结论应指向归档目录（如 `../archive/v0.8/`）
+2. 引用历史结论应指向归档目录
 3. 当前轮次完成后整体归档

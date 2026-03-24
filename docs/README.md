@@ -31,6 +31,8 @@ Owner: `Matrix post-v1`
    | 003 task-creation-standardization | closed（v0.5 Task Intake） |
    | 004 revision-round-context-gap | open |
    | 005 node-quality-gate | open（重定位为节点放行三门，v0.8 迭代中） |
+   | 006 failed-task-no-recovery-path | open |
+   | 007 seo-room-missing-evidence-node | open |
 
 ## 归档
 
