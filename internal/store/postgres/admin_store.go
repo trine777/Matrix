@@ -390,19 +390,40 @@ func (s *AdminStore) ResetTask(ctx context.Context, params service.ResetTaskPara
 	}
 
 	// 5. Audit event log.
-	evtID := resetEventID()
-	if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
-		EventID:      evtID,
-		InstanceID:   "", // no specific instance
-		TaskID:       params.TaskID,
-		EventType:    "admin_reset",
-		Entity:       EventEntityTask,
-		FromState:    pgtype.Text{String: prevStatus, Valid: true},
-		ToState:      pgtype.Text{String: "accepted", Valid: true},
-		TransitionID: pgtype.Text{String: "T_RESET", Valid: true},
-		EmittedBy:    EventEmitter("admin:" + params.OperatorID),
-	}); err != nil {
-		return nil, err
+	// instance_id is NOT NULL + FK — use the last instance from this task.
+	auditInstanceID := ""
+	if len(instances) > 0 {
+		auditInstanceID = instances[len(instances)-1].InstanceID
+	}
+	if auditInstanceID == "" {
+		// No instances at all — should not happen for in_progress/failed tasks,
+		// but guard against it by skipping the event log rather than crashing.
+		// The task reset itself still succeeds.
+	} else {
+		// Build payload with reason for audit completeness.
+		var payload []byte
+		if params.Reason != "" {
+			payload, _ = json.Marshal(map[string]string{
+				"operator_id": params.OperatorID,
+				"reason":      params.Reason,
+			})
+		}
+
+		evtID := resetEventID()
+		if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
+			EventID:      evtID,
+			InstanceID:   auditInstanceID,
+			TaskID:       params.TaskID,
+			EventType:    "admin_reset",
+			Entity:       EventEntityTask,
+			FromState:    pgtype.Text{String: prevStatus, Valid: true},
+			ToState:      pgtype.Text{String: "accepted", Valid: true},
+			TransitionID: pgtype.Text{String: "T_RESET", Valid: true},
+			EmittedBy:    EventEmitter("admin:" + params.OperatorID),
+			Payload:      payload,
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
