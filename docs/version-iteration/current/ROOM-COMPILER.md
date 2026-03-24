@@ -1,82 +1,99 @@
 # Room Compiler：skill → room 声明式编译器
 
-Version: `v0.1`
+Version: `v0.2`
 Date: `2026-03-24`
-Status: `Draft`
+Status: `Draft (Cycle 2 — incorporated article insights)`
 Owner: `Matrix post-v1`
 
 ---
 
 ## 1. 背景
 
-### 现状
+### 现状：两步构建链
 
-当前 skill → room 的构建流程是两个 Python 脚本：
+```
+Step 1: compile_seo_engine.py     →  build/seo_engine/ (YAML bundle)
+Step 2: register_seo_engine_bundle.py  →  Matrix API (DB)
+```
 
-| 脚本 | 行数 | 输入 | 输出 |
-|------|------|------|------|
-| `compile_seo_engine.py` | 345 | 硬编码的 workflow→node 映射 + inventory YAML | `build/seo_engine/` bundle |
-| `compile_deliverable_package.py` | 323 | 硬编码的 family 列表 + 灵钉冶坊 YAML | `build/reviewed_deliverable_package/` bundle |
+| 脚本 | 行数 | 问题 |
+|------|------|------|
+| `compile_seo_engine.py` | 345 | 硬编码映射，if-else 验证，无 IR |
+| `compile_deliverable_package.py` | 323 | 同上，另一个 room 另一个脚本 |
+| `register_seo_engine_bundle.py` | ~100 | 读 build/ → POST 到 API |
+| `validate_room_bundle.py` | ~150 | 独立的验证脚本，和 compile 脱节 |
 
-### 问题
+### 核心问题（来自 5 篇调研文章的诊断）
 
-1. **每个 room 一个脚本** — 无法复用，新 room 要复制粘贴 300+ 行脚本
-2. **校验散落在 if-else 中** — skill 接口是否匹配 node 合约、依赖是否循环、字段是否完整，全靠脚本里的临时检查
-3. **硬编码映射** — workflow→node、node→skill、node→output_fields 全写死在 Python dict 里
-4. **无法批量生成** — Minecraft 模式要求用户 DIY room，当前架构不支持
-5. **无冻结阶段** — 脚本直接输出 YAML 文件，没有"编译产物 = 不可变冻结定义"的概念
+1. **无中间表示（IR）**：脚本直接 YAML→YAML，没有类型化的内存对象。引用 article-3（定义加载器）："your runtime should never directly consume raw YAML"
+2. **验证是 if-else**：每个检查是一个 `if not xxx` 条件。引用 article-2（CUE）：约束应该是声明式的，不是过程式的
+3. **每 room 一个脚本**：不是工厂模式。引用 article-4（Dagster/Airbyte）：5 个可以手写，50 个需要工厂
+4. **compile 和 validate 分离**：验证脚本和编译脚本是两个文件，逻辑重复
+5. **compile 和 register 分离**：编译完还需要手动跑另一个脚本注册到 Matrix
 
 ### 目标
 
-把两个脚本统一为一个通用的 **Room Compiler**，实现四阶段管线：
+统一为一个编译器，实现五阶段管线（比 v0.1 多了 Register 阶段）：
 
 ```
-Parse → Validate/Constrain → Resolve/Bind → Freeze/Emit
+Parse → Validate → Resolve/Bind → Freeze/Emit → Register
+  ↑                                                    ↑
+  YAML manifest                                  Matrix API
 ```
-
-不发明新语法——输入仍然是 YAML。升级的是**处理管线**，不是输入格式。
 
 ---
 
-## 2. 四阶段管线
+## 2. 五阶段管线
 
-### Stage 1: Parse（解析）
+### Stage 1: Parse — YAML → IR
 
-读取输入 YAML，构建内存中的定义对象图。
+读取 manifest + skill YAML，构建 **Python dataclass 对象图**（不是 dict）。
 
-**输入**：
-- Room manifest（新增）：一个 YAML 文件声明 room 的意图
-- Skill YAML（来自灵钉冶坊）
-- Node template YAML（可选，复用已有模板）
-
-**Room manifest 格式**（新设计）：
+**Room manifest 格式**（v0.2 — 增加了接口绑定声明）：
 
 ```yaml
-# room-manifest.yaml
+# manifests/seo-engine.yaml
+compiler_version: "0.1"
+
 room:
   id: room-seo-engine-v1
   room_key: seo_engine
   task_types: [seo_content]
+  seat_policy:
+    ttl: 300
+    grace_period: 30
+  instance_policy:
+    max_blocked_duration: 300    # 5min, 原默认 30min 太长
+
+skill_source: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine
 
 workflows:
   - id: wf-seo-article-v1
+    path_id: wf-seo-article-v1
     nodes:
       - id: node-keyword-research
-        cell: cell-seo-keyword-researcher
+        cell_id: cell-seo-keyword-researcher
         skill_family: seo_keyword_researcher
+        goal: trunk_organ
         output_fields: [keyword_clusters, intent_map, writer_ready_input]
+
       - id: node-article-write
-        cell: cell-seo-article-writer
+        cell_id: cell-seo-article-writer
         skill_family: seo_article_writer
+        goal: trunk_organ
         output_fields: [article_draft, final_output]
-        quality_gate: true
+        gate_policy: true   # 此 node 有质量门 policy
+
       - id: node-content-optimize
-        cell: cell-seo-content-optimizer
+        cell_id: cell-seo-content-optimizer
         skill_family: seo_production_line
+        goal: extension
         output_fields: [optimized_output]
+
       - id: node-deliver
-        cell: cell-seo-delivery
+        cell_id: cell-seo-delivery
         skill_family: seo_production_line
+        goal: delivery
         output_fields: [primary_output]
         is_final: true
 
@@ -84,121 +101,211 @@ agents:
   - agent_id: agent-seo-writer
     credential_hash: seo-writer-hash
 
-skill_source: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine
+reviewers:
+  - reviewer_id: reviewer-default
 ```
 
-**输出**：内存中的 `RoomDefinition` 对象图（未校验）。
+**IR dataclasses**（新设计）：
 
-### Stage 2: Validate/Constrain（校验/约束）
+```python
+@dataclass(frozen=True)
+class SkillIR:
+    skill_spec_id: str
+    skill_key: str
+    version: int
+    name: str
+    skeleton: dict        # input/output/atom/effect
+    expression: dict      # prompt/implementation
+    constraints: dict
 
-对解析后的对象图执行约束检查。**失败即停止，不继续。**
+@dataclass(frozen=True)
+class CellIR:
+    cell_id: str
+    goal: str
+    skill_refs: list[str]
+    skills: list[SkillIR]
+    quality_checks: list[dict]
 
-| 检查 | 规则 | 错误级别 |
-|------|------|---------|
-| skill_family 存在 | 灵钉冶坊目录下有对应 family | Error |
-| skill YAML 可解析 | versions/ 下有 .yaml 文件且格式正确 | Error |
-| output_fields 非空 | 每个 node 声明了至少一个 output field | Error |
-| node_id 唯一 | 同一 workflow 内 node_id 不重复 | Error |
-| workflow_id 唯一 | 同一 room 内 workflow_id 不重复 | Error |
-| agent 有 credential | 每个 agent 声明了 credential_hash | Warning |
-| quality_gate node 有 policy | 标记 quality_gate=true 的 node 在 policy map 中有配置 | Warning |
+@dataclass(frozen=True)
+class NodeIR:
+    node_id: str
+    cell: CellIR
+    output_fields: list[str]
+    is_final: bool
+    gate_policy: bool
+    position: int
 
-### Stage 3: Resolve/Bind（解析依赖/绑定）
+@dataclass(frozen=True)
+class WorkflowIR:
+    workflow_id: str
+    path_id: str
+    nodes: list[NodeIR]
 
-将 skill family 解析为具体的 skill 列表，绑定到 node 的 cell 定义中。
+@dataclass(frozen=True)
+class RoomIR:
+    room_id: str
+    room_key: str
+    task_types: list[str]
+    seat_policy: dict
+    workflows: list[WorkflowIR]
+    agents: list[dict]
+    reviewers: list[dict]
+```
 
-1. **Skill 解析**：读取 `skill_source/{family}/versions/*.yaml`，按版本排序，取最新
-2. **Cell 生成**：从 skill 列表构建 cell 定义（skill_refs, skills 数组, plan）
-3. **Node 绑定**：将 cell 绑定到 node，设置 output_required_fields、retry_policy、exit_conditions
-4. **Workflow 组装**：按 node 顺序组装 workflow path
-5. **依赖排序**：验证 node 顺序没有循环依赖（当前都是线性，未来可能有 DAG）
+`frozen=True` — IR 一旦构建就不可变，强制冻结语义。
 
-### Stage 4: Freeze/Emit（冻结/输出）
+### Stage 2: Validate — 约束检查
 
-生成不可变的 bundle 目录，与现有 `build/` 结构兼容。
+**不是 if-else，是声明式规则表**：
 
-**输出**：
+```python
+RULES = [
+    # (name, check_fn, level)
+    ("skill_family_exists", check_skill_family_exists, "error"),
+    ("skill_yaml_parseable", check_skill_yaml_parseable, "error"),
+    ("output_fields_nonempty", check_output_fields_nonempty, "error"),
+    ("node_id_unique", check_node_id_unique, "error"),
+    ("workflow_id_unique", check_workflow_id_unique, "error"),
+    ("node_output_covers_downstream", check_node_output_covers_downstream, "error"),
+    ("gate_policy_node_has_config", check_gate_policy_node, "warning"),
+    ("agent_has_credential", check_agent_credential, "warning"),
+    ("no_circular_dependency", check_no_cycles, "error"),
+]
+```
+
+关键新增（v0.1 没有）：
+- **`node_output_covers_downstream`**：node A 的 output_fields 必须覆盖 node B 需要的 upstream 数据。这是跨 node 的接口约束。
+- **`no_circular_dependency`**：拓扑排序检测循环（当前都是线性链，但 DAG 支持需要提前准备）。
+
+所有规则返回 `(passed: bool, message: str)`。任何 error 级别规则失败 → 停止编译。warning 只打印不阻断。
+
+### Stage 3: Resolve/Bind — 依赖解析 + 绑定
+
+1. **Skill 解析**：读 `{skill_source}/{family}/versions/*.yaml`，按版本取最新，构建 `SkillIR`
+2. **Cell 生成**：从 SkillIR 列表构建 CellIR（包括 quality_checks 来自 `quality_check.py`）
+3. **Node 绑定**：CellIR 绑定到 NodeIR，设置 position、output_required_fields
+4. **Workflow 组装**：NodeIR 列表按声明顺序编号，构建 WorkflowIR
+5. **Room 组装**：WorkflowIR + agents + reviewers → RoomIR
+
+**与现有脚本的对应关系**：
+- `compile_skills_for_family()` → Stage 3.1
+- `build_cell()` → Stage 3.2
+- `build_node()` → Stage 3.3
+- `build_workflow()` → Stage 3.4
+
+### Stage 4: Freeze/Emit — 冻结输出
+
+将 RoomIR 序列化为 `build/{room_key}/` bundle：
+
 ```
 build/{room_key}/
-├── manifest.yaml          # bundle 元数据
-├── room/
-│   └── {room_id}.yaml     # room definition
-├── skills/
-│   └── *.yaml             # 编译后的 skill specs
-├── cells/
-│   └── *.yaml             # 生成的 cell definitions
-├── nodes/
-│   └── *.yaml             # node templates
-├── workflows/
-│   └── *.yaml             # workflow definitions
+├── manifest.yaml          # bundle 元数据 + provenance
+├── room/{room_id}.yaml
+├── skills/*.yaml
+├── cells/*.yaml
+├── nodes/*.yaml
+├── workflows/*.yaml
 └── validation/
-    └── bundle-validation.yaml  # 校验结果快照
+    └── bundle-validation.yaml  # Stage 2 检查结果快照
 ```
 
-**冻结语义**：输出目录的 YAML 是编译产物，不应手动修改。修改应回到 manifest 重新编译。
+**冻结语义**：IR 对象是 `frozen=True`，emit 时序列化为 YAML。输出文件头部加注释：
+```yaml
+# AUTO-GENERATED by compile_room.py — do not edit manually
+# Source: manifests/seo-engine.yaml
+# Compiled at: 2026-03-24T12:00:00Z
+```
+
+### Stage 5: Register（可选）— 推送到 Matrix API
+
+```bash
+python3 scripts/compile_room.py manifests/seo-engine.yaml --register https://matrix-os.fly.dev
+```
+
+按顺序 POST：skills → cells → nodes → workflows → room。
+吸收 `register_seo_engine_bundle.py` 的逻辑。
+`--register` 不传则只编译不注册。
 
 ---
 
-## 3. 实现计划
-
-### 统一入口
-
-```bash
-python3 scripts/compile_room.py room-manifest.yaml
-# 或
-python3 scripts/compile_room.py --manifest room-manifest.yaml --out build/seo_engine
-```
-
-### 文件结构
+## 3. 实现结构
 
 ```
 scripts/
-├── compile_room.py          # 统一入口（替代 compile_seo_engine.py 和 compile_deliverable_package.py）
+├── compile_room.py              # 统一入口
 ├── compiler/
 │   ├── __init__.py
-│   ├── parser.py            # Stage 1: Parse manifest + skill YAML
-│   ├── validator.py         # Stage 2: Constraint checks
-│   ├── resolver.py          # Stage 3: Skill resolution + cell generation + binding
-│   └── emitter.py           # Stage 4: Freeze to build/ directory
-└── compile_seo_engine.py    # 保留，后续标记 deprecated
+│   ├── ir.py                    # IR dataclasses（frozen）
+│   ├── parser.py                # Stage 1: manifest + skill YAML → IR
+│   ├── validator.py             # Stage 2: 声明式规则表
+│   ├── resolver.py              # Stage 3: skill 解析 + cell 生成 + 绑定
+│   ├── emitter.py               # Stage 4: IR → build/ YAML bundle
+│   └── registrar.py             # Stage 5: bundle → Matrix API
+├── manifests/
+│   ├── seo-engine.yaml          # SEO room manifest
+│   └── deliverable-package.yaml # Deliverable room manifest
+└── compile_seo_engine.py        # 保留，标记 deprecated
 ```
 
-### 迁移路径
+### 入口
 
-1. **Phase 1**：实现 `compile_room.py` + 4 个模块，能编译 SEO room manifest
-2. **Phase 2**：为 SEO room 写 `room-manifest.yaml`，验证输出与现有 `build/seo_engine/` 一致
-3. **Phase 3**：标记旧脚本 deprecated，新 room 只用 manifest 方式
+```bash
+# 编译
+python3 scripts/compile_room.py manifests/seo-engine.yaml
+
+# 编译 + 注册
+python3 scripts/compile_room.py manifests/seo-engine.yaml --register https://matrix-os.fly.dev
+
+# 仅验证（不输出）
+python3 scripts/compile_room.py manifests/seo-engine.yaml --validate-only
+```
+
+---
+
+## 4. 迁移计划
+
+| Phase | 内容 | 验证 |
+|-------|------|------|
+| 1 | 实现 ir.py + parser.py + validator.py | 能解析 SEO manifest，规则检查全通过 |
+| 2 | 实现 resolver.py + emitter.py | 输出与现有 `build/seo_engine/` diff = 0 |
+| 3 | 实现 registrar.py | `--register` 成功注册到 Matrix API |
+| 4 | 写 deliverable-package.yaml manifest | 第二个 room 验证通用性 |
+| 5 | 标记旧脚本 deprecated | 新 room 只用 manifest |
 
 ### 不做的事
 
-- 不发明新语法（输入仍然是 YAML）
-- 不改 Matrix 核心 API（bundle 输出格式不变）
+- 不发明新语法（仍然是 YAML manifest）
+- 不改 Matrix API（bundle 输出格式兼容）
 - 不改 DB schema
-- 不做 CLI 工具链（先保持 Python 脚本）
+- 不做 CUE 集成（Phase 2 考虑）
+- 不做 LSP/IDE 插件（Phase 2 考虑）
 
 ---
 
-## 4. 与 Minecraft 模式的关系
-
-编译器是 Minecraft 模式的**基础设施**：
+## 5. 与 Minecraft 模式的关系
 
 ```
-当前：开发者手写 Python 脚本 → build/ bundle → deploy
-未来：用户写 room-manifest.yaml → compile_room.py → build/ bundle → deploy
+当前：开发者写 Python 脚本 → build/ → deploy
+Phase 1：开发者写 manifest.yaml → compile_room.py → build/ → deploy
+Phase 2：用户写 manifest.yaml → compile_room.py → build/ → deploy
+Phase 3：用户通过 UI 组装 manifest → API compile → runtime register
 ```
 
-room-manifest.yaml 就是用户的"搭建蓝图"。编译器负责校验蓝图合法、解析依赖、生成可运行的冻结定义。
+manifest 是 Minecraft 的"蓝图"。编译器是"物理引擎"——确保蓝图合法、方块兼容、结构不崩。
 
 ---
 
-## 5. 测试计划
+## 6. 测试计划
 
-| # | 用例 | 验证 |
+| # | 用例 | 阶段 |
 |---|------|------|
-| 1 | 编译 SEO room manifest | 输出与现有 build/seo_engine/ 结构一致 |
-| 2 | skill_family 不存在 | Stage 2 报错，不进入 Stage 3 |
-| 3 | output_fields 为空 | Stage 2 报错 |
-| 4 | 重复 node_id | Stage 2 报错 |
-| 5 | skill YAML 格式错误 | Stage 2 报错 |
-| 6 | 编译 deliverable room manifest | 输出与现有 build/reviewed_deliverable_package/ 一致 |
-| 7 | 新 room manifest（不存在的 room） | 全新 bundle 生成成功 |
+| 1 | SEO manifest → IR 对象图完整 | Stage 1 |
+| 2 | skill_family 不存在 → error | Stage 2 |
+| 3 | output_fields 为空 → error | Stage 2 |
+| 4 | 重复 node_id → error | Stage 2 |
+| 5 | skill YAML 格式错误 → error | Stage 2 |
+| 6 | node 接口不匹配下游 → error | Stage 2 |
+| 7 | SEO room 编译输出 = 现有 build/ | Stage 4 |
+| 8 | deliverable room 编译输出 = 现有 build/ | Stage 4 |
+| 9 | --register 成功注册到 Matrix | Stage 5 |
+| 10 | --validate-only 不输出文件 | 全流程 |
