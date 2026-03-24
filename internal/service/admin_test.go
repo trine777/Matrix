@@ -203,6 +203,20 @@ func (m *mockStore) AcceptTask(_ context.Context, taskID, roomDefID string) erro
 	return ErrNotFound
 }
 
+func (m *mockStore) ResetTask(_ context.Context, params ResetTaskParams) (*ResetTaskResult, error) {
+	if m.tasks != nil {
+		if t, ok := m.tasks[params.TaskID]; ok {
+			if t.Status != "failed" && t.Status != "in_progress" {
+				return nil, ErrConflict
+			}
+			prev := t.Status
+			t.Status = "accepted"
+			return &ResetTaskResult{PreviousStatus: prev, InstancesCleaned: 0, SeatsReleased: 0}, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
 // --- Helpers ---
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }

@@ -129,6 +129,10 @@ func (s *minimalStore) AcceptTask(_ context.Context, _, _ string) error {
 	return nil
 }
 
+func (s *minimalStore) ResetTask(_ context.Context, _ service.ResetTaskParams) (*service.ResetTaskResult, error) {
+	return &service.ResetTaskResult{PreviousStatus: "failed", InstancesCleaned: 0, SeatsReleased: 0}, nil
+}
+
 // --- Setup ---
 
 func setupAdminMux(svc *service.AdminService) *http.ServeMux {

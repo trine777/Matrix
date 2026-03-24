@@ -23,6 +23,7 @@ func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService) {
 	mux.HandleFunc("POST /api/admin/register-room", h.registerRoom)
 	mux.HandleFunc("POST /api/admin/create-task", h.createTask)
 	mux.HandleFunc("POST /api/admin/accept-task", h.acceptTask)
+	mux.HandleFunc("POST /api/admin/reset-task", h.resetTask)
 }
 
 func (h *adminHandler) registerSkill(w http.ResponseWriter, r *http.Request) {
@@ -154,6 +155,24 @@ func (h *adminHandler) acceptTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := h.svc.AcceptTask(r.Context(), req)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *adminHandler) resetTask(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.ResetTaskReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.ResetTask(r.Context(), req)
 	if err != nil {
 		writeServiceError(w, err)
 		return

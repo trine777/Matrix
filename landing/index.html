@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title data-zh="SEO 文章试点服务 — WindborneOS" data-en="SEO Article Pilot — WindborneOS">SEO Article Pilot — WindborneOS</title>
+<title data-zh="SEO 长文服务 — WindborneOS" data-en="SEO Articles With Real Depth — WindborneOS">SEO Articles With Real Depth — WindborneOS</title>
 <meta name="description" content="AI + human-reviewed SEO long-form article service. Submit a topic, receive a quality article within 12 hours. First 100 free during pilot.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -685,6 +685,120 @@ footer {
   border-top: 1px solid var(--border);
 }
 
+/* ══════════════════════════════════════
+   Samples / Proof Section
+   ══════════════════════════════════════ */
+.samples {
+  padding: 80px 0;
+}
+.samples h2 {
+  text-align: center;
+  font-size: 32px;
+  font-weight: 800;
+  margin-bottom: 12px;
+  letter-spacing: -0.3px;
+}
+.samples .samples-sub {
+  text-align: center;
+  font-size: 16px;
+  color: var(--muted);
+  margin-bottom: 40px;
+}
+.samples-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  max-width: 700px;
+  margin: 0 auto;
+}
+.sample-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px 28px;
+  box-shadow: var(--shadow);
+  text-decoration: none;
+  color: inherit;
+  transition: box-shadow 0.25s ease, transform 0.25s ease, border-color 0.25s ease;
+}
+.sample-card:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-3px);
+  border-color: rgba(99,102,241,0.3);
+}
+.sample-card-content { flex: 1; }
+.sample-card h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 6px;
+  color: var(--text);
+}
+.sample-card .sample-meta {
+  font-size: 13px;
+  color: var(--muted);
+  display: flex;
+  gap: 12px;
+}
+.sample-card .sample-arrow {
+  font-size: 20px;
+  color: var(--primary-light);
+  flex-shrink: 0;
+}
+.sample-featured {
+  border-left: 3px solid var(--primary);
+  background: linear-gradient(135deg, rgba(30,64,175,0.02) 0%, var(--card) 100%);
+}
+.sample-featured .sample-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--primary);
+  background: rgba(30,64,175,0.08);
+  border-radius: 4px;
+  padding: 3px 8px;
+  margin-bottom: 8px;
+}
+
+@media (max-width: 640px) {
+  .sample-card { padding: 20px; }
+}
+
+/* ══════════════════════════════════════
+   Comparison Section
+   ══════════════════════════════════════ */
+.compare { padding: 80px 0; background: var(--card); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.compare h2 { text-align: center; font-size: 32px; font-weight: 800; margin-bottom: 8px; letter-spacing: -0.3px; }
+.compare-sub { text-align: center; font-size: 15px; color: var(--muted); margin-bottom: 36px; }
+.compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; max-width: 900px; margin: 0 auto; }
+.compare-col { border-radius: var(--radius-lg); padding: 28px 24px; }
+.compare-col--bad { background: #FEF2F2; border: 1px solid #FECACA; }
+.compare-col--good { background: var(--green-bg); border: 1px solid #BBF7D0; }
+.compare-label { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 16px; }
+.compare-col--bad .compare-label { color: var(--pain-accent); }
+.compare-col--good .compare-label { color: var(--green); }
+.compare-text { font-size: 14px; line-height: 1.7; color: var(--text-secondary); margin-bottom: 16px; }
+.compare-text p { margin-bottom: 12px; }
+.compare-text a { color: var(--primary); text-decoration: none; }
+.compare-text strong { color: var(--pain-accent); }
+.compare-col--good .compare-text strong { color: var(--green); }
+.compare-verdict { font-size: 13px; font-weight: 600; padding: 8px 12px; border-radius: 6px; text-align: center; }
+.compare-col--bad .compare-verdict { color: var(--pain-accent); background: rgba(220,38,38,0.08); }
+.compare-col--good .compare-verdict { color: var(--green); background: rgba(5,150,105,0.08); }
+@media (max-width: 640px) { .compare-grid { grid-template-columns: 1fr; } }
+
+/* ── Form more options ── */
+.form-more { border: 1px solid var(--border); border-radius: var(--radius); margin-top: 4px; }
+.form-more summary { padding: 12px 16px; font-size: 14px; color: var(--muted); cursor: pointer; list-style: none; }
+.form-more summary::-webkit-details-marker { display: none; }
+.form-more summary::after { content: "+"; float: right; font-size: 18px; color: var(--muted); }
+.form-more[open] summary::after { content: "\2212"; }
+
 /* ── Reduced motion ── */
 @media (prefers-reduced-motion: reduce) {
   .fade-section { opacity: 1; transform: none; transition: none; }
@@ -803,8 +917,11 @@ footer {
 <header>
   <div class="container">
     <div class="header-inner">
-      <a href="#" class="logo">WINDBORNE<span>OS</span></a>
-      <button class="lang-btn" id="langBtn" onclick="toggleLang()">中文</button>
+      <a href="/" class="logo">WINDBORNE<span>OS</span></a>
+      <div style="display:flex;align-items:center;gap:16px">
+        <a href="/blog" style="font-size:14px;color:var(--primary);text-decoration:none;font-weight:500">Blog</a>
+        <button class="lang-btn" id="langBtn" onclick="toggleLang()">中文</button>
+      </div>
     </div>
   </div>
 </header>
@@ -814,10 +931,36 @@ footer {
 <!-- ══════════ 1. Hero ══════════ -->
 <section class="hero fade-section" id="hero">
   <div class="container">
-    <div class="hero-badge" data-zh="限时试点 &middot; 前 100 篇免费" data-en="Limited Pilot &middot; First 100 Articles Free">Limited Pilot &middot; First 100 Articles Free</div>
-    <h1 data-zh="一个主题，12 小时变成 4000 字 SEO 长文" data-en="Turn One Topic Into a 4,000-Word SEO Article in 12 Hours">Turn One Topic Into a 4,000-Word SEO Article in 12 Hours</h1>
-    <p data-zh="你提需求，AI 调研、撰写、优化，真人编辑逐篇审核后交付到你邮箱。" data-en="You submit a brief. Our AI researches, writes, and optimizes. A human editor reviews it before delivery.">You submit a brief. Our AI researches, writes, and optimizes. A human editor reviews it before delivery.</p>
-    <a href="#form" class="hero-cta" data-zh="免费获取你的第一篇文章" data-en="Get Your First Article Free">Get Your First Article Free</a>
+    <div class="hero-badge" data-zh="$5/篇 &middot; 12 小时交付 &middot; 不满意可改 2 次" data-en="$5/article &middot; 12-hour delivery &middot; 2 free revisions">$5/article &middot; 12-hour delivery &middot; 2 free revisions</div>
+    <h1 data-zh="给我一个主题，12 小时后收到成品文章" data-en="Give Us a Topic. Get a Publish-Ready Article in 12 Hours.">Give Us a Topic. Get a Publish-Ready Article in 12 Hours.</h1>
+    <p data-zh="4000 字 SEO 长文，AI 撰写 + 真人审核，60+ 引用，Markdown 格式直接发布。" data-en="4,000-word SEO article. AI-written, human-reviewed. 60+ real citations. Markdown format, ready to publish.">4,000-word SEO article. AI-written, human-reviewed. 60+ real citations. Markdown format, ready to publish.</p>
+    <a href="#form" class="hero-cta" data-zh="$5 下单" data-en="Get One for $5">Get One for $5</a>
+  </div>
+</section>
+
+<!-- ══════════ 1.5 Side-by-Side Comparison ══════════ -->
+<section class="compare fade-section" id="compare">
+  <div class="container">
+    <h2 data-zh="同一个主题，不同的产出" data-en="Same Topic. Different Output.">Same Topic. Different Output.</h2>
+    <p class="compare-sub" data-zh="左边是 ChatGPT 直接生成。右边是我们的交付。" data-en="Left: raw ChatGPT. Right: our delivery.">Left: raw ChatGPT. Right: our delivery.</p>
+    <div class="compare-grid">
+      <div class="compare-col compare-col--bad">
+        <div class="compare-label" data-zh="ChatGPT 直出" data-en="Raw ChatGPT">Raw ChatGPT</div>
+        <div class="compare-text">
+          <p>SEO content is an important part of any digital marketing strategy. <strong>Many businesses</strong> find that investing in quality content can lead to <strong>significant improvements</strong> in their search rankings. There are <strong>several key factors</strong> to consider when creating SEO content, including keyword research, content structure, and readability.</p>
+          <p>It's important to note that <strong>every business is different</strong>, and what works for one may not work for another. However, by following <strong>best practices</strong> and staying up to date with the latest trends, you can create content that resonates with your target audience.</p>
+        </div>
+        <div class="compare-verdict" data-zh="零引用 · 零数据 · 套话" data-en="0 citations · 0 data · generic filler">0 citations &middot; 0 data &middot; generic filler</div>
+      </div>
+      <div class="compare-col compare-col--good">
+        <div class="compare-label" data-zh="我们的交付" data-en="Our Output">Our Output</div>
+        <div class="compare-text">
+          <p>Freelance SEO writers charge $0.10&ndash;$0.50 per word, putting a 4,000-word article at $400&ndash;$2,000 (<a href="https://seoprofy.com/blog/saas-seo/">SeoProfy, 2025</a>). Companies publishing 16+ posts per month generate 3.5x more traffic than those publishing 0&ndash;4 (<a href="https://blog.hubspot.com/marketing/blogging-frequency-benchmarks">HubSpot</a>). At that rate, content alone costs $6,400&ndash;$32,000/month &mdash; before ad spend.</p>
+          <p>The Orbit Media 2024 blogger survey found the average blog post now takes 4 hours and 1 minute to produce, up from 2.5 hours in 2014 (<a href="https://www.orbitmedia.com/blog/blogging-statistics/">Orbit Media, 2024</a>). For a founder billing their time at $150/hour, each DIY article carries a $600 opportunity cost.</p>
+        </div>
+        <div class="compare-verdict" data-zh="3 条引用 · 具体数据 · 可验证" data-en="3 citations · specific data · verifiable">3 citations &middot; specific data &middot; verifiable</div>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -909,8 +1052,8 @@ footer {
 
       <div class="feature-card">
         <div class="feature-icon" aria-hidden="true">&#127873;</div>
-        <h3 data-zh="免费试，不要钱，没套路" data-en="Free to Try. No Card. No Catch.">Free to Try. No Card. No Catch.</h3>
-        <p data-zh="前 100 篇完全免费。不满意就不用了——没有合同，没有扣费，没有自动续订。" data-en="First 100 articles free. Don't like it? Walk away — no contract, no charge, no auto-renewal.">First 100 articles free. Don't like it? Walk away — no contract, no charge, no auto-renewal.</p>
+        <h3 data-zh="不满意？2 次免费修改" data-en="Not Happy? 2 Free Revisions">Not Happy? 2 Free Revisions</h3>
+        <p data-zh="先看样稿判断质量，下单后不满意可提 2 次修改意见，24 小时内交付修订版。$5 一篇，PayPal 付款。" data-en="Check our samples first. After ordering, submit revision feedback up to 2 times — revised version delivered within 24 hours. $5 per article via PayPal.">Check our samples first. After ordering, submit revision feedback up to 2 times — revised version delivered within 24 hours. $5 per article via PayPal.</p>
       </div>
 
     </div>
@@ -946,91 +1089,112 @@ footer {
   </div>
 </section>
 
+<!-- ══════════ 5.5 Sample Deliverables ══════════ -->
+<section class="samples fade-section" id="samples">
+  <div class="container">
+    <h2 data-zh="这就是我们交付的质量" data-en="This Is the Quality We Deliver">This Is the Quality We Deliver</h2>
+    <p class="samples-sub" data-zh="以下文章由我们的流水线真实生产。不是模板，不是 demo——和你收到的成品一模一样。满意？往下提交你的主题。" data-en="These were produced by our pipeline. Not templates, not demos — identical to what you'll receive. Like what you see? Submit your topic below.">These were produced by our pipeline. Not templates, not demos — identical to what you'll receive. Like what you see? Submit your topic below.</p>
+    <div class="samples-grid">
+      <a href="/blog/the-real-cost-of-seo-content" class="sample-card sample-featured">
+        <div class="sample-card-content">
+          <div class="sample-badge" data-zh="推荐样稿" data-en="Sample Deliverable">Sample Deliverable</div>
+          <h3 data-zh="2026 年 SEO 内容的真实成本：自己写 vs 外包 vs AI 辅助" data-en="The Real Cost of SEO Content in 2026: DIY vs Freelancers vs AI-Assisted">The Real Cost of SEO Content in 2026: DIY vs Freelancers vs AI-Assisted</h3>
+          <div class="sample-meta"><span data-zh="3,900 字" data-en="3,900 words">3,900 words</span><span data-zh="61 条引用" data-en="61 citations">61 citations</span><span data-zh="9 个章节" data-en="9 sections">9 sections</span></div>
+        </div>
+        <span class="sample-arrow">&#8594;</span>
+      </a>
+      <a href="/blog/can-ai-content-rank-on-google" class="sample-card">
+        <div class="sample-card-content">
+          <h3 data-zh="AI 生成的内容能在 Google 排名吗？证据分析" data-en="Can AI-Generated Content Actually Rank on Google? What the Evidence Shows">Can AI-Generated Content Actually Rank on Google? What the Evidence Shows</h3>
+          <div class="sample-meta"><span data-zh="4,000 字" data-en="4,000 words">4,000 words</span><span data-zh="59 条引用" data-en="59 citations">59 citations</span></div>
+        </div>
+        <span class="sample-arrow">&#8594;</span>
+      </a>
+      <a href="/blog/seo-content-strategy-for-startups" class="sample-card">
+        <div class="sample-card-content">
+          <h3 data-zh="创业公司 SEO 内容策略：没有内容团队也能获取自然流量" data-en="SEO Content Strategy for Startups: How to Get Organic Traffic Without a Content Team">SEO Content Strategy for Startups: How to Get Organic Traffic Without a Content Team</h3>
+          <div class="sample-meta"><span data-zh="4,100 字" data-en="4,100 words">4,100 words</span><span data-zh="65 条引用" data-en="65 citations">65 citations</span></div>
+        </div>
+        <span class="sample-arrow">&#8594;</span>
+      </a>
+    </div>
+  </div>
+</section>
+
 <!-- ══════════ 6. Form ══════════ -->
 <section class="form-section fade-section" id="form">
   <div class="container--narrow">
-    <h2 data-zh="你的下一篇文章，从这里开始" data-en="Your Next Article Starts Here">Your Next Article Starts Here</h2>
-    <p class="form-subtitle" data-zh="2 分钟填完，12 小时后收到成品。不需要注册，不需要信用卡。" data-en="2 minutes to fill out. 12 hours to deliver. No signup, no credit card.">2 minutes to fill out. 12 hours to deliver. No signup, no credit card.</p>
+    <h2 data-zh="$5 一篇 · 不满意可修改 2 次" data-en="$5 Per Article · 2 Free Revisions">$5 Per Article &middot; 2 Free Revisions</h2>
+    <p class="form-subtitle" data-zh="填主题 → PayPal 付款 → 12 小时后在线预览 + 下载" data-en="Submit topic → Pay via PayPal → Preview + download in 12 hours">Submit topic → Pay via PayPal → Preview + download in 12 hours</p>
 
     <div class="form-wrapper" id="formWrapper">
       <form id="orderForm">
 
         <label>
-          <span><span data-zh="文章主题" data-en="Article Topic">文章主题</span><span class="req">*</span></span>
-          <span class="hint" data-zh="你希望这篇文章讲什么？" data-en="What should the article be about?">What should the article be about?</span>
-          <input type="text" name="topic" required data-ph-zh="例：2026 年跨境电商独立站 SEO 完全指南" data-ph-en="e.g., The Complete Guide to E-commerce SEO in 2026">
-        </label>
-
-        <label>
-          <span data-zh="目标关键词" data-en="Target Keywords">目标关键词</span>
-          <span class="hint" data-zh="留空也行——我们帮你调研" data-en="Leave blank and we'll research them for you">Leave blank and we'll research them for you</span>
-          <input type="text" name="keywords" data-ph-zh="例：跨境电商 SEO, 独立站优化" data-ph-en="e.g., ecommerce SEO, Shopify optimization">
-        </label>
-
-        <label>
-          <span><span data-zh="目标受众" data-en="Target Audience">目标受众</span><span class="req">*</span></span>
-          <span class="hint" data-zh="谁会读这篇文章？" data-en="Who will read this article?">谁会读这篇文章？</span>
-          <input type="text" name="audience" required data-ph-zh="例：跨境电商卖家、独立站运营" data-ph-en="e.g., E-commerce store owners, marketers">
+          <span><span data-zh="文章主题" data-en="What should we write about?">What should we write about?</span><span class="req">*</span></span>
+          <input type="text" name="topic" required data-ph-zh="例：跨境电商独立站 SEO 完全指南" data-ph-en="e.g., The Complete Guide to E-commerce SEO">
         </label>
 
         <div class="form-row">
           <label>
-            <span><span data-zh="文章语言" data-en="Article Language">文章语言</span><span class="req">*</span></span>
-            <select name="language" required>
-              <option value="zh" data-zh="中文" data-en="Chinese">中文</option>
-              <option value="en" data-zh="English" data-en="English">English</option>
-            </select>
-          </label>
-          <label>
-            <span data-zh="文章风格" data-en="Writing Style">文章风格</span>
-            <select name="style">
-              <option value="professional" data-zh="专业严谨" data-en="Professional">专业严谨</option>
-              <option value="casual" data-zh="轻松易懂" data-en="Casual & Accessible">轻松易懂</option>
-              <option value="brand" data-zh="品牌调性" data-en="Brand Voice">品牌调性</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="form-row">
-          <label>
-            <span data-zh="字数偏好" data-en="Word Count Preference">字数偏好</span>
-            <select name="word_count">
-              <option value="3000">~3000</option>
-              <option value="4000" selected>~4000</option>
-              <option value="5000">~5000</option>
-            </select>
-          </label>
-          <label>
-            <span><span data-zh="联系邮箱" data-en="Contact Email">联系邮箱</span><span class="req">*</span></span>
+            <span><span data-zh="邮箱" data-en="Email">Email</span><span class="req">*</span></span>
             <input type="email" name="email" required data-ph-zh="your@email.com" data-ph-en="your@email.com">
           </label>
+          <label>
+            <span data-zh="语言" data-en="Language">Language</span>
+            <select name="language">
+              <option value="en">English</option>
+              <option value="zh" data-zh="中文" data-en="Chinese">中文</option>
+            </select>
+          </label>
         </div>
 
-        <label>
-          <span data-zh="公司 / 品牌名" data-en="Company / Brand Name">公司 / 品牌名</span>
-          <input type="text" name="company" data-ph-zh="例：WindborneOS" data-ph-en="e.g., WindborneOS">
-        </label>
+        <details class="form-more">
+          <summary data-zh="更多选项（可选）" data-en="More options (optional)">More options (optional)</summary>
+          <div style="display:flex;flex-direction:column;gap:16px;padding-top:16px">
+            <label>
+              <span data-zh="目标受众" data-en="Target Audience">Target Audience</span>
+              <input type="text" name="audience" data-ph-zh="例：创业者" data-ph-en="e.g., startup founders">
+            </label>
+            <label>
+              <span data-zh="目标关键词" data-en="Target Keywords">Target Keywords</span>
+              <input type="text" name="keywords" data-ph-zh="留空自动调研" data-ph-en="Leave blank for auto-research">
+            </label>
+            <div class="form-row">
+              <label>
+                <span data-zh="风格" data-en="Style">Style</span>
+                <select name="style">
+                  <option value="professional" data-en="Professional">Professional</option>
+                  <option value="casual" data-en="Casual">Casual</option>
+                </select>
+              </label>
+              <label>
+                <span data-zh="字数" data-en="Words">Words</span>
+                <select name="word_count">
+                  <option value="3000">~3000</option>
+                  <option value="4000" selected>~4000</option>
+                  <option value="5000">~5000</option>
+                </select>
+              </label>
+            </div>
+            <label>
+              <span data-zh="补充说明" data-en="Notes">Notes</span>
+              <textarea name="notes" rows="2" data-ph-zh="其他要求..." data-ph-en="Any other requirements..."></textarea>
+            </label>
+          </div>
+        </details>
 
-        <label>
-          <span data-zh="品牌调性描述" data-en="Brand Voice Description">品牌调性描述</span>
-          <span class="hint" data-zh="如果选了"品牌调性"风格，请描述你的品牌语气和风格" data-en="If you chose 'Brand Voice' style, describe your brand's tone and style">如果选了"品牌调性"风格，请描述你的品牌语气和风格</span>
-          <textarea name="brand_voice" rows="2" data-ph-zh="例：专业但不呆板，偶尔幽默，偏好短句" data-ph-en="e.g., Professional but not stiff, occasionally humorous, prefers short sentences"></textarea>
-        </label>
-
-        <label>
-          <span data-zh="参考附件（供人工审核参考）" data-en="Reference Files (for human reviewer)">Reference Files (for human reviewer)</span>
-          <span class="hint" data-zh="品牌指南、竞品文章等，编辑审核时参考。单文件 ≤5MB" data-en="Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.">Brand guidelines, competitor articles, etc. Used by our editor during review. Max 5MB per file.</span>
-          <input type="file" name="attachments" multiple accept=".pdf,.doc,.docx,.txt,.md">
-        </label>
-
-        <label>
-          <span data-zh="补充说明" data-en="Additional Notes">补充说明</span>
-          <textarea name="notes" rows="3" data-ph-zh="其他要求、竞品链接、参考文章等..." data-ph-en="Other requirements, competitor links, reference articles..."></textarea>
-        </label>
-
-        <button type="submit" class="submit-btn" id="submitBtn" data-zh="免费获取文章" data-en="Get My Free Article">Get My Free Article</button>
+        <button type="submit" class="submit-btn" id="submitBtn" data-zh="提交订单" data-en="Submit Order">Submit Order</button>
       </form>
 
+      <!-- Step 2: PayPal payment (shown after form submit) -->
+      <div id="paymentStep" style="display:none;text-align:center;padding:24px 0">
+        <h3 style="margin-bottom:8px" data-zh="订单已创建，请付款" data-en="Order Created — Complete Payment">Order Created — Complete Payment</h3>
+        <p style="color:var(--muted);margin-bottom:20px;font-size:14px" id="paymentOrderId"></p>
+        <div id="paypal-button-container" style="max-width:400px;margin:0 auto"></div>
+      </div>
+
+      <!-- Step 3: Success (shown after payment) -->
       <div class="success-msg" id="successMsg">
         <h3 id="successTitle"></h3>
         <p id="successBody"></p>
@@ -1053,8 +1217,8 @@ footer {
       </details>
 
       <details>
-        <summary data-zh="真的免费？有什么套路？" data-en="Actually free? What's the catch?">Actually free? What's the catch?</summary>
-        <div class="faq-answer" data-zh="没有套路。试点阶段前 100 篇完全免费，没有合同、没有信用卡、没有自动续费。我们需要真实用户的反馈来打磨产品，所以你用服务，我们收反馈——双赢。试点结束后会根据反馈定价，届时提前通知。" data-en="No catch. The first 100 articles during the pilot are completely free. No contract, no credit card, no auto-renewal. We need real user feedback to refine the product — you get free content, we get data. After the pilot, pricing will be based on feedback, and you'll be notified in advance.">No catch. The first 100 articles during the pilot are completely free. No contract, no credit card, no auto-renewal. We need real user feedback to refine the product — you get free content, we get data. After the pilot, pricing will be based on feedback, and you'll be notified in advance.</div>
+        <summary data-zh="$5 包含什么？" data-en="What does $5 include?">What does $5 include?</summary>
+        <div class="faq-answer" data-zh="一篇约 4000 字的 SEO 长文，含 60+ 条真实外部引用，Markdown 格式可直接发布。包含 2 次免费修改——如果不满意，提修改意见，24 小时内交付修订版。通过 PayPal 付款，无订阅、无自动扣费。" data-en="One ~4,000-word SEO article with 60+ real external citations, delivered in Markdown format ready to publish. Includes 2 free revisions — if you're not satisfied, submit feedback and receive a revised version within 24 hours. Payment via PayPal, no subscription, no auto-billing.">One ~4,000-word SEO article with 60+ real external citations, delivered in Markdown format ready to publish. Includes 2 free revisions — if you're not satisfied, submit feedback and receive a revised version within 24 hours. Payment via PayPal, no subscription, no auto-billing.</div>
       </details>
 
       <details>
@@ -1074,9 +1238,9 @@ footer {
 <!-- ══════════ 8. Footer CTA ══════════ -->
 <section class="footer-cta fade-section" id="cta">
   <div class="container">
-    <h2 data-zh="2 分钟提交，12 小时拿到成品" data-en="2 Minutes to Submit. 12 Hours to Deliver.">2 Minutes to Submit. 12 Hours to Deliver.</h2>
-    <p data-zh="你负责告诉我们写什么，剩下的交给我们。免费，没有套路。" data-en="You tell us what to write. We handle everything else. Free, no strings attached.">You tell us what to write. We handle everything else. Free, no strings attached.</p>
-    <a href="#form" class="footer-cta-btn" data-zh="免费获取第一篇文章" data-en="Get My Free Article">Get My Free Article</a>
+    <h2 data-zh="$5 · 4000 字 · 60+ 引用 · 12 小时" data-en="$5 · 4,000 Words · 60+ Citations · 12 Hours">$5 &middot; 4,000 Words &middot; 60+ Citations &middot; 12 Hours</h2>
+    <p data-zh="看过样稿就知道质量。不满意可修改 2 次。" data-en="You've seen the quality. Not satisfied? 2 free revisions.">You've seen the quality. Not satisfied? 2 free revisions.</p>
+    <a href="#form" class="footer-cta-btn" data-zh="$5 下单" data-en="Get One for $5">Get One for $5</a>
   </div>
 </section>
 
@@ -1160,99 +1324,80 @@ document.getElementById('quotaModal').addEventListener('click', function(e) {
   }
 })();
 
-/* ── Form Submission ── */
+/* ── Form Submission → PayPal Payment → Success ── */
+var currentOrderId = null;
+
 document.getElementById('orderForm').addEventListener('submit', function(e) {
   e.preventDefault();
   var btn = document.getElementById('submitBtn');
   btn.disabled = true;
-  btn.textContent = currentLang === 'zh' ? '\u751F\u6210\u4E2D...' : 'Creating your article...';
+  btn.textContent = currentLang === 'zh' ? '\u521B\u5EFA\u8BA2\u5355...' : 'Creating order...';
 
   var form = document.getElementById('orderForm');
   var fd = new FormData(form);
-
-  /* Always send JSON — encode files as base64 */
   var data = {};
-  fd.forEach(function(value, key) {
-    if (key !== 'attachments') data[key] = value;
-  });
+  fd.forEach(function(v, k) { if (k !== 'attachments') data[k] = v; });
 
-  var fileInput = form.querySelector('input[type="file"]');
-  var files = fileInput && fileInput.files ? fileInput.files : [];
-
-  if (files.length > 0) {
-    var readers = [];
-    for (var fi = 0; fi < files.length; fi++) {
-      readers.push((function(file) {
-        return new Promise(function(resolve, reject) {
-          if (file.size > 5 * 1024 * 1024) {
-            reject(new Error(currentLang === 'zh'
-              ? '\u6587\u4EF6 "' + file.name + '" \u8D85\u8FC7 5MB \u9650\u5236'
-              : 'File "' + file.name + '" exceeds 5MB limit'));
-            return;
-          }
-          var reader = new FileReader();
-          reader.onload = function() { resolve({ name: file.name, type: file.type, size: file.size, data: reader.result }); };
-          reader.onerror = function() { reject(new Error('Failed to read ' + file.name)); };
-          reader.readAsDataURL(file);
-        });
-      })(files[fi]));
-    }
-    Promise.all(readers).then(function(encoded) {
-      data.attachments = encoded;
-      sendJSON(data);
-    }).catch(handleError);
-  } else {
-    sendJSON(data);
-  }
-
-  function sendJSON(payload) {
-    fetch('https://windborne-landing.fly.dev/api/landing/submit', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    })
-    .then(handleResponse)
-    .catch(handleError);
-  }
-
-  function handleResponse(resp) {
-    if (!resp.ok) {
-      return resp.json().catch(function() { return {}; }).then(function(err) {
-        if (resp.status === 429 || err.quota_reached) {
-          showQuotaModal();
-          btn.disabled = false;
-          btn.textContent = currentLang === 'zh' ? '\u514D\u8D39\u83B7\u53D6\u6587\u7AE0' : 'Get My Free Article';
-          return;
-        }
-        throw new Error(err.detail || err.message || 'Submission failed');
-      });
-    }
-    return resp.json().then(function(result) {
-      form.style.display = 'none';
-      var successEl = document.getElementById('successMsg');
-      successEl.style.display = 'block';
-      var isZh = currentLang === 'zh';
-      if (result.status === 'task_created') {
-        document.getElementById('successTitle').textContent = isZh ? '已收到！文章生产已启动。' : 'Received! Your article is in production.';
-        document.getElementById('successBody').textContent = isZh ? 'AI 正在调研关键词、撰写内容，真人编辑审核后发到你邮箱。' : 'Our AI is researching and writing. A human editor will review it before delivery.';
-        document.getElementById('successNote').textContent = isZh ? '预计 12 小时内交付，请留意收件箱。' : 'Expect delivery within 12 hours. Check your inbox (and spam folder).';
-      } else {
-        document.getElementById('successTitle').textContent = isZh ? '已收到你的需求！' : 'Request received!';
-        document.getElementById('successBody').textContent = isZh ? '我们会人工确认后安排生产，届时邮件通知你。' : 'Our team will review your request and begin production. We\'ll notify you by email.';
-        document.getElementById('successNote').textContent = isZh ? '通常在 24 小时内确认。' : 'Usually confirmed within 24 hours.';
-      }
-      var prefix = isZh ? '\u8BA2\u5355\u7F16\u53F7\uFF1A' : 'Order ID: ';
-      document.getElementById('orderId').textContent = prefix + (result.order_id || '--');
-    });
-  }
-
-  function handleError(err) {
-    var prefix = currentLang === 'zh' ? '\u63D0\u4EA4\u5931\u8D25\uFF1A' : 'Failed: ';
-    alert(prefix + err.message);
+  fetch('/api/landing/submit', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  })
+  .then(function(resp) {
+    if (!resp.ok) return resp.json().then(function(err) { throw new Error(err.detail || 'Failed'); });
+    return resp.json();
+  })
+  .then(function(result) {
+    currentOrderId = result.order_id;
+    /* Hide form, show PayPal button */
+    form.style.display = 'none';
+    document.getElementById('paymentStep').style.display = 'block';
+    document.getElementById('paymentOrderId').textContent = 'Order: ' + currentOrderId;
+    /* Render PayPal buttons */
+    if (window.paypal) renderPayPalButtons();
+  })
+  .catch(function(err) {
+    alert((currentLang === 'zh' ? '\u5931\u8D25\uFF1A' : 'Failed: ') + err.message);
     btn.disabled = false;
-    btn.textContent = currentLang === 'zh' ? '\u514D\u8D39\u83B7\u53D6\u6587\u7AE0' : 'Get My Free Article';
-  }
+    btn.textContent = currentLang === 'zh' ? '\u63D0\u4EA4\u8BA2\u5355' : 'Submit Order';
+  });
 });
+
+function renderPayPalButtons() {
+  paypal.Buttons({
+    style: { layout: 'vertical', color: 'blue', shape: 'rect', label: 'pay', height: 45 },
+    createOrder: function() {
+      return fetch('/api/paypal/create-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ order_id: currentOrderId })
+      }).then(function(r) { return r.json(); }).then(function(d) { return d.id; });
+    },
+    onApprove: function(data) {
+      return fetch('/api/paypal/capture-order', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paypal_order_id: data.orderID, order_id: currentOrderId })
+      }).then(function(r) { return r.json(); }).then(function(d) {
+        /* Payment complete — show success */
+        document.getElementById('paymentStep').style.display = 'none';
+        var successEl = document.getElementById('successMsg');
+        successEl.style.display = 'block';
+        var isZh = currentLang === 'zh';
+        document.getElementById('successTitle').textContent = isZh ? '\u4ED8\u6B3E\u6210\u529F\uFF01\u6587\u7AE0\u751F\u4EA7\u5DF2\u542F\u52A8' : 'Payment Complete! Article Production Started.';
+        document.getElementById('successBody').innerHTML = (isZh
+          ? '\u67E5\u770B\u8FDB\u5EA6\u548C\u4E0B\u8F7D\uFF1A<br><a href="/order/' + currentOrderId + '" style="color:#1E40AF;font-weight:700;font-size:16px">\u67E5\u770B\u6211\u7684\u8BA2\u5355 →</a>'
+          : 'Track progress and download:<br><a href="/order/' + currentOrderId + '" style="color:#1E40AF;font-weight:700;font-size:16px">View My Order →</a>');
+        document.getElementById('successNote').textContent = '';
+        document.getElementById('orderId').textContent = '';
+      });
+    },
+    onCancel: function() {
+      /* User closed PayPal — let them try again */
+      alert(currentLang === 'zh' ? '\u4ED8\u6B3E\u5DF2\u53D6\u6D88\u3002\u4F60\u53EF\u4EE5\u91CD\u65B0\u70B9\u51FB PayPal \u6309\u94AE\u4ED8\u6B3E\u3002' : 'Payment cancelled. You can click the PayPal button again to pay.');
+    }
+  }).render('#paypal-button-container');
+}
 
 /* ── Scroll fade-in (IntersectionObserver) ── */
 (function initFadeIn() {
@@ -1282,5 +1427,6 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
   }
 })();
 </script>
+<script src="https://www.paypal.com/sdk/js?client-id=AQkdlPX2RBu2zf2iVINYEvK0BnXi1fpeshQEu1eRTOh53w76RUuW0BMbWeQ1K6gptIwYjXm_WObH4rAX&currency=USD" defer></script>
 </body>
 </html>

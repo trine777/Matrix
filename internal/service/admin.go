@@ -57,6 +57,37 @@ type AdminStore interface {
 	GetTaskByIdempotencyKey(ctx context.Context, key string) (*TaskSummary, error)
 	GetRoomAcceptedTaskTypes(ctx context.Context, roomDefinitionID string) ([]string, error)
 	AcceptTask(ctx context.Context, taskID, roomDefinitionID string) error
+
+	// ResetTask atomically: task→accepted + instances→failed + seats→released + event log.
+	ResetTask(ctx context.Context, params ResetTaskParams) (*ResetTaskResult, error)
+}
+
+// --- Reset Task Types ---
+
+type ResetTaskReq struct {
+	TaskID     string `json:"task_id"`
+	OperatorID string `json:"operator_id"`
+	Reason     string `json:"reason,omitempty"`
+}
+
+type ResetTaskResp struct {
+	TaskID           string `json:"task_id"`
+	PreviousStatus   string `json:"previous_status"`
+	NewStatus        string `json:"new_status"`
+	InstancesCleaned int    `json:"instances_cleaned"`
+	SeatsReleased    int    `json:"seats_released"`
+}
+
+type ResetTaskParams struct {
+	TaskID     string
+	OperatorID string
+	Reason     string
+}
+
+type ResetTaskResult struct {
+	PreviousStatus   string
+	InstancesCleaned int
+	SeatsReleased    int
 }
 
 // --- Request Types ---
@@ -621,4 +652,31 @@ func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*Acce
 		return nil, err
 	}
 	return &AcceptTaskResp{TaskID: req.TaskID, Status: "accepted"}, nil
+}
+
+// ResetTask resets a failed/in_progress task back to accepted.
+func (s *AdminService) ResetTask(ctx context.Context, req ResetTaskReq) (*ResetTaskResp, error) {
+	if req.TaskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	if req.OperatorID == "" {
+		return nil, validationErr("operator_id", "required")
+	}
+
+	result, err := s.store.ResetTask(ctx, ResetTaskParams{
+		TaskID:     req.TaskID,
+		OperatorID: req.OperatorID,
+		Reason:     req.Reason,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &ResetTaskResp{
+		TaskID:           req.TaskID,
+		PreviousStatus:   result.PreviousStatus,
+		NewStatus:        "accepted",
+		InstancesCleaned: result.InstancesCleaned,
+		SeatsReleased:    result.SeatsReleased,
+	}, nil
 }

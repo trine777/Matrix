@@ -79,6 +79,7 @@ func TestAdminStubs(t *testing.T) {
 		"/api/admin/room-evolve",
 		"/api/admin/create-task",
 		"/api/admin/accept-task",
+		"/api/admin/reset-task",
 	}
 	mux := setupMux()
 	for _, path := range paths {

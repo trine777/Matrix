@@ -1,43 +1,43 @@
 # Current Version Iteration
 
-Version: `v0.8`
-Date: `2026-03-19`
-Status: `Active — Node Gate Module A+B+C implemented, 待 PR + 部署`
+Version: `v0.9`
+Date: `2026-03-24`
+Status: `Active — 遗留项处理`
 Owner: `Matrix post-v1`
 
 ---
 
-用途：
+## 已归档
 
-- 承接新的 `post-v1` 版本需求
-- 作为当前工作区入口
+1. `v0.1` Room Bundle design
+2. `v0.2` Single-command room deployment
+3. `v0.3` SEO Room Evolution
+4. `v0.4` Execution Contract
+5. `v0.5` Task Intake
+6. `v0.6` SEO Quality Runtime
+7. `v0.7` Task Deliverable Access
+8. `v0.8` Node Quality Gate（三门骨架 + 评定轨 + 执行摘要）→ PR #13 合并，已部署
 
-当前状态：
+## v0.8 遗留项
 
-1. `seo_engine_room article_path v2 Phase 1` 已归档到 `../archive/v0.3/`。
-2. `Execution Contract` 已归档到 `../archive/v0.4/`。
-3. `Task Intake` 已归档到 `../archive/v0.5/`。
-4. `SEO Quality Runtime` 已归档到 `../archive/v0.6/`。
-5. `Task Deliverable Access` 已归档到 `../archive/v0.7/`。
-6. `current/` 中与 `v0.7` 完全一致的重复副本已清理。
-7. 当前主需求为 [NODE-QUALITY-GATE.md](./NODE-QUALITY-GATE.md)。
-8. 当前状态：Module A+B+C 全部完成（三门骨架 + 评定轨 + 执行摘要），待 PR + 部署。
-9. 新需求应从本目录重新起文档，不直接修改归档版本。
+### Module D：评定轨 shadow → enforced（进行中）
 
-新需求建议最小结构：
+- **状态**：数据积累中
+- **gate_status 记录**：10 条（硬规则 + 过程门全部通过）
+- **评定轨 LLM 服务**：`matrix-quality-gate.fly.dev` 已部署（Kimi k2.5），2026-03-24 上线
+- **下一步**：再积累 20-30 条评定轨评分数据，分析 quality_score vs 实际文章质量的相关性
+- **决策条件**：相关性 > 0.7 且误判率 < 10% 时切换为 enforced
+- **预计时间**：2-4 周
 
-1. 一个主需求文档
-2. 一个执行/交付文档
-3. 如需冻结决策，再补 decision 文档
+### Issue-006：failed 任务无管理恢复路径
 
-规则：
+- **文档**：`docs/issues/006-failed-task-no-recovery-path.md`
+- **状态**：open
+- **方案**：新增 `POST /api/admin/reset-task` 端点
+- **优先级**：High（已在生产中遇到 2 次）
 
-1. 新文档必须带：
-- `Version`
-- `Date`
-- `Status`
-- `Owner`
+## 开发规则
 
-2. 若引用历史结论，应显式指向归档目录（如 `../archive/v0.7/`）。
-
-3. 当前轮次完成后，再整体归档，不在归档目录继续演化。
+1. 新文档必须带 Version / Date / Status / Owner
+2. 引用历史结论应指向归档目录（如 `../archive/v0.8/`）
+3. 当前轮次完成后整体归档
