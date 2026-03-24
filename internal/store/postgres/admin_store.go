@@ -2,6 +2,8 @@ package pgstore
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 
@@ -315,4 +317,107 @@ func (s *AdminStore) AcceptTask(ctx context.Context, taskID, roomDefinitionID st
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// ResetTask atomically resets a failed/in_progress task to accepted,
+// cleans up related instances and seats, and logs an audit event.
+func (s *AdminStore) ResetTask(ctx context.Context, params service.ResetTaskParams) (*service.ResetTaskResult, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+
+	// 1. Lock task row and check status.
+	task, err := q.GetTaskForUpdate(ctx, params.TaskID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, service.ErrNotFound
+		}
+		return nil, err
+	}
+
+	prevStatus := string(task.Status)
+	if prevStatus != "failed" && prevStatus != "in_progress" {
+		return nil, service.ErrConflict
+	}
+
+	// 2. Reset task status to accepted.
+	if _, err := q.UpdateTaskStatus(ctx, UpdateTaskStatusParams{
+		TaskID: params.TaskID,
+		Status: TaskStatusAccepted,
+	}); err != nil {
+		return nil, err
+	}
+
+	// 3. Clean up related instances.
+	instances, err := q.ListRoomInstancesByTask(ctx, params.TaskID)
+	if err != nil {
+		return nil, err
+	}
+
+	instancesCleaned := 0
+	seatsReleased := 0
+
+	for _, inst := range instances {
+		if string(inst.Status) == "completed" || string(inst.Status) == "failed" {
+			continue
+		}
+		// Mark instance as failed.
+		if err := q.SetRoomInstanceFailed(ctx, SetRoomInstanceFailedParams{
+			InstanceID:    inst.InstanceID,
+			FailureReason: pgtype.Text{String: "admin_reset", Valid: true},
+		}); err != nil {
+			return nil, err
+		}
+		instancesCleaned++
+
+		// 4. Release related seats.
+		seats, err := q.GetSeatByInstance(ctx, inst.InstanceID)
+		if err != nil {
+			return nil, err
+		}
+		for _, seat := range seats {
+			if seat.Status != SeatStatusReleased && seat.Status != SeatStatusRecycled {
+				if _, err := q.ReleaseSeat(ctx, seat.SeatID); err != nil {
+					return nil, err
+				}
+				seatsReleased++
+			}
+		}
+	}
+
+	// 5. Audit event log.
+	evtID := resetEventID()
+	if _, err := q.CreateEventLog(ctx, CreateEventLogParams{
+		EventID:      evtID,
+		InstanceID:   "", // no specific instance
+		TaskID:       params.TaskID,
+		EventType:    "admin_reset",
+		Entity:       EventEntityTask,
+		FromState:    pgtype.Text{String: prevStatus, Valid: true},
+		ToState:      pgtype.Text{String: "accepted", Valid: true},
+		TransitionID: pgtype.Text{String: "T_RESET", Valid: true},
+		EmittedBy:    EventEmitter("admin:" + params.OperatorID),
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &service.ResetTaskResult{
+		PreviousStatus:   prevStatus,
+		InstancesCleaned: instancesCleaned,
+		SeatsReleased:    seatsReleased,
+	}, nil
+}
+
+func resetEventID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return "evt-" + hex.EncodeToString(b)
 }

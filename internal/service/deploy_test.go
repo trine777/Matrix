@@ -155,6 +155,7 @@ func (m *deployMock) GetTask(_ context.Context, id string) (*TaskSummary, error)
 func (m *deployMock) GetTaskByIdempotencyKey(_ context.Context, _ string) (*TaskSummary, error) { return nil, ErrNotFound }
 func (m *deployMock) GetRoomAcceptedTaskTypes(_ context.Context, _ string) ([]string, error) { return nil, nil }
 func (m *deployMock) AcceptTask(_ context.Context, _, _ string) error                { return nil }
+func (m *deployMock) ResetTask(_ context.Context, _ ResetTaskParams) (*ResetTaskResult, error) { return &ResetTaskResult{}, nil }
 
 // === PublishStore ===
 
