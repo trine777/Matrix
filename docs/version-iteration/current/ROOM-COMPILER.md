@@ -1,55 +1,41 @@
 # Room Compiler：skill → room 声明式编译器
 
-Version: `v0.2`
+Version: `v0.3`
 Date: `2026-03-24`
-Status: `Draft (Cycle 2 — incorporated article insights)`
+Status: `Draft (Go 技术栈)`
 Owner: `Matrix post-v1`
 
 ---
 
 ## 1. 背景
 
-### 现状：两步构建链
+见 v0.2。核心问题不变：每 room 一个 Python 脚本、无 IR、if-else 验证、compile/validate/register 分离。
 
-```
-Step 1: compile_seo_engine.py     →  build/seo_engine/ (YAML bundle)
-Step 2: register_seo_engine_bundle.py  →  Matrix API (DB)
-```
+### 技术栈决策：Go
 
-| 脚本 | 行数 | 问题 |
-|------|------|------|
-| `compile_seo_engine.py` | 345 | 硬编码映射，if-else 验证，无 IR |
-| `compile_deliverable_package.py` | 323 | 同上，另一个 room 另一个脚本 |
-| `register_seo_engine_bundle.py` | ~100 | 读 build/ → POST 到 API |
-| `validate_room_bundle.py` | ~150 | 独立的验证脚本，和 compile 脱节 |
-
-### 核心问题（来自 5 篇调研文章的诊断）
-
-1. **无中间表示（IR）**：脚本直接 YAML→YAML，没有类型化的内存对象。引用 article-3（定义加载器）："your runtime should never directly consume raw YAML"
-2. **验证是 if-else**：每个检查是一个 `if not xxx` 条件。引用 article-2（CUE）：约束应该是声明式的，不是过程式的
-3. **每 room 一个脚本**：不是工厂模式。引用 article-4（Dagster/Airbyte）：5 个可以手写，50 个需要工厂
-4. **compile 和 validate 分离**：验证脚本和编译脚本是两个文件，逻辑重复
-5. **compile 和 register 分离**：编译完还需要手动跑另一个脚本注册到 Matrix
-
-### 目标
-
-统一为一个编译器，实现五阶段管线（比 v0.1 多了 Register 阶段）：
-
-```
-Parse → Validate → Resolve/Bind → Freeze/Emit → Register
-  ↑                                                    ↑
-  YAML manifest                                  Matrix API
-```
+| 考虑 | Python | Go |
+|------|--------|-----|
+| 与 Matrix 核心共享类型 | 跨语言转换 | **直接复用 `service.RegisterSkillReq` 等** |
+| 未来集成为 API | 额外部署 | **嵌入 `POST /api/admin/compile-room`** |
+| IR 不可变性 | dataclass(frozen) 运行时检查 | **struct 编译期检查** |
+| 部署依赖 | 需要 Python + PyYAML | **零依赖（单 binary）** |
+| YAML 处理 | PyYAML | `gopkg.in/yaml.v3`（项目已有） |
 
 ---
 
 ## 2. 五阶段管线
 
-### Stage 1: Parse — YAML → IR
+```
+Parse → Validate → Resolve/Bind → Freeze/Emit → Register
+  ↑                                                    ↑
+  YAML manifest                                  service 层直接调用
+```
 
-读取 manifest + skill YAML，构建 **Python dataclass 对象图**（不是 dict）。
+### Stage 1: Parse — YAML → IR struct
 
-**Room manifest 格式**（v0.2 — 增加了接口绑定声明）：
+读取 manifest + skill YAML，构建 Go struct 对象图。
+
+**Room manifest 格式**（不变）：
 
 ```yaml
 # manifests/seo-engine.yaml
@@ -63,7 +49,7 @@ room:
     ttl: 300
     grace_period: 30
   instance_policy:
-    max_blocked_duration: 300    # 5min, 原默认 30min 太长
+    max_blocked_duration: 300
 
 skill_source: /Users/trine/风隐元枢/灵钉冶坊/成品库/seo_engine
 
@@ -76,20 +62,17 @@ workflows:
         skill_family: seo_keyword_researcher
         goal: trunk_organ
         output_fields: [keyword_clusters, intent_map, writer_ready_input]
-
       - id: node-article-write
         cell_id: cell-seo-article-writer
         skill_family: seo_article_writer
         goal: trunk_organ
         output_fields: [article_draft, final_output]
-        gate_policy: true   # 此 node 有质量门 policy
-
+        gate_policy: true
       - id: node-content-optimize
         cell_id: cell-seo-content-optimizer
         skill_family: seo_production_line
         goal: extension
         output_fields: [optimized_output]
-
       - id: node-deliver
         cell_id: cell-seo-delivery
         skill_family: seo_production_line
@@ -105,159 +88,233 @@ reviewers:
   - reviewer_id: reviewer-default
 ```
 
-**IR dataclasses**（新设计）：
+**IR types**（Go struct）：
 
-```python
-@dataclass(frozen=True)
-class SkillIR:
-    skill_spec_id: str
-    skill_key: str
-    version: int
-    name: str
-    skeleton: dict        # input/output/atom/effect
-    expression: dict      # prompt/implementation
-    constraints: dict
+```go
+// internal/compiler/ir.go
 
-@dataclass(frozen=True)
-class CellIR:
-    cell_id: str
-    goal: str
-    skill_refs: list[str]
-    skills: list[SkillIR]
-    quality_checks: list[dict]
+type Manifest struct {
+    CompilerVersion string         `yaml:"compiler_version"`
+    Room            RoomDecl       `yaml:"room"`
+    SkillSource     string         `yaml:"skill_source"`
+    Workflows       []WorkflowDecl `yaml:"workflows"`
+    Agents          []AgentDecl    `yaml:"agents"`
+    Reviewers       []ReviewerDecl `yaml:"reviewers"`
+}
 
-@dataclass(frozen=True)
-class NodeIR:
-    node_id: str
-    cell: CellIR
-    output_fields: list[str]
-    is_final: bool
-    gate_policy: bool
-    position: int
+type RoomDecl struct {
+    ID             string          `yaml:"id"`
+    RoomKey        string          `yaml:"room_key"`
+    TaskTypes      []string        `yaml:"task_types"`
+    SeatPolicy     json.RawMessage `yaml:"seat_policy"`
+    InstancePolicy json.RawMessage `yaml:"instance_policy"`
+}
 
-@dataclass(frozen=True)
-class WorkflowIR:
-    workflow_id: str
-    path_id: str
-    nodes: list[NodeIR]
+type WorkflowDecl struct {
+    ID     string     `yaml:"id"`
+    PathID string     `yaml:"path_id"`
+    Nodes  []NodeDecl `yaml:"nodes"`
+}
 
-@dataclass(frozen=True)
-class RoomIR:
-    room_id: str
-    room_key: str
-    task_types: list[str]
-    seat_policy: dict
-    workflows: list[WorkflowIR]
-    agents: list[dict]
-    reviewers: list[dict]
+type NodeDecl struct {
+    ID           string   `yaml:"id"`
+    CellID       string   `yaml:"cell_id"`
+    SkillFamily  string   `yaml:"skill_family"`
+    Goal         string   `yaml:"goal"`
+    OutputFields []string `yaml:"output_fields"`
+    GatePolicy   bool     `yaml:"gate_policy"`
+    IsFinal      bool     `yaml:"is_final"`
+}
+
+type AgentDecl struct {
+    AgentID        string `yaml:"agent_id"`
+    CredentialHash string `yaml:"credential_hash"`
+}
+
+type ReviewerDecl struct {
+    ReviewerID string `yaml:"reviewer_id"`
+}
+
+// --- Resolved IR (after Stage 3) ---
+
+type ResolvedRoom struct {
+    Manifest  Manifest
+    Workflows []ResolvedWorkflow
+    Skills    []ResolvedSkill
+    Cells     []ResolvedCell
+}
+
+type ResolvedWorkflow struct {
+    ID     string
+    PathID string
+    Nodes  []ResolvedNode
+}
+
+type ResolvedNode struct {
+    ID           string
+    Cell         ResolvedCell
+    OutputFields []string
+    IsFinal      bool
+    GatePolicy   bool
+    Position     int
+}
+
+type ResolvedCell struct {
+    CellID        string
+    Goal          string
+    SkillRefs     []string
+    Skills        []ResolvedSkill
+    QualityChecks []map[string]interface{}
+}
+
+type ResolvedSkill struct {
+    SkillSpecID string
+    SkillKey    string
+    Version     int
+    Name        string
+    Skeleton    map[string]interface{}
+    Expression  map[string]interface{}
+    Constraints map[string]interface{}
+}
 ```
 
-`frozen=True` — IR 一旦构建就不可变，强制冻结语义。
+**两层 IR**：
+- `Manifest` / `*Decl`：Stage 1 产出，直接从 YAML 反序列化，未经校验
+- `Resolved*`：Stage 3 产出，skill 已解析、cell 已生成、依赖已绑定
 
-### Stage 2: Validate — 约束检查
+### Stage 2: Validate — 规则表
 
-**不是 if-else，是声明式规则表**：
+```go
+// internal/compiler/validator.go
 
-```python
-RULES = [
-    # (name, check_fn, level)
-    ("skill_family_exists", check_skill_family_exists, "error"),
-    ("skill_yaml_parseable", check_skill_yaml_parseable, "error"),
-    ("output_fields_nonempty", check_output_fields_nonempty, "error"),
-    ("node_id_unique", check_node_id_unique, "error"),
-    ("workflow_id_unique", check_workflow_id_unique, "error"),
-    ("node_output_covers_downstream", check_node_output_covers_downstream, "error"),
-    ("gate_policy_node_has_config", check_gate_policy_node, "warning"),
-    ("agent_has_credential", check_agent_credential, "warning"),
-    ("no_circular_dependency", check_no_cycles, "error"),
-]
+type Rule struct {
+    Name  string
+    Level string // "error" | "warning"
+    Check func(m *Manifest, skillSource string) error
+}
+
+var Rules = []Rule{
+    {"skill_family_exists", "error", checkSkillFamilyExists},
+    {"skill_yaml_parseable", "error", checkSkillYAMLParseable},
+    {"output_fields_nonempty", "error", checkOutputFieldsNonempty},
+    {"node_id_unique", "error", checkNodeIDUnique},
+    {"workflow_id_unique", "error", checkWorkflowIDUnique},
+    {"node_output_covers_downstream", "error", checkNodeOutputCoversDownstream},
+    {"gate_policy_node_configured", "warning", checkGatePolicyNode},
+    {"agent_has_credential", "warning", checkAgentCredential},
+    {"no_circular_dependency", "error", checkNoCycles},
+}
+
+func Validate(m *Manifest, skillSource string) []ValidationResult {
+    var results []ValidationResult
+    for _, rule := range Rules {
+        err := rule.Check(m, skillSource)
+        results = append(results, ValidationResult{
+            Rule:   rule.Name,
+            Level:  rule.Level,
+            Passed: err == nil,
+            Detail: errorString(err),
+        })
+    }
+    return results
+}
 ```
 
-关键新增（v0.1 没有）：
-- **`node_output_covers_downstream`**：node A 的 output_fields 必须覆盖 node B 需要的 upstream 数据。这是跨 node 的接口约束。
-- **`no_circular_dependency`**：拓扑排序检测循环（当前都是线性链，但 DAG 支持需要提前准备）。
+error 级别规则任何一个失败 → 返回错误，不进入 Stage 3。
 
-所有规则返回 `(passed: bool, message: str)`。任何 error 级别规则失败 → 停止编译。warning 只打印不阻断。
+### Stage 3: Resolve/Bind
 
-### Stage 3: Resolve/Bind — 依赖解析 + 绑定
+```go
+// internal/compiler/resolver.go
 
-1. **Skill 解析**：读 `{skill_source}/{family}/versions/*.yaml`，按版本取最新，构建 `SkillIR`
-2. **Cell 生成**：从 SkillIR 列表构建 CellIR（包括 quality_checks 来自 `quality_check.py`）
-3. **Node 绑定**：CellIR 绑定到 NodeIR，设置 position、output_required_fields
-4. **Workflow 组装**：NodeIR 列表按声明顺序编号，构建 WorkflowIR
-5. **Room 组装**：WorkflowIR + agents + reviewers → RoomIR
-
-**与现有脚本的对应关系**：
-- `compile_skills_for_family()` → Stage 3.1
-- `build_cell()` → Stage 3.2
-- `build_node()` → Stage 3.3
-- `build_workflow()` → Stage 3.4
-
-### Stage 4: Freeze/Emit — 冻结输出
-
-将 RoomIR 序列化为 `build/{room_key}/` bundle：
-
-```
-build/{room_key}/
-├── manifest.yaml          # bundle 元数据 + provenance
-├── room/{room_id}.yaml
-├── skills/*.yaml
-├── cells/*.yaml
-├── nodes/*.yaml
-├── workflows/*.yaml
-└── validation/
-    └── bundle-validation.yaml  # Stage 2 检查结果快照
+func Resolve(m *Manifest, skillSource string) (*ResolvedRoom, error) {
+    // 1. 读 skill YAML → ResolvedSkill
+    // 2. 构建 ResolvedCell（skill_refs + skills + quality_checks）
+    // 3. 绑定 ResolvedNode（cell + position + output_fields）
+    // 4. 组装 ResolvedWorkflow
+    // 5. 返回 ResolvedRoom
+}
 ```
 
-**冻结语义**：IR 对象是 `frozen=True`，emit 时序列化为 YAML。输出文件头部加注释：
-```yaml
-# AUTO-GENERATED by compile_room.py — do not edit manually
-# Source: manifests/seo-engine.yaml
-# Compiled at: 2026-03-24T12:00:00Z
+逻辑与现有 `compile_seo_engine.py` 的 `compile_skills_for_family()` / `build_cell()` / `build_node()` 对齐。
+
+### Stage 4: Freeze/Emit — 输出 build/ bundle
+
+```go
+// internal/compiler/emitter.go
+
+func Emit(room *ResolvedRoom, outDir string) error {
+    // 输出结构与现有 build/ 兼容：
+    //   {outDir}/manifest.yaml
+    //   {outDir}/skills/*.yaml
+    //   {outDir}/cells/*.yaml
+    //   {outDir}/nodes/*.yaml
+    //   {outDir}/workflows/*.yaml
+    //   {outDir}/room/*.yaml
+    //   {outDir}/validation/bundle-validation.yaml
+}
 ```
 
-### Stage 5: Register（可选）— 推送到 Matrix API
+### Stage 5: Register — 直接调 service 层
 
-```bash
-python3 scripts/compile_room.py manifests/seo-engine.yaml --register https://matrix-os.fly.dev
+**CLI 模式**：POST 到 Matrix API（与现有 register 脚本兼容）。
+**嵌入模式**：直接调用 `service.AdminService` 的 `RegisterSkill/RegisterCell/...` 方法。
+
+```go
+// internal/compiler/registrar.go
+
+// CLI: POST to Matrix API
+func RegisterViaAPI(room *ResolvedRoom, baseURL string) error { ... }
+
+// Embedded: direct service call (future: compile-room API endpoint)
+func RegisterViaService(room *ResolvedRoom, svc *service.AdminService) error { ... }
 ```
 
-按顺序 POST：skills → cells → nodes → workflows → room。
-吸收 `register_seo_engine_bundle.py` 的逻辑。
-`--register` 不传则只编译不注册。
+注册顺序（FK 依赖）：skills → cells → nodes → workflows → room。
 
 ---
 
 ## 3. 实现结构
 
 ```
-scripts/
-├── compile_room.py              # 统一入口
-├── compiler/
-│   ├── __init__.py
-│   ├── ir.py                    # IR dataclasses（frozen）
-│   ├── parser.py                # Stage 1: manifest + skill YAML → IR
-│   ├── validator.py             # Stage 2: 声明式规则表
-│   ├── resolver.py              # Stage 3: skill 解析 + cell 生成 + 绑定
-│   ├── emitter.py               # Stage 4: IR → build/ YAML bundle
-│   └── registrar.py             # Stage 5: bundle → Matrix API
-├── manifests/
-│   ├── seo-engine.yaml          # SEO room manifest
-│   └── deliverable-package.yaml # Deliverable room manifest
-└── compile_seo_engine.py        # 保留，标记 deprecated
+internal/compiler/
+├── ir.go              # Manifest + Resolved* 类型定义
+├── parser.go          # Stage 1: YAML → Manifest
+├── validator.go       # Stage 2: 规则表校验
+├── resolver.go        # Stage 3: skill 解析 + cell/node/workflow 绑定
+├── emitter.go         # Stage 4: ResolvedRoom → build/ YAML
+├── registrar.go       # Stage 5: → Matrix API 或 service 层
+└── compiler_test.go   # 测试
+
+cmd/compile-room/
+└── main.go            # CLI 入口
+
+manifests/
+├── seo-engine.yaml
+└── deliverable-package.yaml
 ```
 
-### 入口
+### CLI
 
 ```bash
-# 编译
-python3 scripts/compile_room.py manifests/seo-engine.yaml
+# 编译（输出到 build/）
+go run cmd/compile-room/main.go manifests/seo-engine.yaml
 
-# 编译 + 注册
-python3 scripts/compile_room.py manifests/seo-engine.yaml --register https://matrix-os.fly.dev
+# 编译 + 注册到远程 Matrix
+go run cmd/compile-room/main.go manifests/seo-engine.yaml --register https://matrix-os.fly.dev
 
-# 仅验证（不输出）
-python3 scripts/compile_room.py manifests/seo-engine.yaml --validate-only
+# 仅验证
+go run cmd/compile-room/main.go manifests/seo-engine.yaml --validate-only
+
+# 指定输出目录
+go run cmd/compile-room/main.go manifests/seo-engine.yaml --out build/seo_engine_v2
+```
+
+### 未来：API 端点
+
+```go
+// Phase 2: POST /api/admin/compile-room
+// 接收 manifest YAML body → parse → validate → resolve → register → 返回结果
 ```
 
 ---
@@ -266,32 +323,30 @@ python3 scripts/compile_room.py manifests/seo-engine.yaml --validate-only
 
 | Phase | 内容 | 验证 |
 |-------|------|------|
-| 1 | 实现 ir.py + parser.py + validator.py | 能解析 SEO manifest，规则检查全通过 |
-| 2 | 实现 resolver.py + emitter.py | 输出与现有 `build/seo_engine/` diff = 0 |
-| 3 | 实现 registrar.py | `--register` 成功注册到 Matrix API |
-| 4 | 写 deliverable-package.yaml manifest | 第二个 room 验证通用性 |
-| 5 | 标记旧脚本 deprecated | 新 room 只用 manifest |
+| 1 | `ir.go` + `parser.go` + `validator.go` | manifest 解析 + 规则全通过 |
+| 2 | `resolver.go` + `emitter.go` | 输出与现有 `build/seo_engine/` diff ≈ 0 |
+| 3 | `registrar.go` + `cmd/compile-room/main.go` | CLI 编译+注册成功 |
+| 4 | 写 `deliverable-package.yaml` manifest | 第二个 room 验证通用性 |
+| 5 | 标记旧 Python 脚本 deprecated | 新 room 只用 Go 编译器 |
+| 6 | `POST /api/admin/compile-room` API 端点 | Minecraft 模式入口 |
 
 ### 不做的事
 
-- 不发明新语法（仍然是 YAML manifest）
-- 不改 Matrix API（bundle 输出格式兼容）
+- 不发明新语法（YAML manifest）
+- 不改 Matrix API 现有端点
 - 不改 DB schema
-- 不做 CUE 集成（Phase 2 考虑）
-- 不做 LSP/IDE 插件（Phase 2 考虑）
+- 不做 CUE 集成（后续考虑）
+- 不做 LSP/IDE 插件（后续考虑）
 
 ---
 
 ## 5. 与 Minecraft 模式的关系
 
 ```
-当前：开发者写 Python 脚本 → build/ → deploy
-Phase 1：开发者写 manifest.yaml → compile_room.py → build/ → deploy
-Phase 2：用户写 manifest.yaml → compile_room.py → build/ → deploy
-Phase 3：用户通过 UI 组装 manifest → API compile → runtime register
+Phase 1-3：开发者用 CLI 编译 manifest → build/ → register
+Phase 6：  用户通过 API 提交 manifest → 编译器内嵌在 Matrix 中 → 直接注册
+未来：     用户通过 UI 拖拽组装 → 前端生成 manifest → API compile
 ```
-
-manifest 是 Minecraft 的"蓝图"。编译器是"物理引擎"——确保蓝图合法、方块兼容、结构不崩。
 
 ---
 
@@ -299,13 +354,13 @@ manifest 是 Minecraft 的"蓝图"。编译器是"物理引擎"——确保蓝�
 
 | # | 用例 | 阶段 |
 |---|------|------|
-| 1 | SEO manifest → IR 对象图完整 | Stage 1 |
+| 1 | SEO manifest → Manifest struct 完整 | Stage 1 |
 | 2 | skill_family 不存在 → error | Stage 2 |
 | 3 | output_fields 为空 → error | Stage 2 |
 | 4 | 重复 node_id → error | Stage 2 |
 | 5 | skill YAML 格式错误 → error | Stage 2 |
-| 6 | node 接口不匹配下游 → error | Stage 2 |
-| 7 | SEO room 编译输出 = 现有 build/ | Stage 4 |
-| 8 | deliverable room 编译输出 = 现有 build/ | Stage 4 |
+| 6 | node 输出不覆盖下游 → error | Stage 2 |
+| 7 | SEO room 编译输出 ≈ 现有 build/ | Stage 4 |
+| 8 | deliverable room 编译输出 ≈ 现有 build/ | Stage 4 |
 | 9 | --register 成功注册到 Matrix | Stage 5 |
 | 10 | --validate-only 不输出文件 | 全流程 |
