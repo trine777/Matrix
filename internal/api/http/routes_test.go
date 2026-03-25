@@ -92,6 +92,26 @@ func TestAdminStubs(t *testing.T) {
 	}
 }
 
+func TestAdminQueryStubs(t *testing.T) {
+	cases := []struct {
+		method string
+		path   string
+	}{
+		{"GET", "/api/admin/rooms"},
+		{"GET", "/api/admin/tasks"},
+		{"GET", "/api/admin/tasks/test-task-id"},
+	}
+	mux := setupMux()
+	for _, tc := range cases {
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != 501 {
+			t.Errorf("%s %s: expected 501, got %d", tc.method, tc.path, w.Code)
+		}
+	}
+}
+
 func TestPluginStubs(t *testing.T) {
 	cases := []struct {
 		method string

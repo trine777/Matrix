@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/windborneos/matrix/internal/service"
 )
@@ -24,6 +25,9 @@ func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService) {
 	mux.HandleFunc("POST /api/admin/create-task", h.createTask)
 	mux.HandleFunc("POST /api/admin/accept-task", h.acceptTask)
 	mux.HandleFunc("POST /api/admin/reset-task", h.resetTask)
+	mux.HandleFunc("GET /api/admin/rooms", h.listRooms)
+	mux.HandleFunc("GET /api/admin/tasks", h.listTasks)
+	mux.HandleFunc("GET /api/admin/tasks/{task_id}", h.getTaskDetail)
 }
 
 func (h *adminHandler) registerSkill(w http.ResponseWriter, r *http.Request) {
@@ -178,6 +182,67 @@ func (h *adminHandler) resetTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func queryInt(r *http.Request, key string, defaultVal int) int {
+	v := r.URL.Query().Get(key)
+	if v == "" {
+		return defaultVal
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return defaultVal
+	}
+	return n
+}
+
+func (h *adminHandler) listRooms(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	limit := queryInt(r, "limit", 50)
+	offset := queryInt(r, "offset", 0)
+	rooms, err := h.svc.ListRooms(r.Context(), limit, offset)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"rooms": rooms, "count": len(rooms)})
+}
+
+func (h *adminHandler) listTasks(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	status := r.URL.Query().Get("status")
+	limit := queryInt(r, "limit", 50)
+	offset := queryInt(r, "offset", 0)
+	tasks, err := h.svc.ListTasks(r.Context(), status, limit, offset)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks, "count": len(tasks)})
+}
+
+func (h *adminHandler) getTaskDetail(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	taskID := r.PathValue("task_id")
+	if taskID == "" {
+		writeError(w, http.StatusBadRequest, "task_id required")
+		return
+	}
+	detail, err := h.svc.GetTaskDetail(r.Context(), taskID)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
 }
 
 func writeServiceError(w http.ResponseWriter, err error) {

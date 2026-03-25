@@ -8,6 +8,7 @@ package pgstore
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -648,6 +649,54 @@ func (q *Queries) GetWorkflowTemplate(ctx context.Context, workflowTemplateID st
 		&i.ArchivedAt,
 	)
 	return i, err
+}
+
+const listRoomDefinitions = `-- name: ListRoomDefinitions :many
+SELECT room_definition_id, room_key, version, status, accepted_task_types, registered_at
+FROM room_definitions
+ORDER BY registered_at DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListRoomDefinitionsParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+type ListRoomDefinitionsRow struct {
+	RoomDefinitionID  string      `json:"room_definition_id"`
+	RoomKey           string      `json:"room_key"`
+	Version           int32       `json:"version"`
+	Status            AssetStatus `json:"status"`
+	AcceptedTaskTypes []string    `json:"accepted_task_types"`
+	RegisteredAt      time.Time   `json:"registered_at"`
+}
+
+func (q *Queries) ListRoomDefinitions(ctx context.Context, arg ListRoomDefinitionsParams) ([]ListRoomDefinitionsRow, error) {
+	rows, err := q.db.Query(ctx, listRoomDefinitions, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListRoomDefinitionsRow{}
+	for rows.Next() {
+		var i ListRoomDefinitionsRow
+		if err := rows.Scan(
+			&i.RoomDefinitionID,
+			&i.RoomKey,
+			&i.Version,
+			&i.Status,
+			&i.AcceptedTaskTypes,
+			&i.RegisteredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listRoomDefinitionsByKey = `-- name: ListRoomDefinitionsByKey :many

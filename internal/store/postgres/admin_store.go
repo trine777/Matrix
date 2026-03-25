@@ -442,3 +442,103 @@ func resetEventID() string {
 	_, _ = rand.Read(b)
 	return "evt-" + hex.EncodeToString(b)
 }
+
+// --- Query methods ---
+
+func (s *AdminStore) ListRooms(ctx context.Context, limit, offset int) ([]service.RoomSummary, error) {
+	rows, err := New(s.pool).ListRoomDefinitions(ctx, ListRoomDefinitionsParams{
+		Limit:  int32(limit),
+		Offset: int32(offset),
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]service.RoomSummary, len(rows))
+	for i, r := range rows {
+		out[i] = service.RoomSummary{
+			RoomDefinitionID:  r.RoomDefinitionID,
+			RoomKey:           r.RoomKey,
+			Version:           int(r.Version),
+			Status:            string(r.Status),
+			AcceptedTaskTypes: r.AcceptedTaskTypes,
+			RegisteredAt:      r.RegisteredAt.Format("2006-01-02T15:04:05Z"),
+		}
+	}
+	return out, nil
+}
+
+func (s *AdminStore) ListTasks(ctx context.Context, status string, limit, offset int) ([]service.TaskListItem, error) {
+	if status != "" {
+		rows, err := New(s.pool).ListTasksByStatus(ctx, ListTasksByStatusParams{
+			Status: TaskStatus(status),
+			Limit:  int32(limit),
+			Offset: int32(offset),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return taskRowsToItems(rows), nil
+	}
+	rows, err := New(s.pool).ListTasks(ctx, ListTasksParams{
+		Limit:  int32(limit),
+		Offset: int32(offset),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return taskRowsToItems(rows), nil
+}
+
+func taskRowsToItems(rows []Task) []service.TaskListItem {
+	out := make([]service.TaskListItem, len(rows))
+	for i, t := range rows {
+		out[i] = service.TaskListItem{
+			TaskID:                  t.TaskID,
+			TaskType:                t.TaskType,
+			Status:                  string(t.Status),
+			RequestedRoomKey:        t.RequestedRoomKey.String,
+			MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
+			CreatedAt:               t.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			UpdatedAt:               t.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+		}
+	}
+	return out
+}
+
+func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service.TaskDetail, error) {
+	t, err := New(s.pool).GetTask(ctx, taskID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	instances, err := New(s.pool).ListRoomInstancesByTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+
+	instItems := make([]service.TaskInstanceItem, len(instances))
+	for i, inst := range instances {
+		instItems[i] = service.TaskInstanceItem{
+			InstanceID:  inst.InstanceID,
+			Status:      string(inst.Status),
+			CurrentNode: inst.CurrentNode,
+			RetryCount:  int(inst.RetryCount),
+			CreatedAt:   inst.CreatedAt.Format("2006-01-02T15:04:05Z"),
+		}
+	}
+
+	return &service.TaskDetail{
+		TaskID:                  t.TaskID,
+		TaskType:                t.TaskType,
+		Status:                  string(t.Status),
+		RequesterID:             t.RequesterID,
+		RequestedRoomKey:        t.RequestedRoomKey.String,
+		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
+		CreatedAt:               t.CreatedAt.Format("2006-01-02T15:04:05Z"),
+		UpdatedAt:               t.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+		Instances:               instItems,
+	}, nil
+}
