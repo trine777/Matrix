@@ -217,6 +217,16 @@ func (m *mockStore) ResetTask(_ context.Context, params ResetTaskParams) (*Reset
 	return nil, ErrNotFound
 }
 
+func (m *mockStore) ListRooms(_ context.Context, _, _ int) ([]RoomSummary, error) {
+	return nil, nil
+}
+func (m *mockStore) ListTasks(_ context.Context, _ string, _, _ int) ([]TaskListItem, error) {
+	return nil, nil
+}
+func (m *mockStore) GetTaskDetail(_ context.Context, taskID string) (*TaskDetail, error) {
+	return nil, ErrNotFound
+}
+
 // --- Helpers ---
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }

@@ -133,6 +133,16 @@ func (s *minimalStore) ResetTask(_ context.Context, _ service.ResetTaskParams) (
 	return &service.ResetTaskResult{PreviousStatus: "failed", InstancesCleaned: 0, SeatsReleased: 0}, nil
 }
 
+func (s *minimalStore) ListRooms(_ context.Context, _, _ int) ([]service.RoomSummary, error) {
+	return nil, nil
+}
+func (s *minimalStore) ListTasks(_ context.Context, _ string, _, _ int) ([]service.TaskListItem, error) {
+	return nil, nil
+}
+func (s *minimalStore) GetTaskDetail(_ context.Context, taskID string) (*service.TaskDetail, error) {
+	return nil, service.ErrNotFound
+}
+
 // --- Setup ---
 
 func setupAdminMux(svc *service.AdminService) *http.ServeMux {

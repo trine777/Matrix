@@ -54,3 +54,8 @@ SELECT * FROM tasks
 WHERE requester_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3;
+
+-- name: ListTasks :many
+SELECT * FROM tasks
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2;

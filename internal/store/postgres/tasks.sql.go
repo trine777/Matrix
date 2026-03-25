@@ -96,6 +96,29 @@ const getTaskByIdempotencyKey = `-- name: GetTaskByIdempotencyKey :one
 SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score FROM tasks WHERE idempotency_key = $1
 `
 
+func (q *Queries) GetTaskByIdempotencyKey(ctx context.Context, idempotencyKey string) (Task, error) {
+	row := q.db.QueryRow(ctx, getTaskByIdempotencyKey, idempotencyKey)
+	var i Task
+	err := row.Scan(
+		&i.TaskID,
+		&i.TaskType,
+		&i.RequesterID,
+		&i.IdempotencyKey,
+		&i.IntentHint,
+		&i.InputPayload,
+		&i.RequestedRoomKey,
+		&i.MatchedRoomDefinitionID,
+		&i.Status,
+		&i.CurrentReviewRef,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.InstanceRefs,
+		&i.CurrentRevision,
+		&i.Score,
+	)
+	return i, err
+}
+
 const getTaskForUpdate = `-- name: GetTaskForUpdate :one
 SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score FROM tasks WHERE task_id = $1 FOR UPDATE
 `
@@ -123,27 +146,51 @@ func (q *Queries) GetTaskForUpdate(ctx context.Context, taskID string) (Task, er
 	return i, err
 }
 
-func (q *Queries) GetTaskByIdempotencyKey(ctx context.Context, idempotencyKey string) (Task, error) {
-	row := q.db.QueryRow(ctx, getTaskByIdempotencyKey, idempotencyKey)
-	var i Task
-	err := row.Scan(
-		&i.TaskID,
-		&i.TaskType,
-		&i.RequesterID,
-		&i.IdempotencyKey,
-		&i.IntentHint,
-		&i.InputPayload,
-		&i.RequestedRoomKey,
-		&i.MatchedRoomDefinitionID,
-		&i.Status,
-		&i.CurrentReviewRef,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.InstanceRefs,
-		&i.CurrentRevision,
-		&i.Score,
-	)
-	return i, err
+const listTasks = `-- name: ListTasks :many
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score FROM tasks
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListTasksParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, error) {
+	rows, err := q.db.Query(ctx, listTasks, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Task{}
+	for rows.Next() {
+		var i Task
+		if err := rows.Scan(
+			&i.TaskID,
+			&i.TaskType,
+			&i.RequesterID,
+			&i.IdempotencyKey,
+			&i.IntentHint,
+			&i.InputPayload,
+			&i.RequestedRoomKey,
+			&i.MatchedRoomDefinitionID,
+			&i.Status,
+			&i.CurrentReviewRef,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.InstanceRefs,
+			&i.CurrentRevision,
+			&i.Score,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTasksByRequester = `-- name: ListTasksByRequester :many

@@ -152,3 +152,9 @@ WHERE room_definition_id = @room_definition_id;
 SELECT * FROM room_definitions
 WHERE room_key = $1
 ORDER BY version DESC;
+
+-- name: ListRoomDefinitions :many
+SELECT room_definition_id, room_key, version, status, accepted_task_types, registered_at
+FROM room_definitions
+ORDER BY registered_at DESC
+LIMIT $1 OFFSET $2;

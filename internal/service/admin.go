@@ -60,6 +60,11 @@ type AdminStore interface {
 
 	// ResetTask atomically: task→accepted + instances→failed + seats→released + event log.
 	ResetTask(ctx context.Context, params ResetTaskParams) (*ResetTaskResult, error)
+
+	// Query methods.
+	ListRooms(ctx context.Context, limit, offset int) ([]RoomSummary, error)
+	ListTasks(ctx context.Context, status string, limit, offset int) ([]TaskListItem, error)
+	GetTaskDetail(ctx context.Context, taskID string) (*TaskDetail, error)
 }
 
 // --- Reset Task Types ---
@@ -655,6 +660,84 @@ func (s *AdminService) AcceptTask(ctx context.Context, req AcceptTaskReq) (*Acce
 }
 
 // ResetTask resets a failed/in_progress task back to accepted.
+// --- Query types ---
+
+type RoomSummary struct {
+	RoomDefinitionID  string   `json:"room_definition_id"`
+	RoomKey           string   `json:"room_key"`
+	Version           int      `json:"version"`
+	Status            string   `json:"status"`
+	AcceptedTaskTypes []string `json:"accepted_task_types"`
+	RegisteredAt      string   `json:"registered_at"`
+}
+
+type TaskListItem struct {
+	TaskID                  string `json:"task_id"`
+	TaskType                string `json:"task_type"`
+	Status                  string `json:"status"`
+	RequestedRoomKey        string `json:"requested_room_key,omitempty"`
+	MatchedRoomDefinitionID string `json:"matched_room_definition_id,omitempty"`
+	CreatedAt               string `json:"created_at"`
+	UpdatedAt               string `json:"updated_at"`
+}
+
+type TaskInstanceItem struct {
+	InstanceID  string `json:"instance_id"`
+	Status      string `json:"status"`
+	CurrentNode string `json:"current_node"`
+	RetryCount  int    `json:"retry_count"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type TaskDetail struct {
+	TaskID                  string             `json:"task_id"`
+	TaskType                string             `json:"task_type"`
+	Status                  string             `json:"status"`
+	RequesterID             string             `json:"requester_id"`
+	RequestedRoomKey        string             `json:"requested_room_key,omitempty"`
+	MatchedRoomDefinitionID string             `json:"matched_room_definition_id,omitempty"`
+	CreatedAt               string             `json:"created_at"`
+	UpdatedAt               string             `json:"updated_at"`
+	Instances               []TaskInstanceItem `json:"instances"`
+}
+
+// --- Query methods ---
+
+func (s *AdminService) ListRooms(ctx context.Context, limit, offset int) ([]RoomSummary, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.store.ListRooms(ctx, limit, offset)
+}
+
+var validTaskStatuses = map[string]bool{
+	"created": true, "accepted": true, "assigned": true, "in_progress": true,
+	"pending_review": true, "approved": true, "rejected": true, "closed": true, "failed": true,
+}
+
+func (s *AdminService) ListTasks(ctx context.Context, status string, limit, offset int) ([]TaskListItem, error) {
+	if status != "" && !validTaskStatuses[status] {
+		return nil, validationErr("status", fmt.Sprintf("invalid status %q", status))
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.store.ListTasks(ctx, status, limit, offset)
+}
+
+func (s *AdminService) GetTaskDetail(ctx context.Context, taskID string) (*TaskDetail, error) {
+	if taskID == "" {
+		return nil, validationErr("task_id", "required")
+	}
+	return s.store.GetTaskDetail(ctx, taskID)
+}
+
 func (s *AdminService) ResetTask(ctx context.Context, req ResetTaskReq) (*ResetTaskResp, error) {
 	if req.TaskID == "" {
 		return nil, validationErr("task_id", "required")
