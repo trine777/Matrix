@@ -713,7 +713,15 @@ func (s *AdminService) ListRooms(ctx context.Context, limit, offset int) ([]Room
 	return s.store.ListRooms(ctx, limit, offset)
 }
 
+var validTaskStatuses = map[string]bool{
+	"created": true, "accepted": true, "assigned": true, "in_progress": true,
+	"pending_review": true, "approved": true, "rejected": true, "closed": true, "failed": true,
+}
+
 func (s *AdminService) ListTasks(ctx context.Context, status string, limit, offset int) ([]TaskListItem, error) {
+	if status != "" && !validTaskStatuses[status] {
+		return nil, validationErr("status", fmt.Sprintf("invalid status %q", status))
+	}
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}

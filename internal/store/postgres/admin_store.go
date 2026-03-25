@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -461,7 +462,7 @@ func (s *AdminStore) ListRooms(ctx context.Context, limit, offset int) ([]servic
 			Version:           int(r.Version),
 			Status:            string(r.Status),
 			AcceptedTaskTypes: r.AcceptedTaskTypes,
-			RegisteredAt:      r.RegisteredAt.Format("2006-01-02T15:04:05Z"),
+			RegisteredAt:      r.RegisteredAt.UTC().Format(time.RFC3339),
 		}
 	}
 	return out, nil
@@ -498,8 +499,8 @@ func taskRowsToItems(rows []Task) []service.TaskListItem {
 			Status:                  string(t.Status),
 			RequestedRoomKey:        t.RequestedRoomKey.String,
 			MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
-			CreatedAt:               t.CreatedAt.Format("2006-01-02T15:04:05Z"),
-			UpdatedAt:               t.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+			CreatedAt:               t.CreatedAt.UTC().Format(time.RFC3339),
+			UpdatedAt:               t.UpdatedAt.UTC().Format(time.RFC3339),
 		}
 	}
 	return out
@@ -526,7 +527,7 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 			Status:      string(inst.Status),
 			CurrentNode: inst.CurrentNode,
 			RetryCount:  int(inst.RetryCount),
-			CreatedAt:   inst.CreatedAt.Format("2006-01-02T15:04:05Z"),
+			CreatedAt:   inst.CreatedAt.UTC().Format(time.RFC3339),
 		}
 	}
 
@@ -537,8 +538,8 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 		RequesterID:             t.RequesterID,
 		RequestedRoomKey:        t.RequestedRoomKey.String,
 		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
-		CreatedAt:               t.CreatedAt.Format("2006-01-02T15:04:05Z"),
-		UpdatedAt:               t.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+		CreatedAt:               t.CreatedAt.UTC().Format(time.RFC3339),
+		UpdatedAt:               t.UpdatedAt.UTC().Format(time.RFC3339),
 		Instances:               instItems,
 	}, nil
 }
