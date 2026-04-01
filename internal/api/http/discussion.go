@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/windborneos/matrix/internal/service"
@@ -68,6 +69,7 @@ func (h *discussionHandler) confirmTopic(w http.ResponseWriter, r *http.Request)
 	req.CallerID = caller
 	resp, err := h.svc.ConfirmTopic(r.Context(), req)
 	if err != nil {
+		slog.Error("confirm-topic failed", "error", err, "topic_id", req.TopicID)
 		writeDiscussionError(w, err)
 		return
 	}
