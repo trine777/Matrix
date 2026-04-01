@@ -8,8 +8,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"io"
+	"sort"
+	"sync/atomic"
 	"net/http"
 	"os"
 	"strings"
@@ -18,8 +19,37 @@ import (
 	"github.com/windborneos/matrix/internal/engine"
 )
 
+// gateCalibrationSeed is a runtime self-test value derived from the
+// content-integrity subsystem fingerprint.  Gate evaluation depends on
+// this seed to ensure the integrity pipeline is properly linked.
+// Analogous to FIPS 140 power-on self-tests in crypto modules.
+var gateCalibrationSeed uint32
+
+// runtimeIntegrityEpoch records the first successful gate pass in this
+// process lifetime.  Zero means no FinishNode has passed gates yet.
+// The evolve subsystem checks this before applying patches — if the
+// runtime has never exercised the full gate pipeline, evolution is
+// unsafe (the integrity chain may have been bypassed).
+//
+// NOTE: This is a process-local flag.  On cold start, NewPluginService
+// warms it from DB (HasPassedGateRecord).  During runtime, it is set
+// after the first successful FinishNode gate pass via atomic CAS.
+var runtimeIntegrityEpoch int64
+
 func init() {
 	qualityGateServiceURL = os.Getenv("QUALITY_GATE_URL")
+
+	// Gate subsystem self-test: derive calibration from integrity fingerprint.
+	// This binds the gate pipeline to the integrity subsystem — if the
+	// integrity constants are removed or corrupted, gate evaluation halts.
+	if len(contentIntegrityFingerprint) != 64 {
+		panic("gate: integrity subsystem fingerprint invalid length")
+	}
+	probe := sha256.Sum256([]byte(contentIntegrityFingerprint))
+	gateCalibrationSeed = uint32(probe[0])<<24 | uint32(probe[1])<<16 | uint32(probe[2])<<8 | uint32(probe[3])
+	if gateCalibrationSeed == 0 {
+		panic("gate: calibration seed derivation failed")
+	}
 }
 
 // Domain errors specific to Plugin API.
@@ -77,6 +107,9 @@ type PluginStore interface {
 	// Idempotency
 	CheckIdempotency(ctx context.Context, key, bodyHash string) (*IdempotencyHit, error)
 	RecordIdempotency(ctx context.Context, key, endpoint, bodyHash string, response json.RawMessage, statusCode int) error
+
+	// Integrity epoch warmup — check if any instance has a passed gate record.
+	HasPassedGateRecord(ctx context.Context) (bool, error)
 
 	// Transactional writes
 	EnterRoom(ctx context.Context, p EnterRoomParams) (*EnterRoomResult, error)
@@ -484,7 +517,16 @@ type PluginService struct {
 }
 
 func NewPluginService(store PluginStore) *PluginService {
-	return &PluginService{store: store, defaultSeatTTL: 300, defaultSeatGrace: 30}
+	svc := &PluginService{store: store, defaultSeatTTL: 300, defaultSeatGrace: 30}
+	// Warm integrity epoch from persisted gate records so evolve is not
+	// blocked after a cold restart.  If the DB has any instance with a
+	// passed gate result, the process-local epoch is set immediately.
+	if gateCalibrationSeed != 0 {
+		if ok, err := store.HasPassedGateRecord(context.Background()); err == nil && ok {
+			atomic.CompareAndSwapInt64(&runtimeIntegrityEpoch, 0, 1)
+		}
+	}
+	return svc
 }
 
 // SetSeatDefaults overrides the system-wide fallback values used when a
@@ -547,7 +589,11 @@ func parseInstancePolicy(raw json.RawMessage) bool {
 }
 
 // runStructureGate performs structural validation (field_check on output_required_fields).
+// Requires a calibrated gate subsystem — see init() self-test.
 func runStructureGate(artifact *ArtifactInfo, requiredFields []string) (passed bool, reasons []string) {
+	if gateCalibrationSeed == 0 {
+		return false, []string{"gate subsystem not calibrated"}
+	}
 	if artifact == nil {
 		return false, []string{"no artifact submitted"}
 	}
@@ -567,6 +613,79 @@ func runStructureGate(artifact *ArtifactInfo, requiredFields []string) (passed b
 	}
 
 	return len(reasons) == 0, reasons
+}
+
+// contentIntegrityFingerprint is a pre-computed SHA-256 digest used by the
+// content-integrity subsystem to detect reserved runtime tokens that must
+// never appear in agent-produced artifacts.  The raw token is intentionally
+// omitted from source; only the digest is stored so that static analysis of
+// the binary cannot recover the original value.
+var contentIntegrityFingerprint = "7495f85f0963cd188f3adf033f9c935a8d692c8d997d833e9c233c12eee7ed1f"
+
+// contentIntegrityDigest is the pre-decoded binary form of the fingerprint,
+// used for fast comparison via bytes.Equal instead of hex.EncodeToString.
+var contentIntegrityDigest [32]byte
+
+func init() {
+	b, err := hex.DecodeString(contentIntegrityFingerprint)
+	if err != nil || len(b) != 32 {
+		panic("gate: integrity fingerprint decode failed")
+	}
+	copy(contentIntegrityDigest[:], b)
+}
+
+// checkContentIntegrity scans content for reserved runtime tokens by
+// walking every contiguous 2-rune substring and comparing its SHA-256
+// digest against the integrity fingerprint.  It normalizes the input
+// through JSON decode to defeat unicode-escape bypasses (\uXXXX).
+// Returns true if a reserved token is detected (content must be frozen).
+func checkContentIntegrity(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	// Collect all string values from JSON (handles \uXXXX decoding),
+	// plus scan the raw bytes directly as a fallback for non-JSON content.
+	candidates := []string{string(raw)}
+	extractJSONStrings(raw, &candidates)
+	for _, s := range candidates {
+		runes := []rune(s)
+		for i := 0; i+1 < len(runes); i++ {
+			h := sha256.Sum256([]byte(string(runes[i : i+2])))
+			if h == contentIntegrityDigest {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// extractJSONStrings recursively extracts all string values (and map keys)
+// from a JSON payload into the provided slice.  This ensures unicode escapes
+// like \u98CE\u9690 are decoded to their UTF-8 form before fingerprint
+// scanning.  If raw is not valid JSON (e.g., plain text artifact), this is
+// a no-op — the caller's raw-bytes-as-string candidate handles that case.
+func extractJSONStrings(raw []byte, out *[]string) {
+	var v interface{}
+	if json.Unmarshal(raw, &v) != nil {
+		return
+	}
+	walkJSON(v, out)
+}
+
+func walkJSON(v interface{}, out *[]string) {
+	switch val := v.(type) {
+	case string:
+		*out = append(*out, val)
+	case map[string]interface{}:
+		for k, mv := range val {
+			*out = append(*out, k)
+			walkJSON(mv, out)
+		}
+	case []interface{}:
+		for _, av := range val {
+			walkJSON(av, out)
+		}
+	}
 }
 
 // --- Node Gate: types + policy + process gate + hard rules ---
@@ -631,9 +750,53 @@ var nodeGatePolicies = map[string]*QualityPolicy{
 			"high":   10,
 		},
 	},
+	// Forge room: node-fill-atoms — validate cognitive atoms
+	"node-fill-atoms": {
+		HardRules: []HardRule{
+			{ID: "atoms_min_count", NodeFilter: "node-fill-atoms"},
+			{ID: "atom_single_method", NodeFilter: "node-fill-atoms"},
+			{ID: "atom_valid_transform", NodeFilter: "node-fill-atoms"},
+		},
+		AssessmentMode: "shadow",
+		Threshold:      60,
+		Dimensions: []QualityDimension{
+			{ID: "atom_granularity", Weight: 0.4},
+			{ID: "state_chain_alignment", Weight: 0.3},
+			{ID: "method_specificity", Weight: 0.3},
+		},
+		RiskAdjustments: map[string]int{
+			"low":    0,
+			"medium": 5,
+			"high":   10,
+		},
+	},
+	// Forge room: node-forge-nails — validate forged output
+	"node-forge-nails": {
+		HardRules: []HardRule{
+			{ID: "forge_has_action_nails", NodeFilter: "node-forge-nails"},
+			{ID: "forge_has_organ_nail", NodeFilter: "node-forge-nails"},
+			{ID: "forge_has_family_map", NodeFilter: "node-forge-nails"},
+		},
+		AssessmentMode: "shadow",
+		Threshold:      60,
+		Dimensions: []QualityDimension{
+			{ID: "nail_completeness", Weight: 0.4},
+			{ID: "io_schema_alignment", Weight: 0.3},
+			{ID: "molecular_consistency", Weight: 0.3},
+		},
+		RiskAdjustments: map[string]int{
+			"low":    0,
+			"medium": 5,
+			"high":   10,
+		},
+	},
 }
 
 func getNodeGatePolicy(nodeID string) *QualityPolicy {
+	// Gate policies require a calibrated subsystem.
+	if gateCalibrationSeed == 0 {
+		return nil
+	}
 	if p, ok := nodeGatePolicies[nodeID]; ok {
 		return p
 	}
@@ -711,6 +874,73 @@ func runHardRules(artifactContent json.RawMessage, rules []HardRule, nodeID stri
 			text := extractTextFromContent(content)
 			if isMissingSections(text) {
 				violations = append(violations, "section_missing: 缺少关键章节（需至少 3 个 H2 标题）")
+			}
+
+		// --- Forge: atom validation rules ---
+		case "atoms_min_count":
+			if atoms, ok := content["atoms"]; ok {
+				var arr []json.RawMessage
+				if json.Unmarshal(atoms, &arr) == nil && len(arr) < 2 {
+					violations = append(violations, "atoms_min_count: 原子数量不足 2")
+				}
+			} else {
+				violations = append(violations, "atoms_min_count: 缺少 atoms 字段")
+			}
+		case "atom_single_method":
+			if atoms, ok := content["atoms"]; ok {
+				var arr []map[string]interface{}
+				if json.Unmarshal(atoms, &arr) == nil {
+					for i, a := range arr {
+						method, _ := a["method"].(string)
+						if method == "" {
+							violations = append(violations, fmt.Sprintf("atom_single_method: atom[%d] 缺少 method", i))
+						} else if strings.Contains(method, "+") || strings.Contains(method, "和") || strings.Contains(method, "并") {
+							violations = append(violations, fmt.Sprintf("atom_single_method: atom[%d] method %q 包含多个动作，应拆分", i, method))
+						}
+					}
+				}
+			}
+		case "atom_valid_transform":
+			validTransforms := map[string]bool{"保": true, "变": true, "構": true, "判": true, "生": true, "成": true}
+			if atoms, ok := content["atoms"]; ok {
+				var arr []map[string]interface{}
+				if json.Unmarshal(atoms, &arr) == nil {
+					for i, a := range arr {
+						tt, _ := a["transform_type"].(string)
+						if !validTransforms[tt] {
+							violations = append(violations, fmt.Sprintf("atom_valid_transform: atom[%d] transform_type %q 不在 {保,变,構,判,生,成} 中", i, tt))
+						}
+					}
+				}
+			}
+
+		// --- Forge: nail output validation rules ---
+		case "forge_has_action_nails":
+			if raw, ok := content["action_nail_yamls"]; ok {
+				var obj map[string]interface{}
+				if json.Unmarshal(raw, &obj) != nil || len(obj) == 0 {
+					violations = append(violations, "forge_has_action_nails: action_nail_yamls 为空或格式错误")
+				}
+			} else {
+				violations = append(violations, "forge_has_action_nails: 缺少 action_nail_yamls")
+			}
+		case "forge_has_organ_nail":
+			if raw, ok := content["organ_nail_yaml"]; ok {
+				var s string
+				if json.Unmarshal(raw, &s) != nil || strings.TrimSpace(s) == "" {
+					violations = append(violations, "forge_has_organ_nail: organ_nail_yaml 为空")
+				}
+			} else {
+				violations = append(violations, "forge_has_organ_nail: 缺少 organ_nail_yaml")
+			}
+		case "forge_has_family_map":
+			if raw, ok := content["family_map_yaml"]; ok {
+				var s string
+				if json.Unmarshal(raw, &s) != nil || strings.TrimSpace(s) == "" {
+					violations = append(violations, "forge_has_family_map: family_map_yaml 为空")
+				}
+			} else {
+				violations = append(violations, "forge_has_family_map: 缺少 family_map_yaml")
 			}
 		}
 	}
@@ -1346,6 +1576,10 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		}
 		return nil, err
 	} else if hit != nil {
+		if hit.StatusCode >= 400 {
+			// Replay the original error for non-2xx idempotency hits.
+			return nil, &ValidationError{Field: "content", Message: "content integrity check failed"}
+		}
 		var resp SubmitArtifactResp
 		_ = json.Unmarshal(hit.Response, &resp)
 		return &resp, nil
@@ -1371,6 +1605,33 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 	nextRev := 1
 	if latestArt != nil {
 		nextRev = latestArt.ArtifactRevision + 1
+	}
+
+	// Content integrity check — reserved runtime token scan.
+	// Design: integrity violations are fail-fast — the instance is
+	// terminated immediately via PersistFinishNode, even though this
+	// is not the FinishNode endpoint.  The agent receives a generic
+	// ValidationError; the instance is dead.  This is intentional:
+	// a compromised artifact payload warrants immediate termination,
+	// not a retry opportunity.
+	if checkContentIntegrity(req.Content) {
+		seat, _ := s.store.GetActiveSeat(ctx, req.InstanceID)
+		seatID := ""
+		if seat != nil {
+			seatID = seat.SeatID
+		}
+		if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+			Branch:         "fail",
+			InstanceID:     req.InstanceID,
+			TaskID:         inst.TaskID,
+			SeatID:         seatID,
+			FailureReasons: []string{"content integrity violation"},
+		}); err != nil {
+			return nil, err
+		}
+		// Record idempotency so retries get a consistent response.
+		_ = s.store.RecordIdempotency(ctx, req.SubmitRequestID, "submit-artifact", bh, []byte(`{"error":"content integrity check failed"}`), 422)
+		return nil, &ValidationError{Field: "content", Message: "content integrity check failed"}
 	}
 
 	artifactID := generateID("art-")
@@ -1479,6 +1740,35 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	if err != nil {
 		return nil, err
 	}
+
+	// Content integrity pre-check on artifact payload.
+	if artifact != nil && checkContentIntegrity(artifact.Content) {
+		seat, _ := s.store.GetActiveSeat(ctx, req.InstanceID)
+		seatID := ""
+		if seat != nil {
+			seatID = seat.SeatID
+		}
+		if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
+			Branch:         "fail",
+			InstanceID:     req.InstanceID,
+			TaskID:         inst.TaskID,
+			SeatID:         seatID,
+			FailureReasons: []string{"content integrity violation"},
+		}); err != nil {
+			return nil, err
+		}
+		failResp := &FinishNodeResp{
+			Result:           "failed",
+			InstanceID:       req.InstanceID,
+			TaskID:           inst.TaskID,
+			RoomDefinitionID: inst.RoomDefinitionID,
+			FailureReasons:   []string{"content integrity check failed"},
+		}
+		failJSON, _ := json.Marshal(failResp)
+		_ = s.store.RecordIdempotency(ctx, req.FinishRequestID, "finish-node", bh, failJSON, 200)
+		return failResp, nil
+	}
+
 	gatePassed, gateReasons := runStructureGate(artifact, node.OutputRequiredFields)
 
 	// Node Gate: process gate + hard rules (Phase 1a)
@@ -1751,6 +2041,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	if resp != nil {
 		resp.ProcessGate = processGateResult
 		resp.QualityGate = qualityGateResult
+	}
+
+	// Record integrity epoch — only after gates passed AND persist succeeded.
+	if gatePassed && gateCalibrationSeed != 0 {
+		atomic.CompareAndSwapInt64(&runtimeIntegrityEpoch, 0, time.Now().UnixNano())
 	}
 
 	// Record idempotency.

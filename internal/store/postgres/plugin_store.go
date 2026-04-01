@@ -513,6 +513,26 @@ func (s *PluginStore) CreateArtifact(ctx context.Context, p service.CreateArtifa
 	}, nil
 }
 
+// --- Integrity epoch warmup ---
+
+func (s *PluginStore) HasPassedGateRecord(ctx context.Context) (bool, error) {
+	// Check if any room_instance has a gate_status entry with "passed": true.
+	// Uses jsonb_each to structurally inspect each node's gate result.
+	// This is a startup-time query, not hot-path.
+	row := s.pool.QueryRow(ctx,
+		`SELECT EXISTS(
+			SELECT 1 FROM room_instances ri,
+			LATERAL jsonb_each(ri.gate_status) AS gs(node_key, gate_val)
+			WHERE gate_val @> '{"passed": true}'::jsonb
+			LIMIT 1
+		)`)
+	var exists bool
+	if err := row.Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
 // --- Transactional: PersistFinishNode ---
 
 func (s *PluginStore) PersistFinishNode(ctx context.Context, p service.FinishNodePersist) error {

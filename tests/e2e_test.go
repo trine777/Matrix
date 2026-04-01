@@ -325,6 +325,10 @@ func (s *e2eStore) RecoverHeartbeat(_ context.Context, seatID, _ string, _ int) 
 	return &service.HeartbeatResult{TTLRemaining: 300, LeaseGeneration: 1}, nil
 }
 
+func (s *e2eStore) HasPassedGateRecord(_ context.Context) (bool, error) {
+	return true, nil
+}
+
 // ── ReviewStore interface ────────────────────────────────────────────────────
 
 func (s *e2eStore) CheckReviewerACL(_ context.Context, reviewerID, roomDefID string) error {
@@ -868,5 +872,11 @@ func (m *mockReaperStoreE2E) ListTimedOutBlockedInstances(_ context.Context) ([]
 }
 func (m *mockReaperStoreE2E) FailBlockedInstance(_ context.Context, instID, taskID string) error {
 	m.failCalls = append(m.failCalls, instID+":"+taskID)
+	return nil
+}
+func (m *mockReaperStoreE2E) ListExpiredDiscussionLeases(_ context.Context) ([]worker.ExpiredLease, error) {
+	return nil, nil
+}
+func (m *mockReaperStoreE2E) ReleaseLeaseAndPauseIfChair(_ context.Context, _, _, _, _ string) error {
 	return nil
 }

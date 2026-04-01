@@ -457,13 +457,22 @@ func (ns NullReviewDecision) Value() (driver.Value, error) {
 type RoomInstanceStatus string
 
 const (
-	RoomInstanceStatusCreated   RoomInstanceStatus = "created"
-	RoomInstanceStatusRunning   RoomInstanceStatus = "running"
-	RoomInstanceStatusBlocked   RoomInstanceStatus = "blocked"
-	RoomInstanceStatusRetrying  RoomInstanceStatus = "retrying"
-	RoomInstanceStatusCompleted RoomInstanceStatus = "completed"
-	RoomInstanceStatusFailed    RoomInstanceStatus = "failed"
-	RoomInstanceStatusArchived  RoomInstanceStatus = "archived"
+	RoomInstanceStatusCreated     RoomInstanceStatus = "created"
+	RoomInstanceStatusRunning     RoomInstanceStatus = "running"
+	RoomInstanceStatusBlocked     RoomInstanceStatus = "blocked"
+	RoomInstanceStatusRetrying    RoomInstanceStatus = "retrying"
+	RoomInstanceStatusCompleted   RoomInstanceStatus = "completed"
+	RoomInstanceStatusFailed      RoomInstanceStatus = "failed"
+	RoomInstanceStatusArchived    RoomInstanceStatus = "archived"
+	RoomInstanceStatusSeating     RoomInstanceStatus = "seating"
+	RoomInstanceStatusConcluding  RoomInstanceStatus = "concluding"
+	RoomInstanceStatusPaused      RoomInstanceStatus = "paused"
+	RoomInstanceStatusSeatFailed  RoomInstanceStatus = "seat_failed"
+	RoomInstanceStatusStalled     RoomInstanceStatus = "stalled"
+	RoomInstanceStatusExtended    RoomInstanceStatus = "extended"
+	RoomInstanceStatusNoConsensus RoomInstanceStatus = "no_consensus"
+	RoomInstanceStatusEscalated   RoomInstanceStatus = "escalated"
+	RoomInstanceStatusCancelled   RoomInstanceStatus = "cancelled"
 )
 
 func (e *RoomInstanceStatus) Scan(src interface{}) error {
@@ -596,6 +605,27 @@ func (ns NullTaskStatus) Value() (driver.Value, error) {
 	return string(ns.TaskStatus), nil
 }
 
+type AgentLineage struct {
+	AgentID            string          `json:"agent_id"`
+	Capabilities       json.RawMessage `json:"capabilities"`
+	SeatQualifications json.RawMessage `json:"seat_qualifications"`
+	Capacity           int32           `json:"capacity"`
+	HistorySummary     json.RawMessage `json:"history_summary"`
+	CreatedAt          time.Time       `json:"created_at"`
+	UpdatedAt          time.Time       `json:"updated_at"`
+}
+
+type AgentRuntime struct {
+	RuntimeID     string             `json:"runtime_id"`
+	AgentID       string             `json:"agent_id"`
+	ActiveRoom    pgtype.Text        `json:"active_room"`
+	ActiveSession pgtype.Text        `json:"active_session"`
+	ActiveLeaseID pgtype.Text        `json:"active_lease_id"`
+	Status        string             `json:"status"`
+	CreatedAt     time.Time          `json:"created_at"`
+	ReleasedAt    pgtype.Timestamptz `json:"released_at"`
+}
+
 type Artifact struct {
 	ArtifactID       string          `json:"artifact_id"`
 	InstanceID       string          `json:"instance_id"`
@@ -634,6 +664,31 @@ type CellSpec struct {
 	FallbackPolicy []byte             `json:"fallback_policy"`
 	RegisteredAt   time.Time          `json:"registered_at"`
 	ArchivedAt     pgtype.Timestamptz `json:"archived_at"`
+}
+
+type DiscussionConfirmation struct {
+	ConfirmationID    string    `json:"confirmation_id"`
+	SessionID         string    `json:"session_id"`
+	LeaseID           string    `json:"lease_id"`
+	SeatRole          string    `json:"seat_role"`
+	SeatID            string    `json:"seat_id"`
+	SeatInstanceIndex int32     `json:"seat_instance_index"`
+	Revision          int32     `json:"revision"`
+	Stance            string    `json:"stance"`
+	Reason            string    `json:"reason"`
+	CreatedAt         time.Time `json:"created_at"`
+}
+
+type DiscussionSpeech struct {
+	SpeechID    string      `json:"speech_id"`
+	SessionID   string      `json:"session_id"`
+	LeaseID     string      `json:"lease_id"`
+	SeatRole    string      `json:"seat_role"`
+	Phase       string      `json:"phase"`
+	Round       int32       `json:"round"`
+	Content     string      `json:"content"`
+	EvidenceRef pgtype.Text `json:"evidence_ref"`
+	CreatedAt   time.Time   `json:"created_at"`
 }
 
 type ExecutionEventLog struct {
@@ -717,6 +772,27 @@ type Release struct {
 	FailureReason       pgtype.Text         `json:"failure_reason"`
 }
 
+type Resolution struct {
+	ResolutionID      string             `json:"resolution_id"`
+	SessionID         string             `json:"session_id"`
+	TopicID           string             `json:"topic_id"`
+	ResolutionType    string             `json:"resolution_type"`
+	RoundsUsed        int32              `json:"rounds_used"`
+	RevisionsUsed     int32              `json:"revisions_used"`
+	HumanReviewed     bool               `json:"human_reviewed"`
+	ConsensusPoints   []byte             `json:"consensus_points"`
+	DivergencePoints  []byte             `json:"divergence_points"`
+	SeatConfirmations []byte             `json:"seat_confirmations"`
+	EscalationReason  pgtype.Text        `json:"escalation_reason"`
+	EscalationSource  pgtype.Text        `json:"escalation_source"`
+	Risks             []byte             `json:"risks"`
+	Assumptions       []byte             `json:"assumptions"`
+	ActionItems       []byte             `json:"action_items"`
+	EvidenceChain     []byte             `json:"evidence_chain"`
+	CreatedAt         time.Time          `json:"created_at"`
+	FinalizedAt       pgtype.Timestamptz `json:"finalized_at"`
+}
+
 type ReviewAcl struct {
 	ReviewerID       string     `json:"reviewer_id"`
 	RoomDefinitionID string     `json:"room_definition_id"`
@@ -757,31 +833,42 @@ type RoomDefinition struct {
 	XingjiSpecs        json.RawMessage    `json:"xingji_specs"`
 	RegisteredAt       time.Time          `json:"registered_at"`
 	ArchivedAt         pgtype.Timestamptz `json:"archived_at"`
+	SeatVersionMajor   int32              `json:"seat_version_major"`
+	SeatActiveMinor    string             `json:"seat_active_minor"`
 }
 
 type RoomInstance struct {
-	InstanceID       string             `json:"instance_id"`
-	RoomDefinitionID string             `json:"room_definition_id"`
-	TaskID           string             `json:"task_id"`
-	RequesterID      string             `json:"requester_id"`
-	Revision         int32              `json:"revision"`
-	WorkflowPath     string             `json:"workflow_path"`
-	CurrentNode      string             `json:"current_node"`
-	CompletedNodes   []string           `json:"completed_nodes"`
-	RetryCount       int32              `json:"retry_count"`
-	Status           RoomInstanceStatus `json:"status"`
-	Resumable        bool               `json:"resumable"`
-	BlockedReason    pgtype.Text        `json:"blocked_reason"`
-	BlockedAt        pgtype.Timestamptz `json:"blocked_at"`
-	FailureReason    pgtype.Text        `json:"failure_reason"`
-	PathResolution   json.RawMessage    `json:"path_resolution"`
-	TaskLocalMemory  json.RawMessage    `json:"task_local_memory"`
-	RoomLocalCache   json.RawMessage    `json:"room_local_cache"`
-	GateStatus       json.RawMessage    `json:"gate_status"`
-	Flags            []string           `json:"flags"`
-	CreatedAt        time.Time          `json:"created_at"`
-	UpdatedAt        time.Time          `json:"updated_at"`
-	PendingNodes     []string           `json:"pending_nodes"`
+	InstanceID              string             `json:"instance_id"`
+	RoomDefinitionID        string             `json:"room_definition_id"`
+	TaskID                  string             `json:"task_id"`
+	RequesterID             string             `json:"requester_id"`
+	Revision                int32              `json:"revision"`
+	WorkflowPath            string             `json:"workflow_path"`
+	CurrentNode             string             `json:"current_node"`
+	CompletedNodes          []string           `json:"completed_nodes"`
+	RetryCount              int32              `json:"retry_count"`
+	Status                  RoomInstanceStatus `json:"status"`
+	Resumable               bool               `json:"resumable"`
+	BlockedReason           pgtype.Text        `json:"blocked_reason"`
+	BlockedAt               pgtype.Timestamptz `json:"blocked_at"`
+	FailureReason           pgtype.Text        `json:"failure_reason"`
+	PathResolution          json.RawMessage    `json:"path_resolution"`
+	TaskLocalMemory         json.RawMessage    `json:"task_local_memory"`
+	RoomLocalCache          json.RawMessage    `json:"room_local_cache"`
+	GateStatus              json.RawMessage    `json:"gate_status"`
+	Flags                   []string           `json:"flags"`
+	CreatedAt               time.Time          `json:"created_at"`
+	UpdatedAt               time.Time          `json:"updated_at"`
+	PendingNodes            []string           `json:"pending_nodes"`
+	OwnerID                 pgtype.Text        `json:"owner_id"`
+	PausedFrom              pgtype.Text        `json:"paused_from"`
+	RoundCount              int32              `json:"round_count"`
+	RevisionCount           int32              `json:"revision_count"`
+	RoundBudgetEffective    int32              `json:"round_budget_effective"`
+	RevisionBudgetEffective int32              `json:"revision_budget_effective"`
+	ExtendedRounds          int32              `json:"extended_rounds"`
+	SessionType             string             `json:"session_type"`
+	TopicID                 pgtype.Text        `json:"topic_id"`
 }
 
 type Seat struct {
@@ -794,6 +881,24 @@ type Seat struct {
 	GracePeriod     int32       `json:"grace_period"`
 	LastHeartbeat   time.Time   `json:"last_heartbeat"`
 	CreatedAt       time.Time   `json:"created_at"`
+}
+
+type SeatLease struct {
+	LeaseID           string             `json:"lease_id"`
+	RuntimeID         string             `json:"runtime_id"`
+	SessionID         string             `json:"session_id"`
+	SeatID            string             `json:"seat_id"`
+	SeatRole          string             `json:"seat_role"`
+	SeatVersion       string             `json:"seat_version"`
+	SeatInstanceIndex int32              `json:"seat_instance_index"`
+	Powers            json.RawMessage    `json:"powers"`
+	ReadinessProfile  json.RawMessage    `json:"readiness_profile"`
+	GrantedAt         time.Time          `json:"granted_at"`
+	ReleasedAt        pgtype.Timestamptz `json:"released_at"`
+	ReleaseReason     pgtype.Text        `json:"release_reason"`
+	LastHeartbeat     time.Time          `json:"last_heartbeat"`
+	Ttl               int32              `json:"ttl"`
+	GracePeriod       int32              `json:"grace_period"`
 }
 
 type SkillSpec struct {
@@ -826,6 +931,22 @@ type Task struct {
 	InstanceRefs            []string        `json:"instance_refs"`
 	CurrentRevision         int32           `json:"current_revision"`
 	Score                   pgtype.Float8   `json:"score"`
+}
+
+type Topic struct {
+	TopicID            string          `json:"topic_id"`
+	Title              string          `json:"title"`
+	Question           string          `json:"question"`
+	Background         pgtype.Text     `json:"background"`
+	Constraints        json.RawMessage `json:"constraints"`
+	ExpectedOutputType string          `json:"expected_output_type"`
+	EvidenceRefs       json.RawMessage `json:"evidence_refs"`
+	SourceTaskID       pgtype.Text     `json:"source_task_id"`
+	Urgency            string          `json:"urgency"`
+	OwnerID            string          `json:"owner_id"`
+	Confirmed          bool            `json:"confirmed"`
+	DiscussionTaskID   pgtype.Text     `json:"discussion_task_id"`
+	CreatedAt          time.Time       `json:"created_at"`
 }
 
 type WorkflowTemplate struct {

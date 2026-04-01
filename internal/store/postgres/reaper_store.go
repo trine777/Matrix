@@ -273,3 +273,87 @@ func parseMaxBlockedDuration(raw json.RawMessage) time.Duration {
 	}
 	return time.Duration(policy.MaxBlockedDuration) * time.Second
 }
+
+// --- Discussion Room lease cleanup ---
+
+func (s *ReaperStore) ListExpiredDiscussionLeases(ctx context.Context) ([]worker.ExpiredLease, error) {
+	q := New(s.pool)
+	rows, err := q.GetExpiredLeases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]worker.ExpiredLease, len(rows))
+	for i, r := range rows {
+		result[i] = worker.ExpiredLease{
+			LeaseID:   r.LeaseID,
+			SessionID: r.SessionID,
+			SeatRole:  r.SeatRole,
+			RuntimeID: r.RuntimeID,
+		}
+	}
+	return result, nil
+}
+
+func (s *ReaperStore) ReleaseLeaseAndPauseIfChair(ctx context.Context, leaseID, sessionID, seatRole, runtimeID string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	q := New(tx)
+
+	// Release the lease.
+	if err := q.ReleaseSeatLease(ctx, ReleaseSeatLeaseParams{
+		LeaseID:       leaseID,
+		ReleaseReason: pgtype.Text{String: "timeout", Valid: true},
+	}); err != nil {
+		return err
+	}
+
+	// Release the agent runtime.
+	if err := q.ReleaseAgentRuntime(ctx, runtimeID); err != nil {
+		return err
+	}
+
+	// If chair seat expired, pause the session (integrity_pause).
+	if seatRole == "chair" {
+		// Get current session status.
+		inst, err := q.GetDiscussionInstance(ctx, sessionID)
+		if err != nil {
+			return err
+		}
+		currentStatus := string(inst.Status)
+		// Only pause if session is in an active state.
+		if currentStatus == "running" || currentStatus == "concluding" || currentStatus == "seating" {
+			if err := q.SetPausedFrom(ctx, SetPausedFromParams{
+				InstanceID: sessionID,
+				PausedFrom: pgtype.Text{String: currentStatus, Valid: true},
+			}); err != nil {
+				return err
+			}
+			if _, err := q.UpdateRoomInstanceStatus(ctx, UpdateRoomInstanceStatusParams{
+				InstanceID: sessionID,
+				Status:     RoomInstanceStatusPaused,
+			}); err != nil {
+				return err
+			}
+			// Write event log.
+			evtID := make([]byte, 8)
+			_, _ = crand.Read(evtID)
+			_, _ = q.CreateEventLog(ctx, CreateEventLogParams{
+				EventID:      "evt-" + hex.EncodeToString(evtID),
+				InstanceID:   sessionID,
+				TaskID:       inst.TaskID,
+				EventType:    "integrity_pause",
+				Entity:       EventEntityRoomInstance,
+				FromState:    pgtype.Text{String: currentStatus, Valid: true},
+				ToState:      pgtype.Text{String: "paused", Valid: true},
+				TransitionID: pgtype.Text{String: "chair_timeout", Valid: true},
+				EmittedBy:    EventEmitterSystem,
+				Payload:      json.RawMessage(`{"reason":"chair heartbeat expired"}`),
+			})
+		}
+	}
+
+	return tx.Commit(ctx)
+}
