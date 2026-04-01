@@ -147,15 +147,8 @@ func (s *DiscussionStore) ConfirmTopicAndCreateSession(ctx context.Context, topi
 		}
 	}
 
-	// 2. Confirm topic.
-	if err := q.ConfirmTopic(ctx, ConfirmTopicParams{
-		TopicID:          topicID,
-		DiscussionTaskID: pgtype.Text{String: overrides.DiscussionTaskID, Valid: overrides.DiscussionTaskID != ""},
-	}); err != nil {
-		return nil, err
-	}
-
-	// 3. Create adapter task.
+	// 2. Create adapter task FIRST (topics.discussion_task_id has FK to tasks).
+	// Must exist before ConfirmTopic sets the FK reference.
 	_, err = tx.Exec(ctx,
 		`INSERT INTO tasks (task_id, task_type, requester_id, idempotency_key, input_payload, matched_room_definition_id, status)
 		 VALUES ($1, 'discussion', $2, $3, $4, $5, 'in_progress')`,
@@ -164,6 +157,14 @@ func (s *DiscussionStore) ConfirmTopicAndCreateSession(ctx context.Context, topi
 		sessionP.RoomDefinitionID)
 	if err != nil {
 		return nil, fmt.Errorf("create discussion task: %w", err)
+	}
+
+	// 3. Confirm topic (now safe — task exists for FK).
+	if err := q.ConfirmTopic(ctx, ConfirmTopicParams{
+		TopicID:          topicID,
+		DiscussionTaskID: pgtype.Text{String: overrides.DiscussionTaskID, Valid: overrides.DiscussionTaskID != ""},
+	}); err != nil {
+		return nil, fmt.Errorf("confirm topic: %w", err)
 	}
 
 	// 4. Create session instance.
