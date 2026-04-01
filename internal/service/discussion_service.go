@@ -152,33 +152,26 @@ func (s *DiscussionService) ConfirmTopic(ctx context.Context, req ConfirmTopicRe
 		revisionBudget = *req.RevisionBudgetOverride
 	}
 
-	// Create adapter task (satisfies room_instances.task_id FK).
-	if err := s.store.CreateDiscussionTask(ctx, discussionTaskID, req.TopicID, req.CallerID, req.RoomDefinitionID); err != nil {
-		return nil, fmt.Errorf("create discussion task: %w", err)
-	}
-
-	// Confirm topic with overrides.
-	if err := s.store.ConfirmTopic(ctx, req.TopicID, TopicOverrides{
-		Title:              req.TitleOverride,
-		Question:           req.QuestionOverride,
-		Background:         req.BackgroundOverride,
-		ExpectedOutputType: req.ExpectedOutputTypeOverride,
-		DiscussionTaskID:   discussionTaskID,
-	}); err != nil {
-		return nil, err
-	}
-
-	// Create discussion session (not enter-room).
-	result, err := s.store.CreateDiscussionSession(ctx, CreateDiscussionSessionParams{
-		InstanceID:       sessionID,
-		RoomDefinitionID: req.RoomDefinitionID,
-		TaskID:           discussionTaskID,
-		OwnerID:          req.CallerID,
-		TopicID:          req.TopicID,
-		WorkflowPath:     "", // Discussion rooms don't use workflow paths.
-		RoundBudget:      roundBudget,
-		RevisionBudget:   revisionBudget,
-	})
+	// Atomic: confirm topic + create task + create session in one transaction.
+	result, err := s.store.ConfirmTopicAndCreateSession(ctx, req.TopicID,
+		TopicOverrides{
+			Title:              req.TitleOverride,
+			Question:           req.QuestionOverride,
+			Background:         req.BackgroundOverride,
+			ExpectedOutputType: req.ExpectedOutputTypeOverride,
+			DiscussionTaskID:   discussionTaskID,
+		},
+		discussionTaskID,
+		CreateDiscussionSessionParams{
+			InstanceID:       sessionID,
+			RoomDefinitionID: req.RoomDefinitionID,
+			TaskID:           discussionTaskID,
+			OwnerID:          req.CallerID,
+			TopicID:          req.TopicID,
+			WorkflowPath:     "",
+			RoundBudget:      roundBudget,
+			RevisionBudget:   revisionBudget,
+		})
 	if err != nil {
 		return nil, err
 	}
@@ -338,8 +331,8 @@ func (s *DiscussionService) Speak(ctx context.Context, req SpeakReq) (*SpeechInf
 		return nil, validationErr("content", "session_id, lease_id, and content required")
 	}
 
-	// Validate lease is active, belongs to session, and has speak power.
-	lease, err := s.validateLease(ctx, req.LeaseID, req.SessionID)
+	// Validate lease is active, belongs to session, caller owns it, and has speak power.
+	lease, err := s.validateLease(ctx, req.LeaseID, req.SessionID, req.CallerID)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +388,7 @@ func (s *DiscussionService) AdvancePhase(ctx context.Context, req AdvancePhaseRe
 	}
 
 	// Only chair can advance phase.
-	if _, err := s.validateChairLease(ctx, req.LeaseID, req.SessionID); err != nil {
+	if _, err := s.validateChairLease(ctx, req.LeaseID, req.SessionID, req.CallerID); err != nil {
 		return nil, err
 	}
 
@@ -498,8 +491,8 @@ func (s *DiscussionService) SubmitConfirmation(ctx context.Context, req SubmitCo
 		return nil, validationErr("reason", "required (all stances must include reason)")
 	}
 
-	// Validate lease is active and not observer.
-	lease, err := s.validateLease(ctx, req.LeaseID, req.SessionID)
+	// Validate lease is active, caller owns it, and not observer.
+	lease, err := s.validateLease(ctx, req.LeaseID, req.SessionID, req.CallerID)
 	if err != nil {
 		return nil, err
 	}
@@ -531,7 +524,7 @@ func (s *DiscussionService) SubmitConfirmation(ctx context.Context, req SubmitCo
 
 func (s *DiscussionService) Resolve(ctx context.Context, sessionID, leaseID string) (*ResolutionInfo, error) {
 	// Only chair can finalize.
-	if _, err := s.validateChairLease(ctx, leaseID, sessionID); err != nil {
+	if _, err := s.validateChairLease(ctx, leaseID, sessionID); err != nil { // callerID not passed here — Resolve is called internally
 		return nil, err
 	}
 
@@ -981,8 +974,9 @@ func (s *DiscussionService) ListTopics(ctx context.Context, callerID string, con
 
 // --- Lease validation helpers ---
 
-// validateLease checks that the lease exists, is active, and belongs to the session.
-func (s *DiscussionService) validateLease(ctx context.Context, leaseID, sessionID string) (*SeatLeaseInfo, error) {
+// validateLease checks that the lease exists, is active, belongs to the session,
+// and optionally that the caller matches the lease holder.
+func (s *DiscussionService) validateLease(ctx context.Context, leaseID, sessionID string, callerIDs ...string) (*SeatLeaseInfo, error) {
 	lease, err := s.store.GetSeatLease(ctx, leaseID)
 	if err != nil {
 		return nil, &ValidationError{Field: "lease_id", Message: "lease not found"}
@@ -993,12 +987,20 @@ func (s *DiscussionService) validateLease(ctx context.Context, leaseID, sessionI
 	if lease.ReleasedAt != nil {
 		return nil, &ValidationError{Field: "lease_id", Message: "lease has been released"}
 	}
+	// If callerID provided, verify ownership.
+	if len(callerIDs) > 0 && callerIDs[0] != "" && lease.AgentID != "" {
+		if lease.AgentID != callerIDs[0] {
+			return nil, ErrForbidden
+		}
+	}
 	return lease, nil
 }
 
-// validateChairLease validates the lease is an active chair seat.
-func (s *DiscussionService) validateChairLease(ctx context.Context, leaseID, sessionID string) (*SeatLeaseInfo, error) {
-	lease, err := s.validateLease(ctx, leaseID, sessionID)
+// validateChairLease validates the lease is an active chair seat owned by the caller.
+func (s *DiscussionService) validateChairLease(ctx context.Context, leaseID, sessionID string, callerIDs ...string) (*SeatLeaseInfo, error) {
+	callerID := ""
+	if len(callerIDs) > 0 { callerID = callerIDs[0] }
+	lease, err := s.validateLease(ctx, leaseID, sessionID, callerID)
 	if err != nil {
 		return nil, err
 	}

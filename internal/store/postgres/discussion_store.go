@@ -94,9 +94,11 @@ func (s *DiscussionStore) ListTopicsByOwner(ctx context.Context, ownerID string,
 	q := New(s.pool)
 	var rows []Topic
 	var err error
-	if confirmedOnly {
+	if !confirmedOnly {
+		// Show all topics (both confirmed and unconfirmed).
 		rows, err = q.ListTopicsByOwner(ctx, ownerID)
 	} else {
+		// Show only unconfirmed (pending confirmation).
 		rows, err = q.ListUnconfirmedTopicsByOwner(ctx, ownerID)
 	}
 	if err != nil {
@@ -119,6 +121,72 @@ func (s *DiscussionStore) CreateDiscussionTask(ctx context.Context, taskID, topi
 		json.RawMessage(fmt.Sprintf(`{"topic_id":"%s"}`, topicID)),
 		roomDefID)
 	return err
+}
+
+// --- Atomic confirm + create session ---
+
+func (s *DiscussionStore) ConfirmTopicAndCreateSession(ctx context.Context, topicID string, overrides service.TopicOverrides, taskID string, sessionP service.CreateDiscussionSessionParams) (*service.SessionResult, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	q := New(tx)
+
+	// 1. Apply topic overrides.
+	if overrides.Title != "" || overrides.Question != "" || overrides.Background != "" || overrides.ExpectedOutputType != "" {
+		if err := q.UpdateTopicFields(ctx, UpdateTopicFieldsParams{
+			TopicID:               topicID,
+			NewTitle:              overrides.Title,
+			NewQuestion:           overrides.Question,
+			NewBackground:         overrides.Background,
+			NewExpectedOutputType: overrides.ExpectedOutputType,
+		}); err != nil {
+			return nil, err
+		}
+	}
+
+	// 2. Confirm topic.
+	if err := q.ConfirmTopic(ctx, ConfirmTopicParams{
+		TopicID:          topicID,
+		DiscussionTaskID: pgtype.Text{String: overrides.DiscussionTaskID, Valid: overrides.DiscussionTaskID != ""},
+	}); err != nil {
+		return nil, err
+	}
+
+	// 3. Create adapter task.
+	_, err = tx.Exec(ctx,
+		`INSERT INTO tasks (task_id, task_type, requester_id, idempotency_key, input_payload, matched_room_definition_id, status)
+		 VALUES ($1, 'discussion', $2, $3, $4, $5, 'in_progress')`,
+		taskID, sessionP.OwnerID, "disc-"+taskID,
+		json.RawMessage(fmt.Sprintf(`{"topic_id":"%s"}`, topicID)),
+		sessionP.RoomDefinitionID)
+	if err != nil {
+		return nil, fmt.Errorf("create discussion task: %w", err)
+	}
+
+	// 4. Create session instance.
+	_, err = tx.Exec(ctx,
+		`INSERT INTO room_instances (instance_id, room_definition_id, task_id, requester_id,
+		 revision, workflow_path, current_node, status, path_resolution, task_local_memory,
+		 owner_id, session_type, topic_id, round_budget_effective, revision_budget_effective)
+		 VALUES ($1, $2, $3, $4, 1, $5, '', 'seating', '{}', $6, $7, 'discussion', $8, $9, $10)`,
+		sessionP.InstanceID, sessionP.RoomDefinitionID, taskID, sessionP.OwnerID, sessionP.WorkflowPath,
+		json.RawMessage(`{"current_phase":"framing","round_count":0,"revision_count":0}`),
+		sessionP.OwnerID, topicID, sessionP.RoundBudget, sessionP.RevisionBudget)
+	if err != nil {
+		return nil, fmt.Errorf("create session: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+
+	return &service.SessionResult{
+		InstanceID: sessionP.InstanceID,
+		Status:     "seating",
+	}, nil
 }
 
 // --- Session ---
@@ -180,12 +248,17 @@ func (s *DiscussionStore) JoinSeatAtomic(ctx context.Context, agentID string, ru
 	q := New(tx)
 
 	// Lock the session row to serialize all concurrent join-seat for this session.
-	// This prevents both lineage and cardinality races.
 	_, err = tx.Exec(ctx, `SELECT 1 FROM room_instances WHERE instance_id=$1 FOR UPDATE`, leaseP.SessionID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lock session: %w", err)
 	}
-	// Also lock the agent row for lineage exclusivity.
+	// Upsert agent lineage (auto-create if not exists, satisfies FK).
+	_, err = tx.Exec(ctx,
+		`INSERT INTO agent_lineages (agent_id) VALUES ($1) ON CONFLICT (agent_id) DO NOTHING`, agentID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("upsert lineage: %w", err)
+	}
+	// Lock the agent row for lineage exclusivity.
 	_, err = tx.Exec(ctx, `SELECT 1 FROM agent_lineages WHERE agent_id=$1 FOR UPDATE`, agentID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("lock agent lineage: %w", err)
@@ -260,6 +333,7 @@ func (s *DiscussionStore) JoinSeatAtomic(ctx context.Context, agentID string, ru
 		Status:        rt.Status,
 	}
 	leaseInfo := seatLeaseToInfo(&lease)
+	leaseInfo.AgentID = agentID // set the owning agent
 	return rtInfo, leaseInfo, nil
 }
 
@@ -295,7 +369,13 @@ func (s *DiscussionStore) GetSeatLease(ctx context.Context, leaseID string) (*se
 	if err != nil {
 		return nil, err
 	}
-	return seatLeaseToInfo(&l), nil
+	info := seatLeaseToInfo(&l)
+	// Resolve agent_id from runtime.
+	rt, rtErr := q.GetAgentRuntime(ctx, l.RuntimeID)
+	if rtErr == nil {
+		info.AgentID = rt.AgentID
+	}
+	return info, nil
 }
 
 func (s *DiscussionStore) GetActiveLeasesForSession(ctx context.Context, sessionID string) ([]service.SeatLeaseInfo, error) {
@@ -765,6 +845,18 @@ func (s *DiscussionStore) PersistDiscussionTransition(ctx context.Context, p ser
 		if p.ResolutionID != "" {
 			err = q.SetHumanReviewed(ctx, p.ResolutionID)
 		}
+
+	case "escalation_adjudicate", "escalation_reopen", "escalation_shelve":
+		// Post-escalation follow-up: record as event only, no status change.
+		err = nil
+
+	case "inject_evidence":
+		// Paused: inject evidence, record as event. No status change.
+		err = nil
+
+	case "replace_agent":
+		// Paused: replace agent, record as event. Lease release done at service layer.
+		err = nil
 
 	default:
 		return fmt.Errorf("unknown discussion transition branch: %s", p.Branch)

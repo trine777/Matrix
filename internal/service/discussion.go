@@ -17,6 +17,9 @@ type DiscussionStore interface {
 	// Task adapter
 	CreateDiscussionTask(ctx context.Context, taskID, topicID, ownerID, roomDefID string) error
 
+	// Atomic: confirm topic + create task + create session in one transaction
+	ConfirmTopicAndCreateSession(ctx context.Context, topicID string, overrides TopicOverrides, taskID string, sessionP CreateDiscussionSessionParams) (*SessionResult, error)
+
 	// Session
 	CreateDiscussionSession(ctx context.Context, p CreateDiscussionSessionParams) (*SessionResult, error)
 	GetDiscussionSession(ctx context.Context, sessionID string) (*DiscussionSessionInfo, error)
@@ -152,6 +155,7 @@ type CreateSeatLeaseParams struct {
 type SeatLeaseInfo struct {
 	LeaseID           string
 	RuntimeID         string
+	AgentID           string // the agent who holds this lease
 	SessionID         string
 	SeatID            string
 	SeatRole          string

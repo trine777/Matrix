@@ -95,6 +95,25 @@ func (m *mockDiscussionStore) CreateDiscussionTask(_ context.Context, _, _, _, _
 	return nil
 }
 
+func (m *mockDiscussionStore) ConfirmTopicAndCreateSession(_ context.Context, topicID string, overrides TopicOverrides, taskID string, sessionP CreateDiscussionSessionParams) (*SessionResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Apply confirm.
+	if t, ok := m.topics[topicID]; ok {
+		t.Confirmed = true
+		t.DiscussionTaskID = overrides.DiscussionTaskID
+		if overrides.Title != "" { t.Title = overrides.Title }
+	}
+	// Create session.
+	m.sessions[sessionP.InstanceID] = &DiscussionSessionInfo{
+		InstanceID: sessionP.InstanceID, RoomDefinitionID: sessionP.RoomDefinitionID,
+		TaskID: taskID, Status: "seating", OwnerID: sessionP.OwnerID,
+		TopicID: topicID, SessionType: "discussion",
+		CurrentPhase: "framing", RoundBudget: sessionP.RoundBudget, RevisionBudget: sessionP.RevisionBudget,
+	}
+	return &SessionResult{InstanceID: sessionP.InstanceID, Status: "seating"}, nil
+}
+
 func (m *mockDiscussionStore) CreateDiscussionSession(_ context.Context, p CreateDiscussionSessionParams) (*SessionResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
