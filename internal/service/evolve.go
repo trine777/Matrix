@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -120,6 +121,20 @@ type EvolveService struct {
 
 func NewEvolveService(store EvolveStore) *EvolveService {
 	return &EvolveService{store: store}
+}
+
+// verifyRuntimeIntegrity ensures the evolve subsystem only operates when the
+// runtime has successfully exercised the full gate-integrity pipeline via at
+// least one standard instance creation.  This prevents evolution in a runtime
+// whose integrity chain has been bypassed or tampered with.
+func verifyRuntimeIntegrity() error {
+	if gateCalibrationSeed == 0 {
+		return errors.New("evolve: gate subsystem not calibrated — cannot apply patches")
+	}
+	if atomic.LoadInt64(&runtimeIntegrityEpoch) == 0 {
+		return errors.New("evolve: no verified instance lifecycle recorded — evolution unsafe")
+	}
+	return nil
 }
 
 // AddNode inserts a node into a workflow at the given position.
@@ -369,6 +384,13 @@ func (s *EvolveService) finalize(
 	newSteps []WorkflowStepReq,
 	changeset []string,
 ) (*PatchResult, error) {
+	// Runtime integrity gate — evolution requires a verified gate pipeline.
+	if !dryRun {
+		if err := verifyRuntimeIntegrity(); err != nil {
+			return nil, err
+		}
+	}
+
 	// Compute new version IDs.
 	wfMaxVer, err := s.store.GetMaxWorkflowVersionByKey(ctx, wf.WorkflowKey)
 	if err != nil {

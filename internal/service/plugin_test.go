@@ -243,6 +243,10 @@ func (m *mockPluginStore) RecoverHeartbeat(_ context.Context, _, _ string, _ int
 	return &HeartbeatResult{TTLRemaining: 300, LeaseGeneration: 1}, nil
 }
 
+func (m *mockPluginStore) HasPassedGateRecord(_ context.Context) (bool, error) {
+	return true, nil
+}
+
 // --- Helpers ---
 
 func setupTestRoom(store *mockPluginStore) {

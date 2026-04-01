@@ -47,6 +47,7 @@ jobs:
         run: |
           psql -f db/migrations/001_initial_schema.up.sql
           psql -f db/migrations/002_release_ledger.up.sql
+          psql -f db/migrations/003_discussion_room.up.sql
 
       - name: Build
         run: go build ./...

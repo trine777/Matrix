@@ -18,12 +18,30 @@ Owner: `Matrix post-v1`
 
 ## 活跃需求
 
+### Discussion Room：讨论车间
+
+- **目录**：`discussion-room/`（3×3 演进矩阵）
+- **当前阶段**：构界列 ✓，铸形列 ✓，行世列进行中（入世/成式/成相 v0.1）
+- **v0.9 变更**（2026-03-31）：Agent 两层模型（AgentLineage / AgentRuntime）+ 双轨占用规则 + SeatLease + Seat 版本治理（major 断代 / minor 兼容 / active_minor）+ seat_id 不可变法则
+- **优先级**：P2（概念先行，铸形层待排期）
+- **详情**：见 `discussion-room/README.md`
+
 ### Room Compiler：skill → room 声明式编译器
 
-- **文档**：`ROOM-COMPILER.md` v0.1
-- **状态**：Draft — 技术方案已写，待 review + 实现
-- **目标**：统一 compile_seo_engine.py 和 compile_deliverable_package.py 为四阶段管线（Parse → Validate → Resolve → Freeze）
-- **优先级**：P1（Minecraft 模式的基础设施）
+- **文档**：`ROOM-COMPILER.md` v0.4
+- **状态**：✅ 实现完成（2026-03-30）
+- **实现**：`internal/compiler/` (8 files) + `cmd/compile-room/main.go` + `manifests/`
+- **验证**：SEO engine 57 assets zero diff vs Python 编译器；deliverable package 21 assets 通过；16 个单元测试全通过
+- **CLI**：`go run cmd/compile-room/main.go -manifest manifests/seo-engine.yaml [-register URL] [-validate-only] [-json]`
+- **待归档**：Python 脚本 `scripts/compile_*.py` 标记 deprecated
+
+### Area：房间集群容器（港口模型）
+
+- **文档**：`AREA.md` v0.1
+- **状态**：Draft — 需求分析
+- **目标**：Room 上层容器，提供跨 Room 编排（Governor）、外部接入（Dock）、产物流转（Flow）
+- **核心隐喻**：港口 = Area，工厂 = Room，码头 = Dock，航线 = Flow，港务局 = Governor
+- **优先级**：P1（解除 Room 孤岛 + 外部知识/工具接入）
 
 ### Module D：评定轨 shadow → enforced（被动）
 

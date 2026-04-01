@@ -35,7 +35,7 @@ INSERT INTO room_instances (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8,
     'created', now(), now()
-) RETURNING instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes
+) RETURNING instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id
 `
 
 type CreateRoomInstanceParams struct {
@@ -84,12 +84,21 @@ func (q *Queries) CreateRoomInstance(ctx context.Context, arg CreateRoomInstance
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PendingNodes,
+		&i.OwnerID,
+		&i.PausedFrom,
+		&i.RoundCount,
+		&i.RevisionCount,
+		&i.RoundBudgetEffective,
+		&i.RevisionBudgetEffective,
+		&i.ExtendedRounds,
+		&i.SessionType,
+		&i.TopicID,
 	)
 	return i, err
 }
 
 const getRoomInstance = `-- name: GetRoomInstance :one
-SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances WHERE instance_id = $1
+SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id FROM room_instances WHERE instance_id = $1
 `
 
 func (q *Queries) GetRoomInstance(ctx context.Context, instanceID string) (RoomInstance, error) {
@@ -118,12 +127,21 @@ func (q *Queries) GetRoomInstance(ctx context.Context, instanceID string) (RoomI
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PendingNodes,
+		&i.OwnerID,
+		&i.PausedFrom,
+		&i.RoundCount,
+		&i.RevisionCount,
+		&i.RoundBudgetEffective,
+		&i.RevisionBudgetEffective,
+		&i.ExtendedRounds,
+		&i.SessionType,
+		&i.TopicID,
 	)
 	return i, err
 }
 
 const getRoomInstanceByTaskRevision = `-- name: GetRoomInstanceByTaskRevision :one
-SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances
+SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id FROM room_instances
 WHERE task_id = $1 AND revision = $2
 `
 
@@ -158,12 +176,21 @@ func (q *Queries) GetRoomInstanceByTaskRevision(ctx context.Context, arg GetRoom
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PendingNodes,
+		&i.OwnerID,
+		&i.PausedFrom,
+		&i.RoundCount,
+		&i.RevisionCount,
+		&i.RoundBudgetEffective,
+		&i.RevisionBudgetEffective,
+		&i.ExtendedRounds,
+		&i.SessionType,
+		&i.TopicID,
 	)
 	return i, err
 }
 
 const listBlockedInstances = `-- name: ListBlockedInstances :many
-SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances
+SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id FROM room_instances
 WHERE status = 'blocked'
   AND blocked_at < $1
 ORDER BY blocked_at ASC
@@ -201,6 +228,15 @@ func (q *Queries) ListBlockedInstances(ctx context.Context, blockedAt pgtype.Tim
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PendingNodes,
+			&i.OwnerID,
+			&i.PausedFrom,
+			&i.RoundCount,
+			&i.RevisionCount,
+			&i.RoundBudgetEffective,
+			&i.RevisionBudgetEffective,
+			&i.ExtendedRounds,
+			&i.SessionType,
+			&i.TopicID,
 		); err != nil {
 			return nil, err
 		}
@@ -213,7 +249,7 @@ func (q *Queries) ListBlockedInstances(ctx context.Context, blockedAt pgtype.Tim
 }
 
 const listCompletedInstancesByTask = `-- name: ListCompletedInstancesByTask :many
-SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances
+SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id FROM room_instances
 WHERE task_id = $1
   AND status = 'completed'
 ORDER BY revision ASC
@@ -251,6 +287,15 @@ func (q *Queries) ListCompletedInstancesByTask(ctx context.Context, taskID strin
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PendingNodes,
+			&i.OwnerID,
+			&i.PausedFrom,
+			&i.RoundCount,
+			&i.RevisionCount,
+			&i.RoundBudgetEffective,
+			&i.RevisionBudgetEffective,
+			&i.ExtendedRounds,
+			&i.SessionType,
+			&i.TopicID,
 		); err != nil {
 			return nil, err
 		}
@@ -263,7 +308,7 @@ func (q *Queries) ListCompletedInstancesByTask(ctx context.Context, taskID strin
 }
 
 const listRoomInstancesByTask = `-- name: ListRoomInstancesByTask :many
-SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes FROM room_instances
+SELECT instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id FROM room_instances
 WHERE task_id = $1
 ORDER BY revision ASC
 `
@@ -300,6 +345,15 @@ func (q *Queries) ListRoomInstancesByTask(ctx context.Context, taskID string) ([
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.PendingNodes,
+			&i.OwnerID,
+			&i.PausedFrom,
+			&i.RoundCount,
+			&i.RevisionCount,
+			&i.RoundBudgetEffective,
+			&i.RevisionBudgetEffective,
+			&i.ExtendedRounds,
+			&i.SessionType,
+			&i.TopicID,
 		); err != nil {
 			return nil, err
 		}
@@ -436,7 +490,7 @@ const updateRoomInstanceStatus = `-- name: UpdateRoomInstanceStatus :one
 UPDATE room_instances
 SET status = $2, updated_at = now()
 WHERE instance_id = $1
-RETURNING instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes
+RETURNING instance_id, room_definition_id, task_id, requester_id, revision, workflow_path, current_node, completed_nodes, retry_count, status, resumable, blocked_reason, blocked_at, failure_reason, path_resolution, task_local_memory, room_local_cache, gate_status, flags, created_at, updated_at, pending_nodes, owner_id, paused_from, round_count, revision_count, round_budget_effective, revision_budget_effective, extended_rounds, session_type, topic_id
 `
 
 type UpdateRoomInstanceStatusParams struct {
@@ -470,6 +524,15 @@ func (q *Queries) UpdateRoomInstanceStatus(ctx context.Context, arg UpdateRoomIn
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PendingNodes,
+		&i.OwnerID,
+		&i.PausedFrom,
+		&i.RoundCount,
+		&i.RevisionCount,
+		&i.RoundBudgetEffective,
+		&i.RevisionBudgetEffective,
+		&i.ExtendedRounds,
+		&i.SessionType,
+		&i.TopicID,
 	)
 	return i, err
 }

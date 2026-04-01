@@ -38,6 +38,7 @@ func main() {
 	var reviewSvc *service.ReviewService
 	var deploySvc *service.DeployService
 	var evolveSvc *service.EvolveService
+	var discussionSvc *service.DiscussionService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -78,6 +79,9 @@ func main() {
 		evolveStore := pgstore.NewEvolveStore(pool)
 		evolveSvc = service.NewEvolveService(evolveStore)
 
+		discussionStore := pgstore.NewDiscussionStore(pool, repo)
+		discussionSvc = service.NewDiscussionService(discussionStore)
+
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
 		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
@@ -111,6 +115,9 @@ func main() {
 	handler.RegisterReviewRoutes(mux, reviewSvc)
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 	handler.RegisterEvolveRoutes(mux, evolveSvc)
+	if discussionSvc != nil {
+		handler.RegisterDiscussionRoutes(mux, discussionSvc)
+	}
 
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,

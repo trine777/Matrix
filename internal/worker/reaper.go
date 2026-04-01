@@ -29,8 +29,18 @@ type BlockedInstance struct {
 	BlockedAt  time.Time
 }
 
+// ExpiredLease represents a discussion seat_lease whose heartbeat has expired.
+type ExpiredLease struct {
+	LeaseID    string
+	SessionID  string
+	SeatRole   string
+	RuntimeID  string
+}
+
 // ReaperStore abstracts persistence for the reaper worker.
 type ReaperStore interface {
+	// --- Execution Room (existing) ---
+
 	// ListStaleSeats returns occupied seats where last_heartbeat + TTL < now.
 	ListStaleSeats(ctx context.Context) ([]StaleSeat, error)
 
@@ -48,6 +58,15 @@ type ReaperStore interface {
 
 	// FailBlockedInstance atomically: R19 (instance→failed) + T6 (task→failed) + S9 (seat→released).
 	FailBlockedInstance(ctx context.Context, instanceID, taskID string) error
+
+	// --- Discussion Room ---
+
+	// ListExpiredDiscussionLeases returns active seat_leases past TTL+grace.
+	ListExpiredDiscussionLeases(ctx context.Context) ([]ExpiredLease, error)
+
+	// ReleaseLeaseAndPauseIfChair releases the lease. If the seat_role is "chair",
+	// transitions the session to paused (integrity_pause).
+	ReleaseLeaseAndPauseIfChair(ctx context.Context, leaseID, sessionID, seatRole, runtimeID string) error
 }
 
 // Reaper runs periodic background sweeps to detect and handle:
@@ -95,6 +114,7 @@ func (r *Reaper) sweep(ctx context.Context) {
 	r.sweepStaleSeats(ctx)
 	r.sweepGraceExpired(ctx)
 	r.sweepBlockedTimeout(ctx)
+	r.sweepExpiredDiscussionLeases(ctx)
 }
 
 // sweepStaleSeats: S5 — occupied seats with expired TTL → heartbeat_lost.
@@ -126,6 +146,27 @@ func (r *Reaper) sweepGraceExpired(ctx context.Context) {
 			continue
 		}
 		r.logger.Info("S7+R18 released+blocked", "seat_id", s.SeatID, "instance_id", s.InstanceID)
+	}
+}
+
+// sweepExpiredDiscussionLeases: release expired discussion leases.
+// If the expired lease is the chair, pause the session (integrity_pause).
+func (r *Reaper) sweepExpiredDiscussionLeases(ctx context.Context) {
+	leases, err := r.store.ListExpiredDiscussionLeases(ctx)
+	if err != nil {
+		r.logger.Error("list expired discussion leases", "error", err)
+		return
+	}
+	for _, l := range leases {
+		if err := r.store.ReleaseLeaseAndPauseIfChair(ctx, l.LeaseID, l.SessionID, l.SeatRole, l.RuntimeID); err != nil {
+			r.logger.Error("release discussion lease", "lease_id", l.LeaseID, "error", err)
+			continue
+		}
+		if l.SeatRole == "chair" {
+			r.logger.Warn("chair lease expired, session paused", "lease_id", l.LeaseID, "session_id", l.SessionID)
+		} else {
+			r.logger.Info("discussion lease released", "lease_id", l.LeaseID, "session_id", l.SessionID)
+		}
 	}
 }
 

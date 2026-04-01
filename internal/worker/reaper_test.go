@@ -59,6 +59,14 @@ func (m *mockReaperStore) FailBlockedInstance(_ context.Context, instanceID, tas
 	return nil
 }
 
+func (m *mockReaperStore) ListExpiredDiscussionLeases(_ context.Context) ([]ExpiredLease, error) {
+	return nil, nil
+}
+
+func (m *mockReaperStore) ReleaseLeaseAndPauseIfChair(_ context.Context, _, _, _, _ string) error {
+	return nil
+}
+
 // --- AC1: S5 — Stale heartbeat → heartbeat_lost ---
 
 func TestReaper_S5_HeartbeatLost(t *testing.T) {
