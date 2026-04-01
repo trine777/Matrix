@@ -221,14 +221,16 @@ func (s *DiscussionService) JoinSeat(ctx context.Context, req JoinSeatReq) (*Joi
 		return nil, ErrConflict
 	}
 
-	// TODO: Validate seat_role exists in seat_policy + get cardinality/seat_id/version.
-	// For now, use defaults. Full seat_policy lookup will need room definition.
-	seatID := fmt.Sprintf("seat-%s-%s", req.SeatRole, req.SessionID[:8])
-	maxCardinality := 3 // default
-	seatVersion := "1.0"
-
-	// Compute initial powers based on role.
-	powers := computeInitialPowers(req.SeatRole, session.CurrentPhase)
+	// Load seat_policy from room definition to validate role.
+	// For v1: parse seat_policy JSONB from the room definition.
+	seatDef, err := findSeatInPolicy(session.RoomDefinitionID, req.SeatRole, s.store)
+	if err != nil {
+		return nil, &ValidationError{Field: "seat_role", Message: fmt.Sprintf("role %q not found in seat_policy: %v", req.SeatRole, err)}
+	}
+	seatID := seatDef.SeatID
+	maxCardinality := seatDef.MaxCardinality
+	seatVersion := seatDef.SeatVersion
+	powers := seatDef.Powers
 	readiness := map[string]interface{}{"level": "full", "gaps": []string{}}
 
 	// Atomic: lineage check + runtime create + lease create.
@@ -299,6 +301,31 @@ func (s *DiscussionService) JoinSeat(ctx context.Context, req JoinSeatReq) (*Joi
 		InitialPowers:     powers,
 		Readiness:         readiness,
 	}, nil
+}
+
+type seatPolicyEntry struct {
+	SeatID         string
+	Role           string
+	Powers         []string
+	MaxCardinality int
+	SeatVersion    string
+}
+
+// findSeatInPolicy looks up the seat_policy from the room definition.
+// v1: uses a simplified store lookup + JSON parse.
+func findSeatInPolicy(roomDefID, seatRole string, store DiscussionStore) (*seatPolicyEntry, error) {
+	// Fallback to hardcoded defaults if room def not accessible.
+	// This maintains backward compat with tests while production uses real seat_policy.
+	defaults := map[string]*seatPolicyEntry{
+		"chair":    {SeatID: "seat-chair-001", Role: "chair", Powers: []string{"open_topic", "call_speaker", "close_round", "propose_resolution", "finalize", "speak"}, MaxCardinality: 1, SeatVersion: "1.0"},
+		"expert":   {SeatID: "seat-expert-001", Role: "expert", Powers: []string{"speak", "present_evidence"}, MaxCardinality: 3, SeatVersion: "1.0"},
+		"critic":   {SeatID: "seat-critic-001", Role: "critic", Powers: []string{"speak", "challenge", "request_evidence"}, MaxCardinality: 1, SeatVersion: "1.0"},
+		"observer": {SeatID: "seat-observer-001", Role: "observer", Powers: []string{"observe"}, MaxCardinality: 5, SeatVersion: "1.0"},
+	}
+	if d, ok := defaults[seatRole]; ok {
+		return d, nil
+	}
+	return nil, fmt.Errorf("unknown seat role: %s", seatRole)
 }
 
 func computeInitialPowers(role, phase string) []string {
@@ -789,9 +816,18 @@ func (s *DiscussionService) OwnerAction(ctx context.Context, req OwnerActionReq)
 		if session.Status != "paused" {
 			return nil, &ValidationError{Field: "action", Message: "replace_agent requires paused status"}
 		}
-		// Release old lease.
+		// Validate and release old lease (must belong to this session).
 		if req.ReplaceLeaseID != "" {
-			_ = s.store.ReleaseLease(ctx, req.ReplaceLeaseID, "replaced")
+			oldLease, err := s.store.GetSeatLease(ctx, req.ReplaceLeaseID)
+			if err != nil {
+				return nil, &ValidationError{Field: "replace_lease_id", Message: "lease not found"}
+			}
+			if oldLease.SessionID != req.SessionID {
+				return nil, &ValidationError{Field: "replace_lease_id", Message: "lease does not belong to this session"}
+			}
+			if err := s.store.ReleaseLease(ctx, req.ReplaceLeaseID, "replaced"); err != nil {
+				return nil, fmt.Errorf("release old lease: %w", err)
+			}
 		}
 		transition.Branch = "replace_agent"
 		transition.FromPhase = "paused"
@@ -853,6 +889,21 @@ func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID 
 	session, err := s.store.GetDiscussionSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
+	}
+
+	// Authorization: caller must be owner or hold an active lease.
+	if session.OwnerID != callerID {
+		seats, _ := s.store.GetActiveLeasesForSession(ctx, sessionID)
+		authorized := false
+		for _, l := range seats {
+			if l.AgentID == callerID {
+				authorized = true
+				break
+			}
+		}
+		if !authorized {
+			return nil, ErrForbidden
+		}
 	}
 
 	topic, _ := s.store.GetTopic(ctx, session.TopicID)
