@@ -14,6 +14,9 @@ type DiscussionStore interface {
 	ConfirmTopic(ctx context.Context, topicID string, overrides TopicOverrides) error
 	ListTopicsByOwner(ctx context.Context, ownerID string, confirmedOnly bool) ([]TopicInfo, error)
 
+	// Task adapter
+	CreateDiscussionTask(ctx context.Context, taskID, topicID, ownerID, roomDefID string) error
+
 	// Session
 	CreateDiscussionSession(ctx context.Context, p CreateDiscussionSessionParams) (*SessionResult, error)
 	GetDiscussionSession(ctx context.Context, sessionID string) (*DiscussionSessionInfo, error)

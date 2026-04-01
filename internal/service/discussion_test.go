@@ -91,6 +91,10 @@ func (m *mockDiscussionStore) ListTopicsByOwner(_ context.Context, ownerID strin
 	return result, nil
 }
 
+func (m *mockDiscussionStore) CreateDiscussionTask(_ context.Context, _, _, _, _ string) error {
+	return nil
+}
+
 func (m *mockDiscussionStore) CreateDiscussionSession(_ context.Context, p CreateDiscussionSessionParams) (*SessionResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

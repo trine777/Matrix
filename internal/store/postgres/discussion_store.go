@@ -109,6 +109,18 @@ func (s *DiscussionStore) ListTopicsByOwner(ctx context.Context, ownerID string,
 	return result, nil
 }
 
+// --- Task adapter ---
+
+func (s *DiscussionStore) CreateDiscussionTask(ctx context.Context, taskID, topicID, ownerID, roomDefID string) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO tasks (task_id, task_type, requester_id, idempotency_key, input_payload, matched_room_definition_id, status)
+		 VALUES ($1, 'discussion', $2, $3, $4, $5, 'in_progress')`,
+		taskID, ownerID, "disc-"+taskID,
+		json.RawMessage(fmt.Sprintf(`{"topic_id":"%s"}`, topicID)),
+		roomDefID)
+	return err
+}
+
 // --- Session ---
 
 func (s *DiscussionStore) CreateDiscussionSession(ctx context.Context, p service.CreateDiscussionSessionParams) (*service.SessionResult, error) {

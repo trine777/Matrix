@@ -152,6 +152,11 @@ func (s *DiscussionService) ConfirmTopic(ctx context.Context, req ConfirmTopicRe
 		revisionBudget = *req.RevisionBudgetOverride
 	}
 
+	// Create adapter task (satisfies room_instances.task_id FK).
+	if err := s.store.CreateDiscussionTask(ctx, discussionTaskID, req.TopicID, req.CallerID, req.RoomDefinitionID); err != nil {
+		return nil, fmt.Errorf("create discussion task: %w", err)
+	}
+
 	// Confirm topic with overrides.
 	if err := s.store.ConfirmTopic(ctx, req.TopicID, TopicOverrides{
 		Title:              req.TitleOverride,
