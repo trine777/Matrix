@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：构界层·内核（定法）
+# Area：构界层·内核（定法）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 构界层`
 Owner: `Matrix post-v1`
 Layer: `构界层（定法·世界语法层）`

@@ -30,7 +30,11 @@
 | D7 | Area 无状态机 | 命名容器，不聚合 Room 健康 |
 | D8 | API ≤5 端点 | register-room / deregister-room / define-flow / list-flows / trigger-flow |
 
-**旧文档**：`../AREA.md` v0.4（单文件需求分析）保留作参考。
+不直接影响 Area 但相关：
+| D3 | DiscussionContract | 讨论车间 Agent 统一合约（P2 独立需求） |
+| D4 | Agent 身份最小对齐 | 延后到 Area v2 |
+
+**旧文档**：`../AREA.md` v0.4 已标记 SUPERSEDED。旧文档说"Area 是定义层对象，不参与运行时"——**讨论会推翻了这一点**：Area v1 的 `trigger-flow` 是实例级操作（Owner 手动触发具体产物流转），因此 Area 同时参与定义层（注册蓝图+定义 Flow 规则）和运行层（触发具体 Flow）。
 
 ## 组装模型
 

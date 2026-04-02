@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：铸形层·内核（成器）
+# Area：铸形层·内核（成器）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 铸形层·内核`
 Owner: `Matrix post-v1`
 Layer: `铸形层（成器·工程翻译层）`

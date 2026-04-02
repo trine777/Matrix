@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：铸形层·外观（成场）
+# Area：铸形层·外观（成场）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 铸形层·外观`
 Owner: `Matrix post-v1`
 Layer: `铸形层（成场·空间工程层）`

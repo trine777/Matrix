@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：构界层·产品（显义）
+# Area：构界层·产品（显义）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 显义层`
 Owner: `Matrix post-v1`
 Layer: `产品层（显义）`

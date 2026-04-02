@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：铸形层·产品（成路）
+# Area：铸形层·产品（成路）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 铸形层·产品`
 Owner: `Matrix post-v1`
 Layer: `铸形层（成路·产品工程层）`

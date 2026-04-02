@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：行世层·外观（成相）
+# Area：行世层·外观（成相）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 行世层·外观`
 Owner: `Matrix post-v1`
 Layer: `行世层（成相·外观运行层）`

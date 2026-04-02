@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：行世层·内核（入世）
+# Area：行世层·内核（入世）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 行世层·内核`
 Owner: `Matrix post-v1`
 Layer: `行世层（入世·运行实现层）`

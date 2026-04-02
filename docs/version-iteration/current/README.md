@@ -29,9 +29,9 @@ Owner: `Matrix post-v1`
 
 ### P1: Area — 房间集群容器
 
-- **目录**：`area/`（待从 AREA.md 升级为 3×3）
-- **旧文档**：`AREA.md` v0.4（单文件需求分析，保留作参考）
-- **状态**：待升级为 3×3 + 整合 D5-D8 决策
+- **目录**：`area/`（3×3 scaffold 已建，含 D1-D8 决策输入）
+- **旧文档**：`AREA.md` v0.4 已标记 SUPERSEDED
+- **状态**：构界列待开
 - **8 项架构决策**：`discussion-room/meetings/ARCH-001-ROOM-MODEL.md` + `ARCH-002-FLOW-GOVERNANCE.md`
 - **范围**：
   - 注册表（Room 在 Area 下注册/注销）
@@ -61,12 +61,23 @@ Owner: `Matrix post-v1`
 - **内容**：循环轮询模式，按 DiscussionContract 自动驱动 chair/expert/critic 讨论
 - **依赖**：D3
 
+### P3: Astrolabe — 愿景导航系统
+
+- **目录**：`astrolabe/`（3×3，构界列进行中）
+- **状态**：构界列·定法 ◐
+
 ### 被动: Module D — 评定轨 shadow → enforced
 
 - **状态**：数据积累中
 - **决策条件**：30+ 条评定轨数据 + 相关性 > 0.7
 
 ---
+
+### 架构原则（不单独排期，融入实现）
+
+- **D1**（Room 统一抽象）：Area/Box 实现时遵循——共享 5 张表，引擎独立 service
+- **D4**（Agent 身份最小对齐）：Area v2 需要时再做
+- **D7**（Area 无状态机）：Area v1 实现时遵循
 
 ## 需求依赖图
 

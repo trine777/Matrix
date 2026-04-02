@@ -1,7 +1,7 @@
-# {{FEATURE_NAME}}：行世层·产品（成式）
+# Area：行世层·产品（成式）
 
 Version: `v0.1`
-Date: `{{DATE}}`
+Date: `2026-04-02`
 Status: `Draft — 行世层·产品`
 Owner: `Matrix post-v1`
 Layer: `行世层（成式·产品运行层）`
