@@ -140,6 +140,7 @@ type DiscussionSessionInfo struct {
 type CreateSeatLeaseParams struct {
 	LeaseID           string
 	RuntimeID         string
+	AgentID           string
 	SessionID         string
 	SeatID            string
 	SeatRole          string

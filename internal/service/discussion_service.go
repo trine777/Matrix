@@ -1048,8 +1048,13 @@ func (s *DiscussionService) validateLease(ctx context.Context, leaseID, sessionI
 	if lease.ReleasedAt != nil {
 		return nil, &ValidationError{Field: "lease_id", Message: "lease has been released"}
 	}
-	// If callerID provided, verify ownership.
-	if len(callerIDs) > 0 && callerIDs[0] != "" && lease.AgentID != "" {
+	// Verify caller owns this lease. Fail closed: if caller is provided,
+	// lease must have a non-empty AgentID that matches.
+	if len(callerIDs) > 0 && callerIDs[0] != "" {
+		if lease.AgentID == "" {
+			// Lease has no owner recorded — reject (fail closed).
+			return nil, ErrForbidden
+		}
 		if lease.AgentID != callerIDs[0] {
 			return nil, ErrForbidden
 		}

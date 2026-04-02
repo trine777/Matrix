@@ -349,7 +349,7 @@ func (s *DiscussionStore) CreateSeatLease(ctx context.Context, p service.CreateS
 		SeatID:            p.SeatID,
 		SeatRole:          p.SeatRole,
 		SeatVersion:       p.SeatVersion,
-		AgentID:           "", // standalone CreateSeatLease doesn't have agentID context
+		AgentID:           p.AgentID, // caller must provide agentID
 		SeatInstanceIndex: int32(p.SeatInstanceIndex),
 		Powers:            powersJSON,
 		ReadinessProfile:  readinessJSON,

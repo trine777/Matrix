@@ -165,6 +165,7 @@ func (m *mockDiscussionStore) JoinSeatAtomic(_ context.Context, agentID string, 
 	m.runtimes[runtimeP.RuntimeID] = rt
 	lease := &SeatLeaseInfo{
 		LeaseID: leaseP.LeaseID, RuntimeID: runtimeP.RuntimeID,
+		AgentID: agentID,
 		SessionID: leaseP.SessionID, SeatID: leaseP.SeatID,
 		SeatRole: leaseP.SeatRole, SeatVersion: leaseP.SeatVersion,
 		SeatInstanceIndex: idx, Powers: leaseP.Powers,
