@@ -5,8 +5,7 @@ Date: `2026-04-02`
 Status: `Draft — 铸形层·产品`
 Owner: `Matrix post-v1`
 Layer: `铸形层（成路·产品工程层）`
-Related: `../construction/PRODUCT.md（构界层·显义）, KERNEL.md（铸形层·成器）`
-Relation: `显义定名 → 成路落地（翻译为工程路径）`
+Related: `../construction/PRODUCT.md v0.1, KERNEL.md v0.1`
 
 ---
 
@@ -14,23 +13,49 @@ Relation: `显义定名 → 成路落地（翻译为工程路径）`
 
 > **构界定法，铸形成器，行世为体。**
 
-成路层把显义层的产品语言翻译成可实现的工程路径。
+Area v1 是纯后端 API，没有独立前端页面。用户通过 curl / Landing 代理 / 其他 Agent 调用。
 
 ---
 
 ## 1. 用户路径 → API 调用链
-<!-- 每个用户流程步骤对应哪些 API 调用 -->
 
-## 2. 通知系统
-<!-- 触发点、通知对象、内容、优先级、v1 scope -->
+```
+创建工作区:
+  POST /api/admin/create-area { area_key, owner_id }
 
-## 3. 结果页 Schema
-<!-- 结果/结论页的数据结构和渲染规则 -->
+加 Room:
+  POST /api/area/register-room { area_id, room_definition_id }
 
-## 4. 用户可见状态计算
-<!-- 内核状态 → 用户状态映射函数 + 前端渲染 -->
+开启入站:
+  POST /api/admin/set-room-inbound { area_id, room_definition_id, accept: true }
 
-## 5. 与其他功能的集成路径
-<!-- 来自/流转到其他功能的调用链 -->
+定义规则:
+  POST /api/area/define-flow { area_id, source_room_key, source_output_type, target_room_key, target_task_type }
 
-## 6. 不在本文档范围
+查看规则:
+  GET /api/area/list-flows?area_id=xxx
+
+触发:
+  POST /api/area/trigger-flow { flow_id, source_artifact_id }
+```
+
+## 2. 通知
+
+v1 无通知。trigger-flow 的结果通过 API 响应同步返回。
+
+## 3. 错误映射
+
+| API 错误 | 用户语言 |
+|---------|---------|
+| 403 | "你不是这个工作区的创建者" |
+| 409 (inbound) | "目标 Room 未开启接收" |
+| 422 (type mismatch) | "产出类型与规则不匹配" |
+| 422 (room provenance) | "产出不来自指定的源 Room" |
+| 422 (schema) | "产出格式与匹配条件不符" |
+| 404 | "找不到指定的工作区/规则/产出" |
+
+## 4. 不在本文档范围
+
+- 前端页面（v1 纯 API）
+- 组件设计
+- 通知系统
