@@ -322,10 +322,32 @@ type seatPolicyEntry struct {
 }
 
 // findSeatInPolicy looks up the seat_policy from the room definition.
-// v1: uses a simplified store lookup + JSON parse.
+// Reads real seat_policy from DB via store, falls back to defaults for tests.
 func findSeatInPolicy(roomDefID, seatRole string, store DiscussionStore) (*seatPolicyEntry, error) {
-	// Fallback to hardcoded defaults if room def not accessible.
-	// This maintains backward compat with tests while production uses real seat_policy.
+	// Try loading from DB.
+	if roomDefID != "" {
+		policy, err := store.GetRoomSeatPolicy(context.Background(), roomDefID)
+		if err == nil && policy != nil {
+			for _, s := range policy.Seats {
+				if s.Role == seatRole {
+					maxCard := 1
+					if len(s.Cardinality) > 1 {
+						maxCard = s.Cardinality[1]
+					}
+					return &seatPolicyEntry{
+						SeatID:         s.SeatID,
+						Role:           s.Role,
+						Powers:         s.Powers,
+						MaxCardinality: maxCard,
+						SeatVersion:    "1.0",
+					}, nil
+				}
+			}
+			return nil, fmt.Errorf("role %q not in seat_policy for room %s", seatRole, roomDefID)
+		}
+	}
+
+	// Fallback to defaults (tests without DB).
 	defaults := map[string]*seatPolicyEntry{
 		"chair":    {SeatID: "seat-chair-001", Role: "chair", Powers: []string{"open_topic", "call_speaker", "close_round", "propose_resolution", "finalize", "speak"}, MaxCardinality: 1, SeatVersion: "1.0"},
 		"expert":   {SeatID: "seat-expert-001", Role: "expert", Powers: []string{"speak", "present_evidence"}, MaxCardinality: 3, SeatVersion: "1.0"},

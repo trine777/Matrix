@@ -53,6 +53,9 @@ type DiscussionStore interface {
 	UpdateExtendedRounds(ctx context.Context, instanceID string, amount int) error
 	SetPausedFrom(ctx context.Context, instanceID, fromStatus string) error
 
+	// Room definition
+	GetRoomSeatPolicy(ctx context.Context, roomDefID string) (*SeatPolicy, error)
+
 	// Heartbeat
 	UpdateLeaseHeartbeat(ctx context.Context, leaseID string) error
 	GetExpiredLeases(ctx context.Context) ([]SeatLeaseInfo, error)
@@ -272,6 +275,17 @@ type ResolutionInfo struct {
 	EvidenceChain     json.RawMessage
 	CreatedAt         time.Time
 	FinalizedAt       *time.Time
+}
+
+type SeatPolicy struct {
+	Seats []SeatPolicyItem `json:"seats"`
+}
+
+type SeatPolicyItem struct {
+	SeatID      string   `json:"seat_id"`
+	Role        string   `json:"role"`
+	Powers      []string `json:"powers"`
+	Cardinality []int    `json:"cardinality"` // [min, max]
 }
 
 type DiscussionTransition struct {

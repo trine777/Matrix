@@ -642,6 +642,22 @@ func (s *DiscussionStore) ClearPausedFrom(ctx context.Context, instanceID string
 	return q.ClearPausedFrom(ctx, instanceID)
 }
 
+// --- Room definition ---
+
+func (s *DiscussionStore) GetRoomSeatPolicy(ctx context.Context, roomDefID string) (*service.SeatPolicy, error) {
+	var raw json.RawMessage
+	err := s.pool.QueryRow(ctx,
+		`SELECT seat_policy FROM room_definitions WHERE room_definition_id = $1`, roomDefID).Scan(&raw)
+	if err != nil {
+		return nil, err
+	}
+	var policy service.SeatPolicy
+	if err := json.Unmarshal(raw, &policy); err != nil {
+		return nil, fmt.Errorf("parse seat_policy: %w", err)
+	}
+	return &policy, nil
+}
+
 // --- Heartbeat ---
 
 func (s *DiscussionStore) UpdateLeaseHeartbeat(ctx context.Context, leaseID string) error {

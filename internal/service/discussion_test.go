@@ -339,6 +339,10 @@ func (m *mockDiscussionStore) SetPausedFrom(_ context.Context, _, _ string) erro
 func (m *mockDiscussionStore) UpdateLeaseHeartbeat(_ context.Context, _ string) error {
 	return nil
 }
+func (m *mockDiscussionStore) GetRoomSeatPolicy(_ context.Context, _ string) (*SeatPolicy, error) {
+	return nil, fmt.Errorf("no room def in mock") // triggers fallback to defaults
+}
+
 func (m *mockDiscussionStore) GetExpiredLeases(_ context.Context) ([]SeatLeaseInfo, error) {
 	return nil, nil
 }
