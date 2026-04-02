@@ -1,8 +1,16 @@
 # Discussion Room：开发跟踪表
 
-Date: `2026-03-31`
-Branch: `feat/discussion-room`（从 `feat/admin-query-api` 拉）
+Date: `2026-03-31` → Closed `2026-04-02`
+Branch: `feat/discussion-room` → **Merged** (PR #18)
+Status: **✅ CLOSED — 后端实现完成，生产验证通过**
 Scope: **后端实现**（前端页面/组件/CSS 不在本次 scope，待前端技术栈确定后单独排期）
+
+## 生产验证结果（2026-04-01~02）
+
+- 3 场讨论会在生产环境成功运行
+- Area 设计讨论：8 项架构决策产出（D1-D8）
+- 发现并修复：confirm-topic FK 顺序 + lease AgentID 空 + Phase 拦截提示
+- 发现待做：DiscussionContract（D3 决策）+ Discussion Agent Worker
 
 ---
 

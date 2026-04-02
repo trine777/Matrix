@@ -62,8 +62,8 @@ UPDATE agent_runtimes SET status = 'released', released_at = now(), active_lease
 WHERE runtime_id = $1;
 
 -- name: CreateSeatLease :one
-INSERT INTO seat_leases (lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, seat_instance_index, powers, readiness_profile, granted_at, last_heartbeat, ttl, grace_period)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now(), $10, $11)
+INSERT INTO seat_leases (lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, last_heartbeat, ttl, grace_period)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now(), $11, $12)
 RETURNING *;
 
 -- name: GetSeatLease :one

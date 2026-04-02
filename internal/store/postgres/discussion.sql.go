@@ -251,9 +251,9 @@ func (q *Queries) CreateResolution(ctx context.Context, arg CreateResolutionPara
 }
 
 const createSeatLease = `-- name: CreateSeatLease :one
-INSERT INTO seat_leases (lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, seat_instance_index, powers, readiness_profile, granted_at, last_heartbeat, ttl, grace_period)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now(), $10, $11)
-RETURNING lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period
+INSERT INTO seat_leases (lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, last_heartbeat, ttl, grace_period)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now(), $11, $12)
+RETURNING lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period
 `
 
 type CreateSeatLeaseParams struct {
@@ -263,6 +263,7 @@ type CreateSeatLeaseParams struct {
 	SeatID            string          `json:"seat_id"`
 	SeatRole          string          `json:"seat_role"`
 	SeatVersion       string          `json:"seat_version"`
+	AgentID           string          `json:"agent_id"`
 	SeatInstanceIndex int32           `json:"seat_instance_index"`
 	Powers            json.RawMessage `json:"powers"`
 	ReadinessProfile  json.RawMessage `json:"readiness_profile"`
@@ -278,6 +279,7 @@ func (q *Queries) CreateSeatLease(ctx context.Context, arg CreateSeatLeaseParams
 		arg.SeatID,
 		arg.SeatRole,
 		arg.SeatVersion,
+		arg.AgentID,
 		arg.SeatInstanceIndex,
 		arg.Powers,
 		arg.ReadinessProfile,
@@ -292,6 +294,7 @@ func (q *Queries) CreateSeatLease(ctx context.Context, arg CreateSeatLeaseParams
 		&i.SeatID,
 		&i.SeatRole,
 		&i.SeatVersion,
+		&i.AgentID,
 		&i.SeatInstanceIndex,
 		&i.Powers,
 		&i.ReadinessProfile,
@@ -415,7 +418,7 @@ func (q *Queries) FinalizeResolution(ctx context.Context, resolutionID string) e
 }
 
 const getActiveLeasesBySession = `-- name: GetActiveLeasesBySession :many
-SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 AND released_at IS NULL ORDER BY seat_role, seat_instance_index
+SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 AND released_at IS NULL ORDER BY seat_role, seat_instance_index
 `
 
 func (q *Queries) GetActiveLeasesBySession(ctx context.Context, sessionID string) ([]SeatLease, error) {
@@ -434,6 +437,7 @@ func (q *Queries) GetActiveLeasesBySession(ctx context.Context, sessionID string
 			&i.SeatID,
 			&i.SeatRole,
 			&i.SeatVersion,
+			&i.AgentID,
 			&i.SeatInstanceIndex,
 			&i.Powers,
 			&i.ReadinessProfile,
@@ -630,7 +634,7 @@ func (q *Queries) GetDiscussionInstance(ctx context.Context, instanceID string) 
 }
 
 const getExpiredLeases = `-- name: GetExpiredLeases :many
-SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases
+SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases
 WHERE released_at IS NULL
   AND last_heartbeat < now() - (ttl + grace_period) * interval '1 second'
 ORDER BY last_heartbeat
@@ -652,6 +656,7 @@ func (q *Queries) GetExpiredLeases(ctx context.Context) ([]SeatLease, error) {
 			&i.SeatID,
 			&i.SeatRole,
 			&i.SeatVersion,
+			&i.AgentID,
 			&i.SeatInstanceIndex,
 			&i.Powers,
 			&i.ReadinessProfile,
@@ -714,7 +719,7 @@ func (q *Queries) GetResolutionBySession(ctx context.Context, sessionID string) 
 }
 
 const getSeatLease = `-- name: GetSeatLease :one
-SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE lease_id = $1
+SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE lease_id = $1
 `
 
 func (q *Queries) GetSeatLease(ctx context.Context, leaseID string) (SeatLease, error) {
@@ -727,6 +732,7 @@ func (q *Queries) GetSeatLease(ctx context.Context, leaseID string) (SeatLease, 
 		&i.SeatID,
 		&i.SeatRole,
 		&i.SeatVersion,
+		&i.AgentID,
 		&i.SeatInstanceIndex,
 		&i.Powers,
 		&i.ReadinessProfile,

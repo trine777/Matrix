@@ -890,6 +890,7 @@ type SeatLease struct {
 	SeatID            string             `json:"seat_id"`
 	SeatRole          string             `json:"seat_role"`
 	SeatVersion       string             `json:"seat_version"`
+	AgentID           string             `json:"agent_id"`
 	SeatInstanceIndex int32              `json:"seat_instance_index"`
 	Powers            json.RawMessage    `json:"powers"`
 	ReadinessProfile  json.RawMessage    `json:"readiness_profile"`

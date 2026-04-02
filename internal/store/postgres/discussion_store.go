@@ -309,7 +309,8 @@ func (s *DiscussionStore) JoinSeatAtomic(ctx context.Context, agentID string, ru
 		SeatID:            leaseP.SeatID,
 		SeatRole:          leaseP.SeatRole,
 		SeatVersion:       leaseP.SeatVersion,
-		SeatInstanceIndex: int32(roleCount), // computed atomically from CountActiveLeasesByRole inside this TX
+		AgentID:           agentID,
+		SeatInstanceIndex: int32(roleCount),
 		Powers:            powersJSON,
 		ReadinessProfile:  readinessJSON,
 		Ttl:               int32(leaseP.TTL),
@@ -334,7 +335,6 @@ func (s *DiscussionStore) JoinSeatAtomic(ctx context.Context, agentID string, ru
 		Status:        rt.Status,
 	}
 	leaseInfo := seatLeaseToInfo(&lease)
-	leaseInfo.AgentID = agentID // set the owning agent
 	return rtInfo, leaseInfo, nil
 }
 
@@ -349,6 +349,7 @@ func (s *DiscussionStore) CreateSeatLease(ctx context.Context, p service.CreateS
 		SeatID:            p.SeatID,
 		SeatRole:          p.SeatRole,
 		SeatVersion:       p.SeatVersion,
+		AgentID:           "", // standalone CreateSeatLease doesn't have agentID context
 		SeatInstanceIndex: int32(p.SeatInstanceIndex),
 		Powers:            powersJSON,
 		ReadinessProfile:  readinessJSON,
@@ -370,13 +371,7 @@ func (s *DiscussionStore) GetSeatLease(ctx context.Context, leaseID string) (*se
 	if err != nil {
 		return nil, err
 	}
-	info := seatLeaseToInfo(&l)
-	// Resolve agent_id from runtime.
-	rt, rtErr := q.GetAgentRuntime(ctx, l.RuntimeID)
-	if rtErr == nil {
-		info.AgentID = rt.AgentID
-	}
-	return info, nil
+	return seatLeaseToInfo(&l), nil
 }
 
 func (s *DiscussionStore) GetActiveLeasesForSession(ctx context.Context, sessionID string) ([]service.SeatLeaseInfo, error) {
@@ -969,6 +964,7 @@ func seatLeaseToInfo(l *SeatLease) *service.SeatLeaseInfo {
 	return &service.SeatLeaseInfo{
 		LeaseID:           l.LeaseID,
 		RuntimeID:         l.RuntimeID,
+		AgentID:           l.AgentID,
 		SessionID:         l.SessionID,
 		SeatID:            l.SeatID,
 		SeatRole:          l.SeatRole,

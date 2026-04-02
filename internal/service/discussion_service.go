@@ -387,7 +387,7 @@ func (s *DiscussionService) Speak(ctx context.Context, req SpeakReq) (*SpeechInf
 	}
 	phase := session.CurrentPhase
 	if phase != "exploring" && phase != "narrowing" && phase != "confirming" {
-		return nil, &ValidationError{Field: "phase", Message: fmt.Sprintf("speak not allowed in phase %s", phase)}
+		return nil, &ValidationError{Field: "phase", Message: fmt.Sprintf("speak not allowed in phase %s (allowed: exploring, narrowing, confirming)", phase)}
 	}
 
 	return s.store.CreateSpeech(ctx, CreateSpeechParams{
@@ -542,7 +542,7 @@ func (s *DiscussionService) SubmitConfirmation(ctx context.Context, req SubmitCo
 		return nil, err
 	}
 	if session.CurrentPhase != "confirming" {
-		return nil, &ValidationError{Field: "phase", Message: "confirmation only allowed in confirming phase"}
+		return nil, &ValidationError{Field: "phase", Message: fmt.Sprintf("confirmation only allowed in confirming phase (current: %s)", session.CurrentPhase)}
 	}
 
 	// SeatRole/SeatID/SeatInstanceIndex are derived atomically from the lease

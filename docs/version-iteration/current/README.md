@@ -18,13 +18,12 @@ Owner: `Matrix post-v1`
 
 ## 活跃需求
 
-### Discussion Room：讨论车间
+### Discussion Room：讨论车间 — ✅ Closed
 
-- **目录**：`discussion-room/`（3×3 演进矩阵）
-- **当前阶段**：构界列 ✓，铸形列 ✓，行世列进行中（入世/成式/成相 v0.1）
-- **v0.9 变更**（2026-03-31）：Agent 两层模型（AgentLineage / AgentRuntime）+ 双轨占用规则 + SeatLease + Seat 版本治理（major 断代 / minor 兼容 / active_minor）+ seat_id 不可变法则
-- **优先级**：P2（概念先行，铸形层待排期）
-- **详情**：见 `discussion-room/README.md`
+- **目录**：`discussion-room/`
+- **状态**：✅ 后端实现完成，PR #18 merged，生产验证通过（2026-04-02）
+- **产出**：9 文档 3×3 设计 + 后端实现 + 3 场生产讨论会（8 项 Area 架构决策）
+- **后续**：DiscussionContract（D3 决策）+ Discussion Agent Worker
 
 ### Room Compiler：skill → room 声明式编译器
 
@@ -40,8 +39,17 @@ Owner: `Matrix post-v1`
 - **文档**：`AREA.md` v0.1
 - **状态**：Draft — 需求分析
 - **目标**：Room 上层容器，提供跨 Room 编排（Governor）、外部接入（Dock）、产物流转（Flow）
-- **核心隐喻**：港口 = Area，工厂 = Room，码头 = Dock，航线 = Flow，港务局 = Governor
+- **核心隐喻**：港口 = Area，工厂 = Room，码头 = Dock，仓库 = Box，港务局 = Governor
 - **优先级**：P1（解除 Room 孤岛 + 外部知识/工具接入）
+
+### Box：产物仓库（独立存储 + 多下游交付）
+
+- **目录**：`box/`（3×3 演进矩阵）
+- **当前阶段**：构界列·定法 v0.1 进行中
+- **核心**：Room 的运输车终点，独立建模的存储容器，兼容通用格式，支持多下游消费者
+- **隐喻**：工厂（Room）→ 质检（Review）→ 集装箱（Box）→ 多个提货方
+- **变更**：上线后关闭 `/review/deliverable/{id}/download`，交付职能由 Box API 接管
+- **优先级**：P1（解除 Room = 工厂+仓库+交易窗口 的耦合）
 
 ### Module D：评定轨 shadow → enforced（被动）
 

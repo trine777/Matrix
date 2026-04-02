@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS seat_leases (
     seat_id             TEXT        NOT NULL,
     seat_role           TEXT        NOT NULL,
     seat_version        TEXT        NOT NULL,
+    agent_id            TEXT        NOT NULL DEFAULT '',
     seat_instance_index INTEGER     NOT NULL DEFAULT 0,
     powers              JSONB       NOT NULL DEFAULT '[]',
     readiness_profile   JSONB       NOT NULL DEFAULT '{}',
