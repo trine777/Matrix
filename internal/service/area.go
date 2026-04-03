@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 )
 
@@ -665,15 +666,24 @@ func (s *AreaService) GetMCPsForRoom(ctx context.Context, roomDefID string) ([]M
 // OnArtifactProduced implements AreaFlowTrigger — the conveyor belt.
 // Called async after a room's final node completes. Finds matching flows and auto-triggers them.
 func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifactID string) {
+	// Timeout: prevent goroutine leak if DB/service hangs.
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
 	// 1. Find which areas this room belongs to.
 	areaRooms, err := s.store.FindAreasByRoomDef(ctx, roomDefID)
-	if err != nil || len(areaRooms) == 0 {
+	if err != nil {
+		slog.Warn("area flow trigger: find areas failed", "room_def_id", roomDefID, "error", err)
+		return
+	}
+	if len(areaRooms) == 0 {
 		return
 	}
 
 	// 2. Get artifact metadata.
 	artifact, err := s.matrix.GetArtifact(ctx, artifactID)
 	if err != nil {
+		slog.Warn("area flow trigger: get artifact failed", "artifact_id", artifactID, "error", err)
 		return
 	}
 
@@ -681,11 +691,13 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 		// 3. Find enabled flows where source matches.
 		flows, err := s.store.ListEnabledFlowsBySource(ctx, ar.AreaID, ar.RoomKey, artifact.OutputType)
 		if err != nil {
+			slog.Warn("area flow trigger: list flows failed", "area_id", ar.AreaID, "error", err)
 			continue
 		}
 
 		area, err := s.store.GetArea(ctx, ar.AreaID)
 		if err != nil {
+			slog.Warn("area flow trigger: get area failed", "area_id", ar.AreaID, "error", err)
 			continue
 		}
 
