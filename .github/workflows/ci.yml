@@ -48,6 +48,10 @@ jobs:
           psql -f db/migrations/001_initial_schema.up.sql
           psql -f db/migrations/002_release_ledger.up.sql
           psql -f db/migrations/003_discussion_room.up.sql
+          psql -f db/migrations/004_area.up.sql
+          psql -f db/migrations/005_box.up.sql
+          psql -f db/migrations/006_flow_box_target.up.sql
+          psql -f db/migrations/007_area_mcps.up.sql
 
       - name: Build
         run: go build ./...

@@ -5,40 +5,86 @@ Date: `2026-04-02`
 Status: `Draft — 行世层·内核`
 Owner: `Matrix post-v1`
 Layer: `行世层（入世·运行实现层）`
-Related: `../engineering/KERNEL.md（铸形层·成器）`
-Relation: `铸形成器 → 行世为体（实现，不重新设计）`
+Related: `../engineering/KERNEL.md v0.1`
 
 ---
 
-## 0. 本文档的位置
+## 1. Migration 004
 
-> **构界定法，铸形成器，行世为体。**
+```sql
+-- 004_area.up.sql
 
-行世层把铸形层的工程结构翻译成可直接执行的代码规格。开发者拿到这份文档应该能直接写代码。
+-- D2: output_type
+ALTER TABLE artifacts ADD COLUMN IF NOT EXISTS output_type TEXT NOT NULL DEFAULT 'artifact';
 
----
+-- areas
+CREATE TABLE IF NOT EXISTS areas (
+    area_id     TEXT        PRIMARY KEY,
+    area_key    TEXT        NOT NULL UNIQUE,
+    owner_id    TEXT        NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-## 1. Migration
-<!-- 完整 up/down SQL -->
+-- area_rooms
+CREATE TABLE IF NOT EXISTS area_rooms (
+    area_id              TEXT    NOT NULL REFERENCES areas(area_id),
+    room_definition_id   TEXT    NOT NULL REFERENCES room_definitions(room_definition_id),
+    room_key             TEXT    NOT NULL,
+    accept_inbound_flows BOOLEAN NOT NULL DEFAULT false,
+    registered_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (area_id, room_definition_id),
+    UNIQUE (area_id, room_key)
+);
 
-## 2. Go 实现规格
+-- area_flows
+CREATE TABLE IF NOT EXISTS area_flows (
+    flow_id              TEXT    PRIMARY KEY,
+    area_id              TEXT    NOT NULL REFERENCES areas(area_id),
+    source_room_key      TEXT    NOT NULL,
+    source_output_type   TEXT    NOT NULL,
+    source_schema_filter JSONB,
+    target_room_key      TEXT    NOT NULL,
+    target_task_type     TEXT    NOT NULL,
+    enabled              BOOLEAN NOT NULL DEFAULT true,
+    created_at           TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-### 2.1 新增文件清单
-<!-- | 文件 | 职责 | -->
+CREATE INDEX IF NOT EXISTS idx_area_flows_area ON area_flows (area_id);
+CREATE INDEX IF NOT EXISTS idx_area_flows_source ON area_flows (area_id, source_room_key, source_output_type);
+```
 
-### 2.2 Store 接口
-<!-- DiscussionStore / XxxStore interface -->
+## 2. Go 文件清单
 
-### 2.3 HTTP Handler 注册
-<!-- RegisterXxxRoutes -->
+| 文件 | 职责 |
+|------|------|
+| `internal/service/area.go` | AreaService + AreaStore 接口 + DTO |
+| `internal/store/postgres/area_store.go` | AreaStore 实现 |
+| `internal/api/http/area.go` | 5 + 2 端点 handler |
+| `db/migrations/004_area.up.sql` | Migration up |
+| `db/migrations/004_area.down.sql` | Migration down |
+| `db/query/area.sql` | sqlc 查询 |
 
-### 2.4 main.go 接线
-<!-- 构造 + 注册 -->
+## 3. Handler 注册
 
-### 2.5 关键函数
-<!-- 状态翻译、校验函数等 -->
+```go
+func RegisterAreaRoutes(mux *http.ServeMux, svc *service.AreaService) {
+    h := &areaHandler{svc: svc}
+    mux.HandleFunc("POST /api/area/register-room", h.registerRoom)
+    mux.HandleFunc("POST /api/area/deregister-room", h.deregisterRoom)
+    mux.HandleFunc("POST /api/area/define-flow", h.defineFlow)
+    mux.HandleFunc("GET /api/area/list-flows", h.listFlows)
+    mux.HandleFunc("POST /api/area/trigger-flow", h.triggerFlow)
+}
+```
 
-## 3. 实现顺序
-<!-- 按依赖顺序排列，每步可独立测试 -->
+## 4. 实现顺序
 
-## 4. 不在本文档范围
+| 阶段 | 交付 | 依赖 |
+|------|------|------|
+| 1 | Migration 004 + sqlc | 无 |
+| 2 | AreaStore（CRUD） | 阶段 1 |
+| 3 | AreaService（register/deregister/define/list） | 阶段 2 |
+| 4 | AreaService（trigger-flow 含校验链） | 阶段 3 |
+| 5 | HTTP handler + main.go 接线 | 阶段 4 |
+| 6 | 测试 | 阶段 5 |
+| 7 | Review + PR | 阶段 6 |

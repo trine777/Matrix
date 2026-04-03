@@ -626,6 +626,56 @@ type AgentRuntime struct {
 	ReleasedAt    pgtype.Timestamptz `json:"released_at"`
 }
 
+type Area struct {
+	AreaID    string    `json:"area_id"`
+	AreaKey   string    `json:"area_key"`
+	OwnerID   string    `json:"owner_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type AreaFlow struct {
+	FlowID             string      `json:"flow_id"`
+	AreaID             string      `json:"area_id"`
+	SourceRoomKey      string      `json:"source_room_key"`
+	SourceOutputType   string      `json:"source_output_type"`
+	SourceSchemaFilter []byte      `json:"source_schema_filter"`
+	TargetRoomKey      pgtype.Text `json:"target_room_key"`
+	TargetTaskType     pgtype.Text `json:"target_task_type"`
+	Enabled            bool        `json:"enabled"`
+	CreatedAt          time.Time   `json:"created_at"`
+	TargetType         string      `json:"target_type"`
+	TargetBoxID        pgtype.Text `json:"target_box_id"`
+}
+
+type AreaFlowEvent struct {
+	EventID          string    `json:"event_id"`
+	AreaID           string    `json:"area_id"`
+	FlowID           string    `json:"flow_id"`
+	SourceArtifactID string    `json:"source_artifact_id"`
+	TargetTaskID     string    `json:"target_task_id"`
+	EventType        string    `json:"event_type"`
+	Payload          []byte    `json:"payload"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type AreaMcp struct {
+	AreaID    string    `json:"area_id"`
+	McpKey    string    `json:"mcp_key"`
+	McpType   string    `json:"mcp_type"`
+	Endpoint  string    `json:"endpoint"`
+	Config    []byte    `json:"config"`
+	Status    string    `json:"status"`
+	MountedAt time.Time `json:"mounted_at"`
+}
+
+type AreaRoom struct {
+	AreaID             string    `json:"area_id"`
+	RoomDefinitionID   string    `json:"room_definition_id"`
+	RoomKey            string    `json:"room_key"`
+	AcceptInboundFlows bool      `json:"accept_inbound_flows"`
+	RegisteredAt       time.Time `json:"registered_at"`
+}
+
 type Artifact struct {
 	ArtifactID       string          `json:"artifact_id"`
 	InstanceID       string          `json:"instance_id"`
@@ -636,6 +686,7 @@ type Artifact struct {
 	ContentHash      string          `json:"content_hash"`
 	CreatedByAgentID pgtype.Text     `json:"created_by_agent_id"`
 	CreatedAt        time.Time       `json:"created_at"`
+	OutputType       string          `json:"output_type"`
 }
 
 type AuthRegistry struct {
@@ -645,6 +696,40 @@ type AuthRegistry struct {
 	Status           AuthStatus         `json:"status"`
 	GrantedAt        time.Time          `json:"granted_at"`
 	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type Box struct {
+	BoxID         string          `json:"box_id"`
+	BoxKey        string          `json:"box_key"`
+	Version       int32           `json:"version"`
+	OwnerType     string          `json:"owner_type"`
+	OwnerID       string          `json:"owner_id"`
+	StoragePolicy json.RawMessage `json:"storage_policy"`
+	Status        string          `json:"status"`
+	CreatedAt     time.Time       `json:"created_at"`
+}
+
+type BoxConsumer struct {
+	ConsumeID    string      `json:"consume_id"`
+	ItemID       string      `json:"item_id"`
+	ConsumerType string      `json:"consumer_type"`
+	ConsumerID   string      `json:"consumer_id"`
+	ConsumedAt   time.Time   `json:"consumed_at"`
+	Purpose      pgtype.Text `json:"purpose"`
+}
+
+type BoxItem struct {
+	ItemID      string          `json:"item_id"`
+	BoxID       string          `json:"box_id"`
+	SourceType  string          `json:"source_type"`
+	SourceRef   json.RawMessage `json:"source_ref"`
+	Format      string          `json:"format"`
+	Content     []byte          `json:"content"`
+	ContentHash string          `json:"content_hash"`
+	BlobRef     pgtype.Text     `json:"blob_ref"`
+	Metadata    json.RawMessage `json:"metadata"`
+	StoredAt    time.Time       `json:"stored_at"`
+	Status      string          `json:"status"`
 }
 
 type CellSpec struct {
@@ -835,6 +920,7 @@ type RoomDefinition struct {
 	ArchivedAt         pgtype.Timestamptz `json:"archived_at"`
 	SeatVersionMajor   int32              `json:"seat_version_major"`
 	SeatActiveMinor    string             `json:"seat_active_minor"`
+	OwnerID            pgtype.Text        `json:"owner_id"`
 }
 
 type RoomInstance struct {

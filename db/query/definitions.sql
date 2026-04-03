@@ -128,9 +128,9 @@ INSERT INTO room_definitions (
     accepted_task_types, input_schema, workflow_paths,
     capability_bindings, memory_slots, quality_gates, output_schema,
     seat_policy, instance_policy, review_policy,
-    dispatch_rules, xingji_specs, registered_at
+    dispatch_rules, xingji_specs, owner_id, registered_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now()
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, now()
 ) RETURNING *;
 
 -- name: GetRoomDefinition :one

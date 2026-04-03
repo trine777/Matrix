@@ -163,6 +163,7 @@ type WorkflowPathRef struct {
 type RegisterRoomReq struct {
 	RoomDefinitionID   string             `json:"room_definition_id"`
 	RoomKey            string             `json:"room_key"`
+	OwnerID            string             `json:"owner_id,omitempty"`
 	Version            int                `json:"version"`
 	SupersedesID       string             `json:"supersedes_id,omitempty"`
 	AcceptedTaskTypes  []string           `json:"accepted_task_types"`

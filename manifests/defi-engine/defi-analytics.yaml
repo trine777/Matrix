@@ -1,0 +1,86 @@
+compiler_version: "1.0.0"
+
+room:
+  id: room-defi-analytics-v1
+  room_key: defi_analytics
+  owner_id: owner-defi-engine
+  task_types:
+    - market_analysis
+    - performance_report
+  seat_policy:
+    max_seats: 3
+    allow_takeover: false
+    ttl: 600
+    grace_period: 60
+  instance_policy:
+    max_retries: 2
+    max_revision_rounds: 2
+    max_blocked_duration: 1800
+    human_review_required: true
+
+skill_source: /Users/trine/windborneos/NailForge/warehouse/defi_engine
+
+workflows:
+  # Path A: market analysis → DeFi content
+  # data → strategy analysis → content generation
+  - id: wf-market-analysis-v1
+    path_id: market_analysis_path
+    nodes:
+      - id: node-collect-data
+        cell_id: cell-data-collector
+        skill_family: data_collector
+        goal: trunk_organ
+        output_fields: [dataset, metadata, quality]
+      - id: node-strategize
+        cell_id: cell-strategy-engine
+        skill_family: strategy_engine
+        goal: trunk_organ
+        output_fields: [decision_package, signals, backtest_results]
+      - id: node-write-content
+        cell_id: cell-defi-content
+        skill_family: defi_content
+        goal: delivery
+        output_fields: [formatted_output, review_score, content_body]
+        gate_policy: true
+        is_final: true
+
+  # Path B: performance proof → published content
+  # data → financial calculation → proof generation → content formatting
+  - id: wf-performance-report-v1
+    path_id: performance_report_path
+    nodes:
+      - id: node-collect-data
+        cell_id: cell-data-collector
+        skill_family: data_collector
+        goal: trunk_organ
+        output_fields: [dataset, metadata, quality]
+      - id: node-calc-finance
+        cell_id: cell-finance-calc
+        skill_family: finance_calc
+        goal: trunk_organ
+        output_fields: [risk_report, portfolio_summary, metrics, conclusions]
+      - id: node-generate-proof
+        cell_id: cell-proof-publisher
+        skill_family: proof_publisher
+        goal: trunk_organ
+        output_fields: [proof_package, verification_data]
+      - id: node-write-content
+        cell_id: cell-defi-content
+        skill_family: defi_content
+        goal: delivery
+        output_fields: [formatted_output, review_score, content_body]
+        gate_policy: true
+        is_final: true
+
+quality_profiles:
+  - profile: defi_structured_data_v1
+    applies_to: [node-collect-data, node-strategize, node-calc-finance]
+  - profile: defi_delivery_package_v1
+    applies_to: [node-write-content, node-generate-proof]
+
+agents:
+  - agent_id: agent-defi-engine
+    credential_hash: defi-engine-hash
+
+reviewers:
+  - reviewer_id: reviewer-content-editor

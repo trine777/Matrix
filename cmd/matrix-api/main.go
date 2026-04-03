@@ -39,6 +39,8 @@ func main() {
 	var deploySvc *service.DeployService
 	var evolveSvc *service.EvolveService
 	var discussionSvc *service.DiscussionService
+	var areaSvc *service.AreaService
+	var boxSvc *service.BoxService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -82,6 +84,22 @@ func main() {
 		discussionStore := pgstore.NewDiscussionStore(pool, repo)
 		discussionSvc = service.NewDiscussionService(discussionStore)
 
+		areaStore := pgstore.NewAreaStore(pool, repo)
+		localMatrixClient := pgstore.NewLocalMatrixClient(pool, repo)
+		areaSvc = service.NewAreaService(areaStore, localMatrixClient)
+
+		boxStore := pgstore.NewBoxStore(pool, repo)
+		boxSvc = service.NewBoxService(boxStore, localMatrixClient)
+
+		// Wire box into area for box-target flows.
+		areaSvc.SetBoxStorer(boxSvc)
+
+		// Wire area into plugin:
+		// - flow trigger: finish-node → auto-trigger area flows (conveyor belt)
+		// - MCP provider: task contract includes area's mounted MCPs
+		pluginSvc.SetAreaFlowTrigger(areaSvc)
+		pluginSvc.SetAreaMCPProvider(areaSvc)
+
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
 		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
@@ -117,6 +135,14 @@ func main() {
 	handler.RegisterEvolveRoutes(mux, evolveSvc)
 	if discussionSvc != nil {
 		handler.RegisterDiscussionRoutes(mux, discussionSvc)
+	}
+	if areaSvc != nil {
+		handler.RegisterAreaRoutes(mux, areaSvc)
+		handler.RegisterAreaAdminRoutes(mux, areaSvc)
+	}
+	if boxSvc != nil {
+		handler.RegisterBoxRoutes(mux, boxSvc)
+		handler.RegisterBoxAdminRoutes(mux, boxSvc)
 	}
 
 	srv := &http.Server{
