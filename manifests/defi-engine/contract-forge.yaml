@@ -1,0 +1,52 @@
+compiler_version: "1.0.0"
+
+room:
+  id: room-contract-forge-v1
+  room_key: contract_forge
+  owner_id: owner-defi-engine
+  task_types:
+    - contract_development
+    - contract_audit
+  seat_policy:
+    max_seats: 2
+    allow_takeover: false
+    ttl: 900
+    grace_period: 60
+  instance_policy:
+    max_retries: 3
+    max_revision_rounds: 3
+    max_blocked_duration: 3600
+    human_review_required: true
+
+skill_source: /Users/trine/windborneos/NailForge/warehouse/defi_engine
+
+workflows:
+  # Full contract development: strategy → spec → code → test → audit → deploy
+  - id: wf-contract-dev-v1
+    path_id: contract_dev_path
+    nodes:
+      - id: node-strategize
+        cell_id: cell-strategy-engine
+        skill_family: strategy_engine
+        goal: trunk_organ
+        output_fields: [execution_plan, decision_package]
+      - id: node-develop-contract
+        cell_id: cell-contract-dev
+        skill_family: contract_dev
+        goal: trunk_organ
+        output_fields: [contract_source, test_results, audit_report, deploy_script]
+        gate_policy: true
+        is_final: true
+
+quality_profiles:
+  - profile: defi_structured_data_v1
+    applies_to: [node-strategize]
+  - profile: defi_code_generation_v1
+    applies_to: [node-develop-contract]
+
+agents:
+  - agent_id: agent-defi-engine
+    credential_hash: defi-engine-hash
+
+reviewers:
+  - reviewer_id: reviewer-contract-lead

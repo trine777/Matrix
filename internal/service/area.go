@@ -1,0 +1,797 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+)
+
+// --- Area-owned errors (independent of Matrix service.Err*) ---
+
+var (
+	ErrAreaNotFound        = errors.New("not found")
+	ErrAreaConflict         = errors.New("conflict")
+	ErrAreaForbidden        = errors.New("forbidden")
+	ErrAreaTargetRoomClosed = errors.New("target room does not accept inbound flows")
+)
+
+func areaValidationErr(field, msg string) error {
+	return fmt.Errorf("%s: %s", field, msg)
+}
+
+// AreaStore abstracts persistence for Area's own 4 tables only.
+type AreaStore interface {
+	CreateArea(ctx context.Context, p CreateAreaParams) (*AreaInfo, error)
+	GetArea(ctx context.Context, areaID string) (*AreaInfo, error)
+
+	RegisterRoom(ctx context.Context, p RegisterRoomParams) error
+	DeregisterRoom(ctx context.Context, areaID, roomDefID string) (int, error)
+	GetAreaRooms(ctx context.Context, areaID string) ([]AreaRoomInfo, error)
+	GetAreaRoom(ctx context.Context, areaID, roomKey string) (*AreaRoomInfo, error)
+	SetRoomInbound(ctx context.Context, areaID, roomDefID string, accept bool) error
+
+	DefineFlow(ctx context.Context, p DefineFlowParams) (*FlowInfo, error)
+	ListFlows(ctx context.Context, areaID string) ([]FlowInfo, error)
+	GetFlow(ctx context.Context, flowID string) (*FlowInfo, error)
+	FindAreasByRoomDef(ctx context.Context, roomDefID string) ([]AreaRoomInfo, error)
+	ListEnabledFlowsBySource(ctx context.Context, areaID, sourceRoomKey, sourceOutputType string) ([]FlowInfo, error)
+
+	MountMCP(ctx context.Context, p MCPMountParams) (*MCPInfo, error)
+	UnmountMCP(ctx context.Context, areaID, mcpKey string) error
+	ListMCPs(ctx context.Context, areaID string) ([]MCPInfo, error)
+	ListActiveMCPs(ctx context.Context, areaID string) ([]MCPInfo, error)
+
+	WriteFlowEvent(ctx context.Context, p FlowEventParams) (string, error)
+}
+
+// MatrixClient abstracts all Area dependencies on Matrix.
+// Embedded mode: LocalMatrixClient (direct DB). Standalone mode: RemoteMatrixClient (HTTP).
+type MatrixClient interface {
+	GetRoomDefinition(ctx context.Context, roomDefID string) (*RoomDefBrief, error)
+	GetArtifact(ctx context.Context, artifactID string) (*AreaArtifactInfo, error)
+	ResolveArtifactRoomKey(ctx context.Context, artifactID string) (string, error)
+	CreateAndAcceptTask(ctx context.Context, p CreateFlowTaskParams) (string, error)
+	GetRoomAcceptedTaskTypes(ctx context.Context, roomDefID string) ([]string, error)
+}
+
+// --- DTOs ---
+
+type CreateAreaParams struct {
+	AreaKey string
+	OwnerID string
+}
+
+type AreaInfo struct {
+	AreaID    string    `json:"area_id"`
+	AreaKey   string    `json:"area_key"`
+	OwnerID   string    `json:"owner_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type RegisterRoomParams struct {
+	AreaID           string
+	RoomDefinitionID string
+	RoomKey          string
+}
+
+type AreaRoomInfo struct {
+	AreaID             string    `json:"area_id"`
+	RoomDefinitionID   string    `json:"room_definition_id"`
+	RoomKey            string    `json:"room_key"`
+	AcceptInboundFlows bool      `json:"accept_inbound_flows"`
+	RegisteredAt       time.Time `json:"registered_at"`
+}
+
+type DefineFlowParams struct {
+	AreaID             string
+	SourceRoomKey      string
+	SourceOutputType   string
+	SourceSchemaFilter json.RawMessage
+	TargetType         string // "room" (default) or "box"
+	TargetRoomKey      string // required when target_type=room
+	TargetTaskType     string // required when target_type=room
+	TargetBoxID        string // required when target_type=box
+}
+
+type FlowInfo struct {
+	FlowID             string          `json:"flow_id"`
+	AreaID             string          `json:"area_id"`
+	SourceRoomKey      string          `json:"source_room_key"`
+	SourceOutputType   string          `json:"source_output_type"`
+	SourceSchemaFilter json.RawMessage `json:"source_schema_filter"`
+	TargetType         string          `json:"target_type"`
+	TargetRoomKey      string          `json:"target_room_key,omitempty"`
+	TargetTaskType     string          `json:"target_task_type,omitempty"`
+	TargetBoxID        string          `json:"target_box_id,omitempty"`
+	Enabled            bool            `json:"enabled"`
+	CreatedAt          time.Time       `json:"created_at"`
+}
+
+type AreaArtifactInfo struct {
+	ArtifactID string
+	OutputType string
+	Content    json.RawMessage
+}
+
+type CreateFlowTaskParams struct {
+	RoomDefinitionID string
+	TaskType         string
+	RequestedRoomKey string
+	InputPayload     map[string]any
+	FlowID           string // for deterministic idempotency_key
+	SourceArtifactID string // for deterministic idempotency_key
+}
+
+type FlowEventParams struct {
+	AreaID           string
+	FlowID           string
+	SourceArtifactID string
+	TargetTaskID     string
+}
+
+type RoomDefBrief struct {
+	RoomDefinitionID string
+	RoomKey          string
+	OwnerID          string
+}
+
+type ListFlowsResp struct {
+	AreaID string         `json:"area_id"`
+	Flows  []FlowInfo     `json:"flows"`
+	Rooms  []AreaRoomInfo `json:"rooms"`
+}
+
+type MCPMountParams struct {
+	AreaID   string
+	MCPKey   string
+	MCPType  string          // stdio | http | sse
+	Endpoint string
+	Config   json.RawMessage // env, auth, tool filter
+}
+
+type MCPInfo struct {
+	AreaID    string          `json:"area_id"`
+	MCPKey    string          `json:"mcp_key"`
+	MCPType   string          `json:"mcp_type"`
+	Endpoint  string          `json:"endpoint"`
+	Config    json.RawMessage `json:"config,omitempty"`
+	Status    string          `json:"status"`
+	MountedAt time.Time       `json:"mounted_at"`
+}
+
+// MCPBrief is the minimal MCP info injected into task contracts.
+type MCPBrief struct {
+	MCPKey   string          `json:"mcp_key"`
+	MCPType  string          `json:"mcp_type"`
+	Endpoint string          `json:"endpoint"`
+	Config   json.RawMessage `json:"config,omitempty"`
+}
+
+type AreaOverview struct {
+	Area  AreaInfo         `json:"area"`
+	Rooms []AreaRoomInfo   `json:"rooms"`
+	Flows []FlowInfo       `json:"flows"`
+	MCPs  []MCPInfo        `json:"mcps"`
+	Box   *BoxInfo         `json:"box,omitempty"`
+}
+
+type TriggerFlowResp struct {
+	TaskID          string `json:"task_id"`
+	FlowExecutionID string `json:"flow_execution_id"`
+	TargetRoomKey   string `json:"target_room_key"`
+}
+
+type SubmitTaskReq struct {
+	TaskType     string          `json:"task_type"`
+	Input        json.RawMessage `json:"input"`
+	IntentHint   string          `json:"intent_hint,omitempty"`
+}
+
+type SubmitTaskResp struct {
+	TaskID   string `json:"task_id"`
+	RoomKey  string `json:"room_key"`
+	TaskType string `json:"task_type"`
+}
+
+// BoxStorer — optional dependency for box-target flows and area overview.
+type BoxStorer interface {
+	StoreItem(ctx context.Context, callerID, boxID string, req StoreItemReq) (*BoxItemInfo, error)
+	GetBoxByOwner(ctx context.Context, ownerType, ownerID string) (*BoxInfo, error)
+}
+
+// Closed output_type vocabulary.
+var validOutputTypes = map[string]bool{
+	"artifact":   true,
+	"resolution": true,
+}
+
+// AreaService implements Area business logic.
+type AreaService struct {
+	store  AreaStore
+	matrix MatrixClient
+	box    BoxStorer // optional, nil = box flows unsupported
+}
+
+// NewAreaService creates an AreaService with separated dependencies.
+func NewAreaService(store AreaStore, matrix MatrixClient) *AreaService {
+	return &AreaService{store: store, matrix: matrix}
+}
+
+// SetBoxStorer injects optional box dependency (called after construction).
+func (s *AreaService) SetBoxStorer(box BoxStorer) {
+	s.box = box
+}
+
+// --- Admin ---
+
+func (s *AreaService) CreateArea(ctx context.Context, callerID, areaKey string) (*AreaInfo, error) {
+	if callerID == "" {
+		return nil, areaValidationErr("caller_id", "required")
+	}
+	if areaKey == "" {
+		return nil, areaValidationErr("area_key", "required")
+	}
+	return s.store.CreateArea(ctx, CreateAreaParams{
+		AreaKey: areaKey,
+		OwnerID: callerID,
+	})
+}
+
+func (s *AreaService) SetRoomInbound(ctx context.Context, callerID, areaID, roomDefID string, accept bool) error {
+	if callerID == "" {
+		return areaValidationErr("caller_id", "required")
+	}
+
+	// D6: only Room Owner can change accept_inbound_flows.
+	roomDef, err := s.matrix.GetRoomDefinition(ctx, roomDefID)
+	if err != nil {
+		return err
+	}
+	if roomDef.OwnerID == "" {
+		return fmt.Errorf("room_definition %s has no owner_id set", roomDefID)
+	}
+	if roomDef.OwnerID != callerID {
+		return ErrAreaForbidden
+	}
+
+	return s.store.SetRoomInbound(ctx, areaID, roomDefID, accept)
+}
+
+// --- Area endpoints ---
+
+func (s *AreaService) RegisterRoom(ctx context.Context, callerID, areaID, roomDefID string) (*AreaRoomInfo, error) {
+	area, err := s.store.GetArea(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+	if area.OwnerID != callerID {
+		return nil, ErrAreaForbidden
+	}
+
+	roomDef, err := s.matrix.GetRoomDefinition(ctx, roomDefID)
+	if err != nil {
+		return nil, err
+	}
+
+	err = s.store.RegisterRoom(ctx, RegisterRoomParams{
+		AreaID:           areaID,
+		RoomDefinitionID: roomDefID,
+		RoomKey:          roomDef.RoomKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return &AreaRoomInfo{
+		AreaID:           areaID,
+		RoomDefinitionID: roomDefID,
+		RoomKey:          roomDef.RoomKey,
+	}, nil
+}
+
+func (s *AreaService) DeregisterRoom(ctx context.Context, callerID, areaID, roomDefID string) (int, error) {
+	area, err := s.store.GetArea(ctx, areaID)
+	if err != nil {
+		return 0, err
+	}
+	if area.OwnerID != callerID {
+		return 0, ErrAreaForbidden
+	}
+	return s.store.DeregisterRoom(ctx, areaID, roomDefID)
+}
+
+func (s *AreaService) DefineFlow(ctx context.Context, callerID string, p DefineFlowParams) (*FlowInfo, error) {
+	area, err := s.store.GetArea(ctx, p.AreaID)
+	if err != nil {
+		return nil, err
+	}
+	if area.OwnerID != callerID {
+		return nil, ErrAreaForbidden
+	}
+
+	// Validate output_type.
+	if !validOutputTypes[p.SourceOutputType] {
+		return nil, areaValidationErr("source_output_type", fmt.Sprintf("must be one of: artifact, resolution; got %q", p.SourceOutputType))
+	}
+
+	// Validate source_room_key exists in area.
+	if _, err := s.store.GetAreaRoom(ctx, p.AreaID, p.SourceRoomKey); err != nil {
+		if errors.Is(err, ErrAreaNotFound) {
+			return nil, areaValidationErr("source_room_key", fmt.Sprintf("%q not registered in area", p.SourceRoomKey))
+		}
+		return nil, err
+	}
+
+	// Default target_type.
+	if p.TargetType == "" {
+		p.TargetType = "room"
+	}
+
+	switch p.TargetType {
+	case "room":
+		// Validate target_room_key exists in area.
+		if p.TargetRoomKey == "" {
+			return nil, areaValidationErr("target_room_key", "required when target_type=room")
+		}
+		if _, err := s.store.GetAreaRoom(ctx, p.AreaID, p.TargetRoomKey); err != nil {
+			if errors.Is(err, ErrAreaNotFound) {
+				return nil, areaValidationErr("target_room_key", fmt.Sprintf("%q not registered in area", p.TargetRoomKey))
+			}
+			return nil, err
+		}
+	case "box":
+		if p.TargetBoxID == "" {
+			return nil, areaValidationErr("target_box_id", "required when target_type=box")
+		}
+		if s.box == nil {
+			return nil, areaValidationErr("target_type", "box flows not supported (no box service)")
+		}
+	default:
+		return nil, areaValidationErr("target_type", fmt.Sprintf("must be room or box, got %q", p.TargetType))
+	}
+
+	return s.store.DefineFlow(ctx, p)
+}
+
+// --- MCP ---
+
+func (s *AreaService) MountMCP(ctx context.Context, callerID string, p MCPMountParams) (*MCPInfo, error) {
+	area, err := s.store.GetArea(ctx, p.AreaID)
+	if err != nil {
+		return nil, err
+	}
+	if area.OwnerID != callerID {
+		return nil, ErrAreaForbidden
+	}
+	if p.MCPKey == "" {
+		return nil, areaValidationErr("mcp_key", "required")
+	}
+	validTypes := map[string]bool{"stdio": true, "http": true, "sse": true}
+	if !validTypes[p.MCPType] {
+		return nil, areaValidationErr("mcp_type", "must be stdio, http, or sse")
+	}
+	if p.Endpoint == "" {
+		return nil, areaValidationErr("endpoint", "required")
+	}
+	return s.store.MountMCP(ctx, p)
+}
+
+func (s *AreaService) UnmountMCP(ctx context.Context, callerID, areaID, mcpKey string) error {
+	area, err := s.store.GetArea(ctx, areaID)
+	if err != nil {
+		return err
+	}
+	if area.OwnerID != callerID {
+		return ErrAreaForbidden
+	}
+	return s.store.UnmountMCP(ctx, areaID, mcpKey)
+}
+
+// GetAreaMCPBriefs returns active MCPs in contract-ready format.
+func (s *AreaService) GetAreaMCPBriefs(ctx context.Context, areaID string) ([]MCPBrief, error) {
+	mcps, err := s.store.ListActiveMCPs(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MCPBrief, len(mcps))
+	for i, m := range mcps {
+		out[i] = MCPBrief{
+			MCPKey:   m.MCPKey,
+			MCPType:  m.MCPType,
+			Endpoint: m.Endpoint,
+			Config:   m.Config,
+		}
+	}
+	return out, nil
+}
+
+// SubmitTask is the user-facing entry point: submit intent to area, area routes to the right room.
+func (s *AreaService) SubmitTask(ctx context.Context, callerID, areaID string, req SubmitTaskReq) (*SubmitTaskResp, error) {
+	if callerID == "" {
+		return nil, areaValidationErr("caller_id", "required")
+	}
+	if req.TaskType == "" {
+		return nil, areaValidationErr("task_type", "required")
+	}
+	if len(req.Input) == 0 {
+		return nil, areaValidationErr("input", "required")
+	}
+
+	// 1. Area exists.
+	_, err := s.store.GetArea(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+
+	// 2. Find matching room: iterate area rooms, check which accepts this task_type.
+	rooms, err := s.store.GetAreaRooms(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+
+	var matchedRoom *AreaRoomInfo
+	for i := range rooms {
+		taskTypes, err := s.matrix.GetRoomAcceptedTaskTypes(ctx, rooms[i].RoomDefinitionID)
+		if err != nil {
+			continue
+		}
+		for _, tt := range taskTypes {
+			if tt == req.TaskType {
+				matchedRoom = &rooms[i]
+				break
+			}
+		}
+		if matchedRoom != nil {
+			break
+		}
+	}
+	if matchedRoom == nil {
+		return nil, areaValidationErr("task_type", fmt.Sprintf("no room in area accepts task_type %q", req.TaskType))
+	}
+
+	// 3. Create + accept task (idempotency key derived from FlowID + SourceArtifactID inside CreateAndAcceptTask).
+	taskID, err := s.matrix.CreateAndAcceptTask(ctx, CreateFlowTaskParams{
+		RoomDefinitionID: matchedRoom.RoomDefinitionID,
+		TaskType:         req.TaskType,
+		RequestedRoomKey: matchedRoom.RoomKey,
+		InputPayload: map[string]any{
+			"input":       json.RawMessage(req.Input),
+			"intent_hint": req.IntentHint,
+			"area_id":     areaID,
+			"submitted_by": callerID,
+		},
+		FlowID:           "submit-" + areaID,
+		SourceArtifactID: callerID + ":" + req.TaskType,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create task: %w", err)
+	}
+
+	return &SubmitTaskResp{
+		TaskID:   taskID,
+		RoomKey:  matchedRoom.RoomKey,
+		TaskType: req.TaskType,
+	}, nil
+}
+
+func (s *AreaService) GetAreaOverview(ctx context.Context, areaID string) (*AreaOverview, error) {
+	area, err := s.store.GetArea(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+	rooms, err := s.store.GetAreaRooms(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+	flows, err := s.store.ListFlows(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+
+	mcps, err := s.store.ListMCPs(ctx, areaID)
+	if err != nil {
+		mcps = nil
+	}
+
+	overview := &AreaOverview{
+		Area:  *area,
+		Rooms: rooms,
+		Flows: flows,
+		MCPs:  mcps,
+	}
+
+	// Look up area's box (best-effort).
+	if s.box != nil {
+		box, err := s.box.GetBoxByOwner(ctx, "area", areaID)
+		if err == nil {
+			overview.Box = box
+		}
+	}
+
+	return overview, nil
+}
+
+func (s *AreaService) ListFlows(ctx context.Context, areaID string) (*ListFlowsResp, error) {
+	flows, err := s.store.ListFlows(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+	rooms, err := s.store.GetAreaRooms(ctx, areaID)
+	if err != nil {
+		return nil, err
+	}
+	return &ListFlowsResp{
+		AreaID: areaID,
+		Flows:  flows,
+		Rooms:  rooms,
+	}, nil
+}
+
+// --- trigger-flow ---
+
+func (s *AreaService) TriggerFlow(ctx context.Context, callerID, flowID, sourceArtifactID string) (*TriggerFlowResp, error) {
+	// 1. Get flow + enabled check.
+	flow, err := s.store.GetFlow(ctx, flowID)
+	if err != nil {
+		return nil, err
+	}
+	if !flow.Enabled {
+		return nil, areaValidationErr("flow_id", "flow is disabled")
+	}
+
+	// 1.5. Verify caller owns the Area (D6).
+	area, err := s.store.GetArea(ctx, flow.AreaID)
+	if err != nil {
+		return nil, err
+	}
+	if area.OwnerID != callerID {
+		return nil, ErrAreaForbidden
+	}
+
+	// 2. Get artifact.
+	artifact, err := s.matrix.GetArtifact(ctx, sourceArtifactID)
+	if err != nil {
+		return nil, err
+	}
+
+	// 3. Room provenance: artifact → room_key must match source_room_key.
+	roomKey, err := s.matrix.ResolveArtifactRoomKey(ctx, sourceArtifactID)
+	if err != nil {
+		return nil, err
+	}
+	if roomKey != flow.SourceRoomKey {
+		return nil, areaValidationErr("source_artifact_id", fmt.Sprintf("artifact comes from room %q, flow expects %q", roomKey, flow.SourceRoomKey))
+	}
+
+	// 4. output_type match.
+	if artifact.OutputType != flow.SourceOutputType {
+		return nil, areaValidationErr("source_artifact_id", fmt.Sprintf("artifact output_type %q != flow source_output_type %q", artifact.OutputType, flow.SourceOutputType))
+	}
+
+	// 5. schema_filter (if any) — JSONB @> containment.
+	if len(flow.SourceSchemaFilter) > 0 && string(flow.SourceSchemaFilter) != "null" {
+		if !jsonbContains(artifact.Content, flow.SourceSchemaFilter) {
+			return nil, areaValidationErr("source_artifact_id", "artifact content does not match schema_filter")
+		}
+	}
+
+	// 6+7: Execute based on target type.
+	targetType := flow.TargetType
+	if targetType == "" {
+		targetType = "room"
+	}
+
+	var targetID string // task_id or item_id
+	var targetKey string
+
+	switch targetType {
+	case "room":
+		// 6a. Target room must accept inbound flows.
+		targetRoom, err := s.store.GetAreaRoom(ctx, flow.AreaID, flow.TargetRoomKey)
+		if err != nil {
+			return nil, err
+		}
+		if !targetRoom.AcceptInboundFlows {
+			return nil, ErrAreaTargetRoomClosed
+		}
+
+		// 7a. Create task (auto-accept) with deterministic idempotency key.
+		taskID, err := s.matrix.CreateAndAcceptTask(ctx, CreateFlowTaskParams{
+			RoomDefinitionID: targetRoom.RoomDefinitionID,
+			TaskType:         flow.TargetTaskType,
+			RequestedRoomKey: flow.TargetRoomKey,
+			InputPayload: map[string]any{
+				"source_artifact_id": sourceArtifactID,
+				"source_output_type": flow.SourceOutputType,
+				"flow_id":            flowID,
+				"area_id":            flow.AreaID,
+			},
+			FlowID:           flowID,
+			SourceArtifactID: sourceArtifactID,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("create flow task: %w", err)
+		}
+		targetID = taskID
+		targetKey = flow.TargetRoomKey
+
+	case "box":
+		// 6b. Store artifact in box.
+		if s.box == nil {
+			return nil, areaValidationErr("target_type", "box flows not supported")
+		}
+		item, err := s.box.StoreItem(ctx, area.OwnerID, flow.TargetBoxID, StoreItemReq{
+			ArtifactID: sourceArtifactID,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("store to box: %w", err)
+		}
+		targetID = item.ItemID
+		targetKey = "box:" + flow.TargetBoxID
+	}
+
+	// 8. Write event log.
+	eventID, err := s.store.WriteFlowEvent(ctx, FlowEventParams{
+		AreaID:           flow.AreaID,
+		FlowID:           flowID,
+		SourceArtifactID: sourceArtifactID,
+		TargetTaskID:     targetID,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("write flow event: %w", err)
+	}
+
+	return &TriggerFlowResp{
+		TaskID:          targetID,
+		FlowExecutionID: eventID,
+		TargetRoomKey:   targetKey,
+	}, nil
+}
+
+// GetMCPsForRoom implements AreaMCPProvider — resolves room → area → active MCPs.
+func (s *AreaService) GetMCPsForRoom(ctx context.Context, roomDefID string) ([]MCPBrief, error) {
+	areaRooms, err := s.store.FindAreasByRoomDef(ctx, roomDefID)
+	if err != nil || len(areaRooms) == 0 {
+		return nil, nil
+	}
+	// Use first area (a room could be in multiple areas, take the first).
+	return s.GetAreaMCPBriefs(ctx, areaRooms[0].AreaID)
+}
+
+// OnArtifactProduced implements AreaFlowTrigger — the conveyor belt.
+// Called async after a room's final node completes. Finds matching flows and auto-triggers them.
+func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifactID string) {
+	// 1. Find which areas this room belongs to.
+	areaRooms, err := s.store.FindAreasByRoomDef(ctx, roomDefID)
+	if err != nil || len(areaRooms) == 0 {
+		return
+	}
+
+	// 2. Get artifact metadata.
+	artifact, err := s.matrix.GetArtifact(ctx, artifactID)
+	if err != nil {
+		return
+	}
+
+	for _, ar := range areaRooms {
+		// 3. Find enabled flows where source matches.
+		flows, err := s.store.ListEnabledFlowsBySource(ctx, ar.AreaID, ar.RoomKey, artifact.OutputType)
+		if err != nil {
+			continue
+		}
+
+		area, err := s.store.GetArea(ctx, ar.AreaID)
+		if err != nil {
+			continue
+		}
+
+		for _, flow := range flows {
+			// 4. Schema filter check.
+			if len(flow.SourceSchemaFilter) > 0 && string(flow.SourceSchemaFilter) != "null" {
+				if !jsonbContains(artifact.Content, flow.SourceSchemaFilter) {
+					continue
+				}
+			}
+
+			// 5. Execute based on target type.
+			switch flow.TargetType {
+			case "room":
+				targetRoom, err := s.store.GetAreaRoom(ctx, flow.AreaID, flow.TargetRoomKey)
+				if err != nil || !targetRoom.AcceptInboundFlows {
+					continue
+				}
+				taskID, err := s.matrix.CreateAndAcceptTask(ctx, CreateFlowTaskParams{
+					RoomDefinitionID: targetRoom.RoomDefinitionID,
+					TaskType:         flow.TargetTaskType,
+					RequestedRoomKey: flow.TargetRoomKey,
+					InputPayload: map[string]any{
+						"source_artifact_id": artifactID,
+						"source_output_type": artifact.OutputType,
+						"flow_id":            flow.FlowID,
+						"area_id":            flow.AreaID,
+					},
+					FlowID:           flow.FlowID,
+					SourceArtifactID: artifactID,
+				})
+				if err != nil {
+					continue
+				}
+				_, _ = s.store.WriteFlowEvent(ctx, FlowEventParams{
+					AreaID: flow.AreaID, FlowID: flow.FlowID,
+					SourceArtifactID: artifactID, TargetTaskID: taskID,
+				})
+
+			case "box":
+				if s.box == nil {
+					continue
+				}
+				item, err := s.box.StoreItem(ctx, area.OwnerID, flow.TargetBoxID, StoreItemReq{
+					ArtifactID: artifactID,
+				})
+				if err != nil {
+					continue
+				}
+				_, _ = s.store.WriteFlowEvent(ctx, FlowEventParams{
+					AreaID: flow.AreaID, FlowID: flow.FlowID,
+					SourceArtifactID: artifactID, TargetTaskID: item.ItemID,
+				})
+			}
+		}
+	}
+}
+
+// DeterministicIdemKey generates a deterministic idempotency key from flow_id + artifact_id.
+func DeterministicIdemKey(flowID, artifactID string) string {
+	h := sha256.Sum256([]byte(flowID + ":" + artifactID))
+	return "flow-" + hex.EncodeToString(h[:12])
+}
+
+// jsonbContains checks if `content` contains all key-value pairs from `filter`.
+func jsonbContains(content, filter json.RawMessage) bool {
+	var c, f interface{}
+	if json.Unmarshal(content, &c) != nil || json.Unmarshal(filter, &f) != nil {
+		return false
+	}
+	return containsRecursive(c, f)
+}
+
+func containsRecursive(content, filter interface{}) bool {
+	switch fv := filter.(type) {
+	case map[string]interface{}:
+		cv, ok := content.(map[string]interface{})
+		if !ok {
+			return false
+		}
+		for k, v := range fv {
+			cv2, exists := cv[k]
+			if !exists || !containsRecursive(cv2, v) {
+				return false
+			}
+		}
+		return true
+	case []interface{}:
+		ca, ok := content.([]interface{})
+		if !ok {
+			return false
+		}
+		for _, fItem := range fv {
+			found := false
+			for _, cItem := range ca {
+				if containsRecursive(cItem, fItem) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+		}
+		return true
+	default:
+		return content == filter
+	}
+}

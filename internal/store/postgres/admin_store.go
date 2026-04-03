@@ -188,6 +188,7 @@ func (s *AdminStore) RegisterRoom(ctx context.Context, req service.RegisterRoomR
 		ReviewPolicy:       nullableJSON(req.ReviewPolicy),
 		DispatchRules:      req.DispatchRules,
 		XingjiSpecs:        req.XingjiSpecs,
+		OwnerID:            optText(req.OwnerID),
 	}
 
 	authParams := make([]CreateAuthEntryParams, len(auth))

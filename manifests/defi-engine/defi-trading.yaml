@@ -1,0 +1,105 @@
+compiler_version: "1.0.0"
+
+room:
+  id: room-defi-trading-v1
+  room_key: defi_trading
+  owner_id: owner-defi-engine
+  task_types:
+    - opportunity_trade
+    - direct_trade
+  seat_policy:
+    max_seats: 3
+    allow_takeover: false
+    ttl: 600
+    grace_period: 60
+  instance_policy:
+    max_retries: 2
+    max_revision_rounds: 1
+    max_blocked_duration: 1800
+    human_review_required: false
+
+skill_source: /Users/trine/windborneos/NailForge/warehouse/defi_engine
+
+workflows:
+  # Path A: opportunity-driven trading
+  # data → scan opportunities → strategize → build DeFi calls → execute → publish proof
+  - id: wf-opportunity-trade-v1
+    path_id: opportunity_trade_path
+    nodes:
+      - id: node-collect-data
+        cell_id: cell-data-collector
+        skill_family: data_collector
+        goal: trunk_organ
+        output_fields: [dataset, metadata, quality]
+      - id: node-scan-opportunity
+        cell_id: cell-opportunity-scanner
+        skill_family: opportunity_scanner
+        goal: trunk_organ
+        output_fields: [opportunity_list, rankings, profitability_analysis]
+      - id: node-strategize
+        cell_id: cell-strategy-engine
+        skill_family: strategy_engine
+        goal: trunk_organ
+        output_fields: [decision_package, execution_plan]
+      - id: node-build-calls
+        cell_id: cell-defi-primitive
+        skill_family: defi_primitive
+        goal: trunk_organ
+        output_fields: [encoded_calls, simulation_result]
+      - id: node-execute-chain
+        cell_id: cell-chain-rw
+        skill_family: chain_rw
+        goal: trunk_organ
+        output_fields: [receipt, decoded_events, tx_hash]
+      - id: node-publish-proof
+        cell_id: cell-proof-publisher
+        skill_family: proof_publisher
+        goal: delivery
+        output_fields: [proof_package, verification_data, published_content]
+        is_final: true
+
+  # Path B: direct data-driven trading (skip opportunity scanning)
+  # data → financial analysis → strategize → build calls → execute
+  - id: wf-direct-trade-v1
+    path_id: direct_trade_path
+    nodes:
+      - id: node-collect-data
+        cell_id: cell-data-collector
+        skill_family: data_collector
+        goal: trunk_organ
+        output_fields: [dataset, metadata, quality]
+      - id: node-calc-finance
+        cell_id: cell-finance-calc
+        skill_family: finance_calc
+        goal: trunk_organ
+        output_fields: [risk_report, portfolio_summary, metrics]
+      - id: node-strategize
+        cell_id: cell-strategy-engine
+        skill_family: strategy_engine
+        goal: trunk_organ
+        output_fields: [decision_package, execution_plan]
+      - id: node-build-calls
+        cell_id: cell-defi-primitive
+        skill_family: defi_primitive
+        goal: trunk_organ
+        output_fields: [encoded_calls, simulation_result]
+      - id: node-execute-chain
+        cell_id: cell-chain-rw
+        skill_family: chain_rw
+        goal: delivery
+        output_fields: [receipt, decoded_events, tx_hash]
+        is_final: true
+
+quality_profiles:
+  - profile: defi_structured_data_v1
+    applies_to: [node-collect-data, node-scan-opportunity, node-strategize, node-calc-finance]
+  - profile: defi_code_generation_v1
+    applies_to: [node-build-calls, node-execute-chain]
+  - profile: defi_delivery_package_v1
+    applies_to: [node-publish-proof]
+
+agents:
+  - agent_id: agent-defi-engine
+    credential_hash: defi-engine-hash
+
+reviewers: []

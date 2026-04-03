@@ -191,10 +191,10 @@ INSERT INTO room_definitions (
     accepted_task_types, input_schema, workflow_paths,
     capability_bindings, memory_slots, quality_gates, output_schema,
     seat_policy, instance_policy, review_policy,
-    dispatch_rules, xingji_specs, registered_at
+    dispatch_rules, xingji_specs, owner_id, registered_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, now()
-) RETURNING room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, now()
+) RETURNING room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor, owner_id
 `
 
 type CreateRoomDefinitionParams struct {
@@ -215,6 +215,7 @@ type CreateRoomDefinitionParams struct {
 	ReviewPolicy       []byte          `json:"review_policy"`
 	DispatchRules      json.RawMessage `json:"dispatch_rules"`
 	XingjiSpecs        json.RawMessage `json:"xingji_specs"`
+	OwnerID            pgtype.Text     `json:"owner_id"`
 }
 
 // === RoomDefinition ===
@@ -237,6 +238,7 @@ func (q *Queries) CreateRoomDefinition(ctx context.Context, arg CreateRoomDefini
 		arg.ReviewPolicy,
 		arg.DispatchRules,
 		arg.XingjiSpecs,
+		arg.OwnerID,
 	)
 	var i RoomDefinition
 	err := row.Scan(
@@ -261,6 +263,7 @@ func (q *Queries) CreateRoomDefinition(ctx context.Context, arg CreateRoomDefini
 		&i.ArchivedAt,
 		&i.SeatVersionMajor,
 		&i.SeatActiveMinor,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -437,7 +440,7 @@ func (q *Queries) GetPetal(ctx context.Context, petalID string) (Petal, error) {
 }
 
 const getRoomDefinition = `-- name: GetRoomDefinition :one
-SELECT room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor FROM room_definitions WHERE room_definition_id = $1
+SELECT room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor, owner_id FROM room_definitions WHERE room_definition_id = $1
 `
 
 func (q *Queries) GetRoomDefinition(ctx context.Context, roomDefinitionID string) (RoomDefinition, error) {
@@ -465,6 +468,7 @@ func (q *Queries) GetRoomDefinition(ctx context.Context, roomDefinitionID string
 		&i.ArchivedAt,
 		&i.SeatVersionMajor,
 		&i.SeatActiveMinor,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -551,7 +555,7 @@ func (q *Queries) GetStableNodeByKey(ctx context.Context, nodeKey string) (NodeT
 }
 
 const getStableRoomByKey = `-- name: GetStableRoomByKey :one
-SELECT room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor FROM room_definitions
+SELECT room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor, owner_id FROM room_definitions
 WHERE room_key = $1 AND status = 'stable'
 ORDER BY version DESC
 LIMIT 1
@@ -582,6 +586,7 @@ func (q *Queries) GetStableRoomByKey(ctx context.Context, roomKey string) (RoomD
 		&i.ArchivedAt,
 		&i.SeatVersionMajor,
 		&i.SeatActiveMinor,
+		&i.OwnerID,
 	)
 	return i, err
 }
@@ -706,7 +711,7 @@ func (q *Queries) ListRoomDefinitions(ctx context.Context, arg ListRoomDefinitio
 }
 
 const listRoomDefinitionsByKey = `-- name: ListRoomDefinitionsByKey :many
-SELECT room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor FROM room_definitions
+SELECT room_definition_id, room_key, version, status, supersedes_id, accepted_task_types, input_schema, workflow_paths, capability_bindings, memory_slots, quality_gates, output_schema, seat_policy, instance_policy, review_policy, dispatch_rules, xingji_specs, registered_at, archived_at, seat_version_major, seat_active_minor, owner_id FROM room_definitions
 WHERE room_key = $1
 ORDER BY version DESC
 `
@@ -742,6 +747,7 @@ func (q *Queries) ListRoomDefinitionsByKey(ctx context.Context, roomKey string) 
 			&i.ArchivedAt,
 			&i.SeatVersionMajor,
 			&i.SeatActiveMinor,
+			&i.OwnerID,
 		); err != nil {
 			return nil, err
 		}

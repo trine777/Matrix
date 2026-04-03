@@ -451,6 +451,7 @@ type TaskContract struct {
 	Constraints          TaskContractConstr  `json:"constraints"`
 	Runtime              TaskContractRuntime `json:"runtime"`
 	PreviousQualityGate  *QualityGateResult  `json:"previous_quality_gate,omitempty"`
+	MCPs                 []MCPBrief          `json:"mcps,omitempty"`
 }
 
 type TaskContractNode struct {
@@ -510,10 +511,33 @@ type TaskContractRuntime struct {
 
 // --- PluginService ---
 
+// AreaFlowTrigger is called by PluginService after a final node completes.
+// Area checks if any flows match and auto-triggers them (conveyor belt pattern).
+type AreaFlowTrigger interface {
+	OnArtifactProduced(ctx context.Context, roomDefID, artifactID string)
+}
+
+// AreaMCPProvider resolves MCP tools available to a room via its area.
+type AreaMCPProvider interface {
+	GetMCPsForRoom(ctx context.Context, roomDefID string) ([]MCPBrief, error)
+}
+
 type PluginService struct {
-	store           PluginStore
-	defaultSeatTTL  int
+	store            PluginStore
+	defaultSeatTTL   int
 	defaultSeatGrace int
+	areaFlowTrigger  AreaFlowTrigger  // optional
+	areaMCPProvider  AreaMCPProvider   // optional
+}
+
+// SetAreaFlowTrigger injects the area auto-trigger (called after construction to avoid circular deps).
+func (s *PluginService) SetAreaFlowTrigger(t AreaFlowTrigger) {
+	s.areaFlowTrigger = t
+}
+
+// SetAreaMCPProvider injects the MCP resolver for task contracts.
+func (s *PluginService) SetAreaMCPProvider(p AreaMCPProvider) {
+	s.areaMCPProvider = p
 }
 
 func NewPluginService(store PluginStore) *PluginService {
@@ -1931,6 +1955,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			RoomDefinitionID: inst.RoomDefinitionID,
 		}
 
+		// Auto-trigger area flows (conveyor belt): fire-and-forget, don't block the response.
+		if !humanReview && artifact != nil && s.areaFlowTrigger != nil {
+			go s.areaFlowTrigger.OnArtifactProduced(context.Background(), inst.RoomDefinitionID, artifact.ArtifactID)
+		}
+
 	} else if !gatePassed && inst.RetryCount < maxRetries {
 		// BRANCH 4c: gate_failed + retry available.
 		// R4 (running→retrying), then context_fetch determines sub-branch.
@@ -2377,7 +2406,7 @@ func (s *PluginService) buildContract(
 		}
 	}
 
-	return &TaskContract{
+	contract := &TaskContract{
 		TaskID:           taskID,
 		InstanceID:       instanceID,
 		RoomDefinitionID: roomDefID,
@@ -2413,5 +2442,14 @@ func (s *PluginService) buildContract(
 			WorkflowPath:     workflowPath,
 		},
 		PreviousQualityGate: prevGate,
-	}, nil
+	}
+
+	// Inject area MCPs into contract (best-effort).
+	if s.areaMCPProvider != nil {
+		if mcpList, mcpErr := s.areaMCPProvider.GetMCPsForRoom(ctx, roomDefID); mcpErr == nil && len(mcpList) > 0 {
+			contract.MCPs = mcpList
+		}
+	}
+
+	return contract, nil
 }
