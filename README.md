@@ -6,82 +6,96 @@ AI Agent 执行治理运行时（Execution Governance Runtime）
 
 ## What it does
 
-Matrix 治理 AI Agent 的任务执行：Task 进入 Room，选择 Workflow 路径，绑定 Cell 能力，逐节点执行，提交 Artifact，经过 Review 后交付成品。
+Matrix 治理 AI Agent 的任务执行。Area 是工厂车间，Room 是机器，Flow 是传送带，Box 是仓库，MCP 是共享工具层。
 
 ```
-Task → Room → Workflow → Node → Cell → Skill
-                                  ↓
-                            TaskContract → Agent 执行 → submit-artifact → finish-node
-                                                                              ↓
-                                                              pending_review → approved → closed
-                                                                                            ↓
-                                                                        GET /deliverable → download
+                        Area (工厂车间)
+    ┌───────────────────────────────────────────────┐
+    │  🔌 MCPs: evm_rpc · subgraph · price_feed    │
+    │           ↓ 注入 task contract                │
+    │                                               │
+    │  Room A ──flow──→ Room B ──flow──→ Room C     │
+    │    ↓                ↓                ↓        │
+    │    └───── flow ─────┴──── flow ──→ 📦 Box     │
+    └───────────────────────────────────────────────┘
+
+Room 内部:
+    Task → Workflow → Node → Cell → Skill
+                              ↓
+                        TaskContract → Agent 执行
+                              ↓
+                    submit-artifact → finish-node
+                              ↓ (auto)
+                    Area Flow 自动触发 → 下一个 Room 或 Box
 ```
 
 ## Quick Start
 
 ```bash
-# Docker Compose (API + PostgreSQL, schema auto-applied)
-make docker-up
+# Build
+go build -o matrix-api ./cmd/matrix-api/
+go build -o compile-room ./cmd/compile-room/
 
-# Verify
-curl http://localhost:8000/health
-# {"status":"ok"}
+# Run
+export DATABASE_URL="postgres://user:pass@localhost:5432/matrix?sslmode=disable"
+./matrix-api
 
-# Tear down
-make docker-down
+# Compile + register a room from NailForge families
+./compile-room -manifest manifests/defi-engine/defi-trading.yaml -register http://localhost:8000
+
+# Register full area (rooms + area + box + flows + MCPs)
+bash scripts/register_defi_engine.sh http://localhost:8000 owner-id
 ```
 
 ## Production
 
 Live on Fly.io: `matrix-os.fly.dev`
 
+## API
+
+| Layer | Base Path | Endpoints |
+|-------|-----------|-----------|
+| Admin | `/api/admin/` | register-skill/cell/node/workflow/room, create-task, accept-task, create-area, create-box, set-room-inbound |
+| Area | `/api/area/` | `GET /{area_id}` overview, register-room, define-flow, trigger-flow, mount-mcp, unmount-mcp |
+| Box | `/api/box/` | `POST /{box_id}/store`, `GET /{box_id}/items`, `GET /{box_id}/items/{item_id}` |
+| Plugin | `/api/plugin/` | enter-room, contract, submit-artifact, finish-node, heartbeat, resume-instance |
+| Review | `/api/review/` | status, deliverable, submit, close, abandon |
+| Deploy | `/api/deploy/` | room (validate → publish → smoke → promote) |
+| Evolve | `/api/admin/` | room-add-node, room-remove-node, room-evolve |
+
+## Room Compiler
+
+从 NailForge 家族 YAML 编译出 Matrix room 定义：
+
 ```bash
-# Health check
-curl https://matrix-os.fly.dev/health
+# 验证
+./compile-room -manifest manifests/defi-engine/defi-trading.yaml -validate-only
 
-# Get deliverable for a completed task
-curl https://matrix-os.fly.dev/api/review/deliverable/{task_id}
-
-# Download article as markdown
-curl https://matrix-os.fly.dev/api/review/deliverable/{task_id}/download
+# 编译 + 注册
+./compile-room -manifest manifests/defi-engine/defi-trading.yaml \
+  -out build/defi_engine/defi-trading \
+  -register http://localhost:8000
 ```
 
-## Local Development
+Manifest → Parse → Validate (20 rules) → Resolve (families → skills) → Emit (YAML assets) → Register (HTTP)
 
-```bash
-# Prerequisites: Go 1.25+, PostgreSQL 16+
+支持：
+- `quality_profiles` — 从 `_quality_profiles/` 加载 3 层质量门 (hard_rules → soft_rules → llm_review)
+- `owner_id` — room 所有权，用于 Area inbound 权限
+- 多 workflow path — 一个 room 多条执行路径
 
-# Build
-make build          # → bin/matrix-api
+## Area Model (Satisfactory Pattern)
 
-# Run with database
-export DATABASE_URL="postgres://user:pass@localhost:5432/matrix?sslmode=disable"
-make migrate        # apply schema
-make run
+```
+Area = Room[] + Flow[] + Box + MCP[]
 
-# Test
-make test           # go test ./...
-make lint           # go vet ./...
-
-# Deploy SEO Room bundle
-curl -X POST http://localhost:8000/api/deploy/room \
-  -H "Authorization: Bearer $MATRIX_DEPLOY_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"bundle_dir":"build/seo_engine","target_env":"dev","release_id":"deploy-001"}'
+Room  = 机器（接收 task，按 workflow 执行，产出 artifact）
+Flow  = 传送带（artifact 产出后自动触发：room→room 或 room→box）
+Box   = 仓库（存储交付物，支持多下游消费者）
+MCP   = 共享工具层（挂载到 area，注入 task contract，agent 可调用）
 ```
 
-## API (28 endpoints)
-
-| Layer | Base Path | Auth | Endpoints |
-|-------|-----------|------|-----------|
-| Pixel | `/api/pixel/` | None | health |
-| Admin | `/api/admin/` | Internal | register-skill/cell/node/workflow/room, create-task, accept-task |
-| Plugin | `/api/plugin/` | Agent credentials | request-plugin, enter-room, contract, submit-artifact, finish-node, heartbeat, resume-instance, force-release-seat |
-| Review (read) | `/api/review/` | None | status, **deliverable**, **download** |
-| Review (write) | `/api/review/` | Reviewer ACL | submit, close, abandon |
-| Deploy | `/api/deploy/` | Deploy token | room (validate → publish → smoke → promote) |
-| Evolve | `/api/admin/` | Internal | room-add-node, room-remove-node, room-evolve |
+自动触发：`finish-node` 完成 → `OnArtifactProduced` → 匹配 enabled flows → 创建 task 或存入 box。Fire-and-forget，30s timeout。
 
 ## Environment Variables
 
@@ -89,49 +103,50 @@ curl -X POST http://localhost:8000/api/deploy/room \
 |----------|---------|-------------|
 | `PORT` | `8000` | HTTP listen port |
 | `DATABASE_URL` | _(empty)_ | PostgreSQL connection string |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_LEVEL` | `info` | `debug` / `info` / `warn` / `error` |
 | `LOG_FORMAT` | `text` | `text` (dev) or `json` (production) |
-| `REAPER_INTERVAL` | `10` | Seat reaper sweep interval (seconds) |
-| `SHUTDOWN_TIMEOUT` | `15` | Graceful shutdown timeout (seconds) |
-| `MATRIX_DEPLOY_TOKEN` | _(empty)_ | Shared secret for deploy endpoint auth |
-| `MATRIX_W1_SCRIPT` | _(empty)_ | Path to bundle validation script |
+| `REAPER_INTERVAL` | `10s` | Seat reaper sweep interval |
+| `MATRIX_DEPLOY_TOKEN` | _(empty)_ | Deploy endpoint auth |
 
 ## Project Structure
 
 ```
-cmd/matrix-api/           Entry point, service wiring
+cmd/
+  matrix-api/               Entry point, service wiring
+  compile-room/             Room compiler CLI
 internal/
-  api/http/               HTTP handlers (pixel, admin, plugin, review, deploy, evolve)
-  service/                Business logic (admin, plugin, review, publish, smoke, promote, deploy, evolve)
-  store/postgres/         PostgreSQL adapters (pgx + sqlc)
-  domain/                 Core types, policies, enums
-  engine/                 State machine transitions (T1-T13, R1-R20, S1-S10), gate evaluation
-  worker/                 Background reaper (heartbeat timeout → seat release)
+  api/http/                 HTTP handlers (admin, area, box, plugin, review, deploy, evolve)
+  service/                  Business logic (area, box, admin, plugin, review, deploy, evolve)
+  compiler/                 Room compiler (parse → validate → resolve → emit → register)
+  store/postgres/           PostgreSQL adapters (pgx + sqlc)
+  domain/                   Core types, policies, enums
+  engine/                   State machine transitions, gate evaluation
+  worker/                   Background reaper
 db/
-  migrations/             SQL schema (2 migrations)
-  query/                  sqlc query definitions
-build/
-  seo_engine/             SEO Room bundle (58 assets: 36 skills, 9 cells, 9 nodes, 3 workflows, 1 room)
-scripts/                  Bundle validation, compilation
-tools/mcp/                MCP servers (slide-toolkit)
-tests/                    Integration + invariant + idempotency tests
-output/                   Generated articles (SEO task outputs)
-docs/                     Design docs, iteration archives, retros, issues
+  migrations/               SQL schema (7 migrations)
+  query/                    sqlc query definitions
+manifests/
+  defi-engine/              4 room manifests (defi-trading, defi-analytics, contract-forge, wallet-fleet)
+scripts/
+  register_defi_engine.sh   One-click area registration
+tests/                      Integration + invariant + idempotency tests
+docs/                       Design docs, iteration archives
 ```
 
-## Current Capabilities
+## Migrations
 
-- **SEO Article Production**: 4-node workflow (keyword-research → article-write → content-optimize → deliver)
-- **Room Evolution**: add/remove nodes, evolve workflow paths without downtime
-- **Task Deliverable Access**: dual artifact response (deliverable content + delivery metadata) with download
-- **Deployable Policy**: room+path level deliverable policy (Phase 1: SEO article_path)
-- **Review Pipeline**: approve/reject/force_select with revision rounds
-- **Agent Resilience**: heartbeat + grace period + lease_generation + resume-instance
+| # | Name | Tables |
+|---|------|--------|
+| 001 | Initial schema | room_definitions, tasks, room_instances, seats, artifacts, ... |
+| 002 | Release ledger | release_ledger, smoke_test_runs, promotion_records |
+| 003 | Discussion room | discussion_*, seat_version columns |
+| 004 | Area | areas, area_rooms, area_flows, area_flow_events + output_type + owner_id |
+| 005 | Box | boxes, box_items, box_consumers |
+| 006 | Flow box target | area_flows: target_type + target_box_id |
+| 007 | Area MCPs | area_mcps |
 
 ## Design Docs
 
 - [`docs/v1-design/`](docs/v1-design/) — v1 frozen specs
-- [`docs/POST-V1.md`](docs/POST-V1.md) — post-v1 roadmap & 7 completed iterations
-- [`docs/version-iteration/`](docs/version-iteration/) — iteration archives (v0.1-v0.7)
-- [`docs/issues/`](docs/issues/) — known issues (4 open, 1 closed)
-- [`docs/retro/`](docs/retro/) — process retrospectives
+- [`docs/POST-V1.md`](docs/POST-V1.md) — post-v1 roadmap
+- [`docs/version-iteration/`](docs/version-iteration/) — iteration archives
