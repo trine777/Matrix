@@ -247,6 +247,15 @@ func (m *mockPluginStore) HasPassedGateRecord(_ context.Context) (bool, error) {
 	return true, nil
 }
 
+func (m *mockPluginStore) GetArtifactContent(_ context.Context, artifactID string) (*ArtifactInfo, error) {
+	for _, a := range m.artifacts {
+		if a.ArtifactID == artifactID {
+			return a, nil
+		}
+	}
+	return nil, ErrNotFound
+}
+
 // --- Helpers ---
 
 func setupTestRoom(store *mockPluginStore) {

@@ -304,7 +304,7 @@ func (s *PluginStore) GetLatestArtifact(ctx context.Context, instanceID, nodeID 
 	}, nil
 }
 
-func (s *PluginStore) GetArtifactByID(ctx context.Context, artifactID string) (*service.ArtifactInfo, error) {
+func (s *PluginStore) GetArtifactContent(ctx context.Context, artifactID string) (*service.ArtifactInfo, error) {
 	q := New(s.pool)
 	a, err := q.GetArtifact(ctx, artifactID)
 	if errors.Is(err, pgx.ErrNoRows) {

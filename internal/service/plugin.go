@@ -101,7 +101,7 @@ type PluginStore interface {
 	GetCellSpec(ctx context.Context, cellID string) (*CellInfo, error)
 	GetSkillSpec(ctx context.Context, skillSpecID string) (*SkillInfo, error)
 	GetLatestArtifact(ctx context.Context, instanceID, nodeID string) (*ArtifactInfo, error)
-	GetArtifactByID(ctx context.Context, artifactID string) (*ArtifactInfo, error)
+	GetArtifactContent(ctx context.Context, artifactID string) (*ArtifactInfo, error)
 	HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error)
 	MaxRevision(ctx context.Context, taskID string) (int, error)
 
@@ -2413,7 +2413,7 @@ func (s *PluginService) buildContract(
 			SourceArtifactID string `json:"source_artifact_id"`
 		}
 		if json.Unmarshal(taskInput, &flowInput) == nil && flowInput.SourceArtifactID != "" {
-			if art, _ := s.store.GetArtifactByID(ctx, flowInput.SourceArtifactID); art != nil {
+			if art, _ := s.store.GetArtifactContent(ctx, flowInput.SourceArtifactID); art != nil {
 				if upstreamArtifacts == nil {
 					upstreamArtifacts = make(map[string]UpstreamArtifactRef)
 				}
