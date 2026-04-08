@@ -150,6 +150,14 @@ func (s *ReaperStore) ReleaseSeatAndBlockInstance(ctx context.Context, seatID, i
 		return err
 	}
 
+	// Reset task to accepted so it can be re-picked up by another agent.
+	if _, err := tx.Exec(ctx,
+		`UPDATE tasks SET status = 'accepted', updated_at = now() WHERE task_id = $1 AND status = 'in_progress'`,
+		inst.TaskID,
+	); err != nil {
+		return err
+	}
+
 	return tx.Commit(ctx)
 }
 

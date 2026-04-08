@@ -304,6 +304,26 @@ func (s *PluginStore) GetLatestArtifact(ctx context.Context, instanceID, nodeID 
 	}, nil
 }
 
+func (s *PluginStore) GetArtifactByID(ctx context.Context, artifactID string) (*service.ArtifactInfo, error) {
+	q := New(s.pool)
+	a, err := q.GetArtifact(ctx, artifactID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &service.ArtifactInfo{
+		ArtifactID:       a.ArtifactID,
+		InstanceID:       a.InstanceID,
+		NodeID:           a.NodeID,
+		ArtifactType:     a.ArtifactType,
+		ArtifactRevision: int(a.ArtifactRevision),
+		Content:          a.Content,
+		ContentHash:      a.ContentHash,
+	}, nil
+}
+
 func (s *PluginStore) HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error) {
 	_, err := s.GetLatestArtifact(ctx, instanceID, nodeID)
 	if errors.Is(err, service.ErrNotFound) {

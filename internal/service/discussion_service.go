@@ -399,6 +399,9 @@ func (s *DiscussionService) Speak(ctx context.Context, req SpeakReq) (*SpeechInf
 		return nil, ErrForbidden
 	}
 
+	// Implicit heartbeat: speaking proves liveness, extend lease TTL.
+	_ = s.store.UpdateLeaseHeartbeat(ctx, req.LeaseID)
+
 	// Get session and validate phase.
 	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
 	if err != nil {
@@ -450,6 +453,9 @@ func (s *DiscussionService) AdvancePhase(ctx context.Context, req AdvancePhaseRe
 	if _, err := s.validateChairLease(ctx, req.LeaseID, req.SessionID, req.CallerID); err != nil {
 		return nil, err
 	}
+
+	// Implicit heartbeat: advancing phase proves liveness.
+	_ = s.store.UpdateLeaseHeartbeat(ctx, req.LeaseID)
 
 	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
 	if err != nil {
@@ -558,6 +564,9 @@ func (s *DiscussionService) SubmitConfirmation(ctx context.Context, req SubmitCo
 	if lease.SeatRole == "observer" {
 		return nil, ErrForbidden
 	}
+
+	// Implicit heartbeat: confirming proves liveness.
+	_ = s.store.UpdateLeaseHeartbeat(ctx, req.LeaseID)
 
 	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
 	if err != nil {

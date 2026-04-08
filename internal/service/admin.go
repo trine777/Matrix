@@ -700,6 +700,7 @@ type TaskDetail struct {
 	CreatedAt               string             `json:"created_at"`
 	UpdatedAt               string             `json:"updated_at"`
 	Instances               []TaskInstanceItem `json:"instances"`
+	Warnings                []string           `json:"warnings,omitempty"`
 }
 
 // --- Query methods ---

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -532,6 +533,23 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 		}
 	}
 
+	// Generate warnings for abnormal states.
+	var warnings []string
+	for _, inst := range instances {
+		switch string(inst.Status) {
+		case "blocked":
+			warnings = append(warnings, fmt.Sprintf("instance %s is blocked — agent lost heartbeat, waiting for reaper recovery or manual reset", inst.InstanceID))
+		case "failed":
+			warnings = append(warnings, fmt.Sprintf("instance %s failed", inst.InstanceID))
+		}
+	}
+	if string(t.Status) == "in_progress" && len(instances) > 0 {
+		latest := instances[len(instances)-1]
+		if time.Since(latest.CreatedAt) > 10*time.Minute && string(latest.Status) == "running" {
+			warnings = append(warnings, fmt.Sprintf("instance %s has been running for over 10 minutes — agent may have disconnected", latest.InstanceID))
+		}
+	}
+
 	return &service.TaskDetail{
 		TaskID:                  t.TaskID,
 		TaskType:                t.TaskType,
@@ -542,5 +560,6 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 		CreatedAt:               t.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:               t.UpdatedAt.UTC().Format(time.RFC3339),
 		Instances:               instItems,
+		Warnings:                warnings,
 	}, nil
 }

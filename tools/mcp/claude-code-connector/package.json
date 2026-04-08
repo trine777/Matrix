@@ -1,0 +1,15 @@
+{
+  "name": "@matrix/claude-code-connector",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Connect Claude Code to Matrix — receive and execute tasks via MCP tools",
+  "main": "src/server.js",
+  "bin": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.22.0",
+    "zod": "^4.3.6"
+  }
+}

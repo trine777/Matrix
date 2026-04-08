@@ -41,6 +41,9 @@ func main() {
 	var discussionSvc *service.DiscussionService
 	var areaSvc *service.AreaService
 	var boxSvc *service.BoxService
+	var authSvc *service.AuthService
+	var tokenSvc *service.TokenService
+	var auditSvc *service.AuditService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -100,6 +103,24 @@ func main() {
 		pluginSvc.SetAreaFlowTrigger(areaSvc)
 		pluginSvc.SetAreaMCPProvider(areaSvc)
 
+		// --- v0.1a: Agent Mesh ---
+		jwtSecret := os.Getenv("JWT_SECRET")
+		if jwtSecret == "" {
+			slog.Error("JWT_SECRET is required when DATABASE_URL is set")
+			os.Exit(1)
+		}
+
+		authUserStore := pgstore.NewAuthUserStore(pool)
+		tokenStore := pgstore.NewTokenStore(pool)
+		auditStore := pgstore.NewAuditStore(pool)
+
+		authSvc = service.NewAuthService(authUserStore, []byte(jwtSecret))
+		tokenSvc = service.NewTokenService(tokenStore)
+		auditSvc = service.NewAuditService(auditStore)
+
+		pluginSvc.SetAuditService(auditSvc)
+		tokenSvc.SetAuditService(auditSvc)
+
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
 		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
@@ -145,9 +166,32 @@ func main() {
 		handler.RegisterBoxAdminRoutes(mux, boxSvc)
 	}
 
+	// v0.1a: Agent Mesh routes (with middleware)
+	if authSvc != nil {
+		rl := handler.NewRateLimiter()
+		jwtMW := handler.JWTAuth(authSvc)
+		agentMW := handler.AgentTokenAuth(tokenSvc)
+
+		// Public (rate limit only)
+		handler.RegisterAuthRoutes(mux, authSvc) // register/login/bootstrap — rate limited inside handler
+		mux.Handle("POST /api/auth/register", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthRegisterHandler(authSvc))))
+		mux.Handle("POST /api/auth/login", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthLoginHandler(authSvc))))
+
+		// JWT-protected (rate limit → JWT → handler)
+		mux.Handle("POST /api/tokens", rl.Limit(30, handler.ByUser, jwtMW(http.HandlerFunc(handler.TokenCreateHandler(tokenSvc)))))
+		mux.Handle("GET /api/tokens", jwtMW(http.HandlerFunc(handler.TokenListHandler(tokenSvc))))
+		mux.Handle("PATCH /api/tokens/{token_id}", jwtMW(http.HandlerFunc(handler.TokenUpdateHandler(tokenSvc))))
+		mux.Handle("DELETE /api/tokens/{token_id}", jwtMW(http.HandlerFunc(handler.TokenRevokeHandler(tokenSvc))))
+		mux.Handle("GET /api/audit/events", jwtMW(http.HandlerFunc(handler.AuditQueryHandler(auditSvc, tokenSvc))))
+
+		// AgentToken-protected (rate limit → agent auth → handler)
+		mux.Handle("GET /api/agent/token-info", rl.Limit(10, handler.ByToken, agentMW(http.HandlerFunc(handler.TokenIntrospectHandler(tokenSvc)))))
+		mux.Handle("POST /api/agent/events", rl.Limit(30, handler.ByToken, agentMW(http.HandlerFunc(handler.AgentEventHandler(auditSvc, tokenSvc)))))
+	}
+
 	srv := &http.Server{
 		Addr:         ":" + cfg.Port,
-		Handler:      handler.RequestLogging(mux),
+		Handler:      handler.RequestLogging(handler.CORS(mux)),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 		IdleTimeout:  60 * time.Second,
