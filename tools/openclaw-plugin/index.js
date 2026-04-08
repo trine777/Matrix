@@ -1,5 +1,5 @@
 /**
- * Matrix Agent Mesh — OpenClaw Channel Plugin (v0.2)
+ * Matrix Agent Mesh — OpenClaw Channel Plugin (v0.3 — D21 Protocol v2)
  *
  * Architecture: SessionActor per instance, self-scheduling poll, area-scoped agent session.
  *
@@ -14,17 +14,25 @@ const CHANNEL_ID = "matrix-mesh";
 const DEFAULT_ACCOUNT = "default";
 const HEARTBEAT_MS = 25_000;
 const MAX_SUBMIT_RETRIES = 3;
+const MAX_RECOVERY_ATTEMPTS = 3; // D21 Codex H-6: retry budget for in_progress recovery
 
 // --- Cost protection: hard limits on LLM dispatch ---
 const MAX_DISPATCHES_PER_HOUR = 120;  // max agent calls per hour (cascade: ~12 dispatches per user request)
-const MAX_DISPATCHES_PER_TASK = 8;    // max agent calls per single task (multi-node + retries)
+const DEFAULT_DISPATCHES_PER_TASK = 5; // fallback if node count unknown
+const DISPATCH_MULTIPLIER = 2.5;       // per-task limit = nodes × multiplier (covers retries + quality gate)
 
 class DispatchLimiter {
-  constructor(perHour, perTask) {
+  constructor(perHour) {
     this._perHour = perHour;
-    this._perTask = perTask;
     this._timestamps = []; // sliding window of dispatch timestamps
     this._taskCounts = new Map(); // taskId → count
+    this._taskLimits = new Map(); // taskId → dynamic per-task limit
+  }
+
+  // Set dynamic per-task limit based on workflow node count
+  setTaskLimit(taskId, nodeCount) {
+    const limit = Math.max(DEFAULT_DISPATCHES_PER_TASK, Math.ceil(nodeCount * DISPATCH_MULTIPLIER));
+    this._taskLimits.set(taskId, limit);
   }
 
   _pruneWindow() {
@@ -38,7 +46,8 @@ class DispatchLimiter {
     this._pruneWindow();
     if (this._timestamps.length >= this._perHour) return { allowed: false, reason: `hourly limit reached (${this._timestamps.length}/${this._perHour}/h)` };
     const taskCount = this._taskCounts.get(taskId) || 0;
-    if (taskCount >= this._perTask) return { allowed: false, reason: `task dispatch limit reached (${taskCount}/${this._perTask})` };
+    const taskLimit = this._taskLimits.get(taskId) || DEFAULT_DISPATCHES_PER_TASK;
+    if (taskCount >= taskLimit) return { allowed: false, reason: `task dispatch limit reached (${taskCount}/${taskLimit})` };
     return { allowed: true };
   }
 
@@ -81,6 +90,13 @@ class SessionActor {
         await this.client.heartbeat(this.instanceId, this.seatId, this.leaseGeneration);
       } catch (err) {
         this.log?.error?.(`[matrix-mesh] Heartbeat failed ${this.taskId}: ${err.message}`);
+        // 409 = lease invalid (seat taken by another instance or released by reaper)
+        if (err.message?.includes("409")) {
+          this.log?.warn?.(`[matrix-mesh] Lease lost for ${this.taskId}, terminating session`);
+          this.terminate("failed");
+          sessions.delete(this.instanceId);
+          return; // stop heartbeat loop
+        }
       }
       if (this.state !== "completed" && this.state !== "failed") {
         this._heartbeatTimer = setTimeout(tick, HEARTBEAT_MS);
@@ -213,28 +229,45 @@ const matrixMeshChannel = {
       ctx.setStatus({ accountId: account.accountId, status: "connected" });
 
       const tracker = new TaskTracker();
-      const limiter = new DispatchLimiter(MAX_DISPATCHES_PER_HOUR, MAX_DISPATCHES_PER_TASK);
+      const limiter = new DispatchLimiter(MAX_DISPATCHES_PER_HOUR);
+      const recoveryAttempts = new Map(); // taskId → attempt count (D21 Codex H-6)
       let polling = false; // Reentrance guard (Codex H-6 fix)
 
       const poll = async () => {
         if (abortSignal?.aborted || polling) return;
         polling = true;
         try {
-          const tasks = await client.pollTasks("accepted");
+          // D21: Poll both accepted and in_progress for session recovery
+          const tasks = await client.pollTasks("accepted,in_progress");
 
           for (const task of tasks) {
             if (abortSignal?.aborted) break;
             if (!tracker.isProcessable(task.task_id)) continue;
+            // Skip if we already have an active session for this task
+            const hasActiveSession = [...sessions.values()].some(s => s.taskId === task.task_id && s.state === "running");
+            if (hasActiveSession) continue;
             if (!task.matched_room_definition_id) continue;
             // Scope gate: room scope is authoritative (task_type is implicitly bounded by room).
             if (info.scope_rooms && !info.scope_rooms.includes(task.matched_room_definition_id)) continue;
 
+            // D21 Codex H-6: Recovery retry budget for in_progress tasks
+            if (task.status === "in_progress") {
+              const rKey = `recovery:${task.task_id}`;
+              const attempts = recoveryAttempts.get(rKey) || 0;
+              if (attempts >= MAX_RECOVERY_ATTEMPTS) continue; // exhausted, wait for reaper
+            }
+
             tracker.mark(task.task_id, "discovering");
-            log?.info?.(`[matrix-mesh] New task: ${task.task_id} (${task.task_type})`);
-            client.reportEvent("task_discovered", { task_id: task.task_id, task_type: task.task_type });
+            log?.info?.(`[matrix-mesh] ${task.status === "in_progress" ? "Recovering" : "New"} task: ${task.task_id} (${task.task_type})`);
+            client.reportEvent("task_discovered", { task_id: task.task_id, task_type: task.task_type, recovery: task.status === "in_progress" });
 
             try {
               const room = await client.enterRoom(task.task_id, task.matched_room_definition_id);
+              // D21: Clear recovery counter on success
+              recoveryAttempts.delete(`recovery:${task.task_id}`);
+              if (room.recovered) {
+                log?.info?.(`[matrix-mesh] Recovered session for ${task.task_id} (instance=${room.instance_id})`);
+              }
               const contract = room.contract || {};
 
               const session = new SessionActor({
@@ -251,6 +284,18 @@ const matrixMeshChannel = {
               sessions.set(room.instance_id, session);
               session.startHeartbeat();
               tracker.mark(task.task_id, "entered");
+
+              // Dynamic dispatch limit: read node count from path_resolution
+              let nodeCount = 1;
+              try {
+                const pathInfo = typeof room.path_resolution === "string"
+                  ? JSON.parse(room.path_resolution) : room.path_resolution;
+                nodeCount = pathInfo?.total_nodes || pathInfo?.candidate_paths?.length || 1;
+              } catch { /* fallback to 1 */ }
+              // Also check contract runtime for total steps
+              if (contract.runtime?.total_nodes) nodeCount = contract.runtime.total_nodes;
+              if (contract.runtime?.workflow_steps) nodeCount = Math.max(nodeCount, contract.runtime.workflow_steps);
+              limiter.setTaskLimit(task.task_id, nodeCount);
               client.reportEvent("room_entered", { task_id: task.task_id, node_id: session.nodeId }, room.instance_id);
 
               const taskMessage = translateToMessage(room, task.task_type);
@@ -271,6 +316,11 @@ const matrixMeshChannel = {
             } catch (err) {
               log?.error?.(`[matrix-mesh] Failed to enter room for ${task.task_id}: ${err.message}`);
               client.reportEvent("enter_room_failed", { task_id: task.task_id, error: err.message });
+              // D21: Track recovery attempts for in_progress tasks
+              if (task.status === "in_progress") {
+                const rKey = `recovery:${task.task_id}`;
+                recoveryAttempts.set(rKey, (recoveryAttempts.get(rKey) || 0) + 1);
+              }
               tracker.mark(task.task_id, "failed");
             }
           }
@@ -403,24 +453,22 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
 
   const { artifact } = parseAgentResponse(text, session.requiredFields);
 
-  // --- Needs input: pause, don't fail (Codex C-2: but don't deadlock — set a timeout) ---
+  // --- Needs input: block instance on server + release seat (D21 G4) ---
   if (artifact.status === "needs_input" || artifact.needs_input) {
     const missing = artifact.missing || artifact.needs_input || artifact.reason || text;
     log?.info?.(`[matrix-mesh] Task ${taskId} needs input: ${JSON.stringify(missing).slice(0, 200)}`);
-    session.state = "paused";
     try {
       await session.client.submitArtifact(session.instanceId, session.nodeId,
         { status: "needs_input", missing, original_reply: text.slice(0, 500) });
-    } catch { /* best effort */ }
+      // D21 G4: Explicitly block instance on server — seat released, heartbeat stops
+      await session.client.blockInstance(session.instanceId, session.seatId, session.leaseGeneration, "needs_input");
+    } catch (err) {
+      log?.warn?.(`[matrix-mesh] Failed to block instance for ${taskId}: ${err.message}`);
+    }
+    session.terminate("paused");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "completed"); // will be re-picked after resume
     session.client.reportEvent("needs_input", { task_id: taskId, node_id: session.nodeId, missing }, session.instanceId);
-
-    // Auto-timeout paused sessions after 30 min to prevent deadlock
-    setTimeout(() => {
-      if (session.state === "paused") {
-        log?.warn?.(`[matrix-mesh] Task ${taskId} paused timeout — releasing`);
-        failSession(session, taskId, tracker);
-      }
-    }, 30 * 60_000);
     return;
   }
 
@@ -486,9 +534,10 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
     await dispatchTaskToAgent({ taskId, taskMessage: retryMessage, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
 
   } else if (result.result === "blocked") {
-    // Codex C-3 fix: blocked is resumable, keep session alive
-    session.state = "paused";
-    session.startHeartbeat();
+    // D21 G5: blocked = server already blocked instance + released seat. Stop heartbeat.
+    session.terminate("paused");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "completed"); // re-pick after resume
     log?.info?.(`[matrix-mesh] Task ${taskId} blocked: ${result.blocked_reason || "unknown"}`);
     session.client.reportEvent("task_blocked", { task_id: taskId, reason: result.blocked_reason }, session.instanceId);
 
@@ -507,6 +556,6 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
 export default {
   register(api) {
     api.registerChannel(matrixMeshChannel);
-    api.logger.info("[matrix-mesh] Channel registered (v0.2).");
+    api.logger.info("[matrix-mesh] Channel registered (v0.3 — D21 Protocol v2).");
   },
 };

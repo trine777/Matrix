@@ -23,6 +23,7 @@ func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService) {
 	mux.HandleFunc("POST /api/admin/register-node-template", h.registerNodeTemplate)
 	mux.HandleFunc("POST /api/admin/register-workflow", h.registerWorkflow)
 	mux.HandleFunc("POST /api/admin/register-room", h.registerRoom)
+	mux.HandleFunc("PATCH /api/admin/update-room", h.updateRoom)
 	mux.HandleFunc("POST /api/admin/create-task", h.createTask)
 	mux.HandleFunc("POST /api/admin/accept-task", h.acceptTask)
 	mux.HandleFunc("POST /api/admin/reset-task", h.resetTask)
@@ -128,6 +129,26 @@ func (h *adminHandler) registerRoom(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{
 		"room_definition_id": req.RoomDefinitionID,
 		"status":             "registered",
+	})
+}
+
+func (h *adminHandler) updateRoom(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.UpdateRoomParams
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := h.svc.UpdateRoom(r.Context(), req); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"room_definition_id": req.RoomDefinitionID,
+		"status":             "updated",
 	})
 }
 

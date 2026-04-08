@@ -214,6 +214,21 @@ func (s *AdminStore) RegisterRoom(ctx context.Context, req service.RegisterRoomR
 	return err
 }
 
+// UpdateRoom updates mutable fields of an existing room definition (workflow_paths, quality_gates, etc.).
+func (s *AdminStore) UpdateRoom(ctx context.Context, p service.UpdateRoomParams) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE room_definitions SET
+			workflow_paths      = COALESCE($2, workflow_paths),
+			quality_gates       = COALESCE($3, quality_gates),
+			capability_bindings = COALESCE($4, capability_bindings),
+			accepted_task_types = COALESCE($5, accepted_task_types),
+			version             = version + 1
+		WHERE room_definition_id = $1`,
+		p.RoomDefinitionID, p.WorkflowPaths, p.QualityGates, p.CapabilityBindings, p.AcceptedTaskTypes,
+	)
+	return err
+}
+
 // --- Task lifecycle ---
 
 func (s *AdminStore) CreateTask(ctx context.Context, req service.CreateTaskReq) error {

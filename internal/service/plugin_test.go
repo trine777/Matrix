@@ -264,6 +264,14 @@ func (m *mockPluginStore) GetFlowHints(_ context.Context, _ string) (json.RawMes
 	return nil, ErrNotFound
 }
 
+// D21: Protocol v2 mock methods
+func (m *mockPluginStore) GetRunningInstanceByTask(_ context.Context, _ string) (*RunningInstanceInfo, error) {
+	return nil, ErrNotFound
+}
+func (m *mockPluginStore) RenewSeatOnRecovery(_ context.Context, _ string, _ int) error { return nil }
+func (m *mockPluginStore) BlockInstance(_ context.Context, _ BlockInstanceParams) error  { return nil }
+func (m *mockPluginStore) TouchHeartbeat(_ context.Context, _ string) error              { return nil }
+
 // --- Helpers ---
 
 func setupTestRoom(store *mockPluginStore) {
@@ -462,7 +470,7 @@ func TestEnterRoom_TaskWrongStatus(t *testing.T) {
 	store := newMockPluginStore()
 	setupTestRoom(store)
 	store.tasks["task-1"] = &TaskInfo{
-		TaskID: "task-1", Status: "in_progress",
+		TaskID: "task-1", Status: "completed",
 		MatchedRoomDefinitionID: "room-1",
 		InputPayload:            json.RawMessage(`{}`),
 	}

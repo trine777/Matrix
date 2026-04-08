@@ -148,6 +148,8 @@ func (m *deployMock) RegisterRoom(_ context.Context, req RegisterRoomReq, _ []Au
 	return nil
 }
 
+func (m *deployMock) UpdateRoom(_ context.Context, _ UpdateRoomParams) error { return nil }
+
 // === Task lifecycle stubs (AdminStore) ===
 
 func (m *deployMock) CreateTask(_ context.Context, _ CreateTaskReq) error            { return nil }
