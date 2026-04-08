@@ -643,7 +643,7 @@ func (s *AreaService) TriggerFlow(ctx context.Context, callerID, flowID, sourceA
 		if s.box == nil {
 			return nil, areaValidationErr("target_type", "box flows not supported")
 		}
-		item, err := s.box.StoreItem(ctx, area.OwnerID, flow.TargetBoxID, StoreItemReq{
+		item, err := s.box.StoreItem(ctx, area.AreaID, flow.TargetBoxID, StoreItemReq{
 			ArtifactID: sourceArtifactID,
 		})
 		if err != nil {
