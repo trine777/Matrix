@@ -226,10 +226,13 @@ func (s *BoxService) StoreItem(ctx context.Context, callerID, boxID string, req 
 	return item, nil
 }
 
-func (s *BoxService) ListItems(ctx context.Context, boxID string) (*ListBoxItemsResp, error) {
+func (s *BoxService) ListItems(ctx context.Context, callerID, boxID string) (*ListBoxItemsResp, error) {
 	box, err := s.store.GetBox(ctx, boxID)
 	if err != nil {
 		return nil, err
+	}
+	if box.OwnerID != callerID {
+		return nil, ErrAreaForbidden
 	}
 	items, err := s.store.ListItems(ctx, boxID)
 	if err != nil {

@@ -172,11 +172,21 @@ type MCPBrief struct {
 	Config   json.RawMessage `json:"config,omitempty"`
 }
 
+// MCPBriefInfo is the public-facing MCP view (no config/credentials).
+type MCPBriefInfo struct {
+	AreaID    string    `json:"area_id"`
+	MCPKey    string    `json:"mcp_key"`
+	MCPType   string    `json:"mcp_type"`
+	Endpoint  string    `json:"endpoint"`
+	Status    string    `json:"status"`
+	MountedAt time.Time `json:"mounted_at"`
+}
+
 type AreaOverview struct {
 	Area  AreaInfo         `json:"area"`
 	Rooms []AreaRoomInfo   `json:"rooms"`
 	Flows []FlowInfo       `json:"flows"`
-	MCPs  []MCPInfo        `json:"mcps"`
+	MCPs  []MCPBriefInfo   `json:"mcps"`
 	Box   *BoxInfo         `json:"box,omitempty"`
 }
 
@@ -493,16 +503,24 @@ func (s *AreaService) GetAreaOverview(ctx context.Context, areaID string) (*Area
 		return nil, err
 	}
 
-	mcps, err := s.store.ListMCPs(ctx, areaID)
+	rawMCPs, err := s.store.ListMCPs(ctx, areaID)
 	if err != nil {
-		mcps = nil
+		rawMCPs = nil
+	}
+	// Strip config (may contain credentials) from public overview.
+	mcpBriefs := make([]MCPBriefInfo, len(rawMCPs))
+	for i, m := range rawMCPs {
+		mcpBriefs[i] = MCPBriefInfo{
+			AreaID: m.AreaID, MCPKey: m.MCPKey, MCPType: m.MCPType,
+			Endpoint: m.Endpoint, Status: m.Status, MountedAt: m.MountedAt,
+		}
 	}
 
 	overview := &AreaOverview{
 		Area:  *area,
 		Rooms: rooms,
 		Flows: flows,
-		MCPs:  mcps,
+		MCPs:  mcpBriefs,
 	}
 
 	// Look up area's box (best-effort).

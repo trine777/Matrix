@@ -329,9 +329,17 @@ async function dispatchTaskToAgent({ taskId, taskMessage, session, channelRuntim
     if (!check.allowed) {
       log?.error?.(`[matrix-mesh] DISPATCH BLOCKED for ${taskId}: ${check.reason}`);
       session.client.reportEvent("dispatch_blocked", { task_id: taskId, reason: check.reason }, session.instanceId);
+      // Submit terminal artifact so Matrix knows why, then release
+      try {
+        await session.client.submitArtifact(session.instanceId, session.nodeId,
+          { status: "dispatch_blocked", reason: check.reason });
+        await session.client.finishNode(session.instanceId, session.seatId, session.leaseGeneration, {
+          execution_mode: "external_agent", used_skills: [], model_id: "openclaw", external_calls: [],
+        });
+      } catch { /* best effort release */ }
       session.terminate("failed");
       sessions.delete(session.instanceId);
-      if (tracker) tracker.mark(taskId, "blocked"); // blocked = never auto-retry
+      if (tracker) tracker.mark(taskId, "blocked");
       return;
     }
     limiter.record(taskId);

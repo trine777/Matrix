@@ -109,7 +109,7 @@ func (h *boxHandler) listItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	boxID := r.PathValue("box_id")
-	resp, err := h.svc.ListItems(r.Context(), boxID)
+	resp, err := h.svc.ListItems(r.Context(), caller, boxID)
 	if err != nil {
 		writeAreaError(w, err)
 		return
