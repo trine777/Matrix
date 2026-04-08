@@ -1,0 +1,12 @@
+{
+  "id": "matrix-mesh",
+  "name": "Matrix Agent Mesh",
+  "version": "0.1.0",
+  "description": "Connect your OpenClaw agent to Matrix — auto-receive and execute tasks from Matrix rooms",
+  "channels": ["matrix-mesh"],
+  "configSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+  }
+}

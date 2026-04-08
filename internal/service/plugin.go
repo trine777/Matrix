@@ -101,6 +101,7 @@ type PluginStore interface {
 	GetCellSpec(ctx context.Context, cellID string) (*CellInfo, error)
 	GetSkillSpec(ctx context.Context, skillSpecID string) (*SkillInfo, error)
 	GetLatestArtifact(ctx context.Context, instanceID, nodeID string) (*ArtifactInfo, error)
+	GetArtifactContent(ctx context.Context, artifactID string) (*ArtifactInfo, error)
 	HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error)
 	MaxRevision(ctx context.Context, taskID string) (int, error)
 
@@ -528,6 +529,7 @@ type PluginService struct {
 	defaultSeatGrace int
 	areaFlowTrigger  AreaFlowTrigger  // optional
 	areaMCPProvider  AreaMCPProvider   // optional
+	auditSvc         *AuditService    // optional, v0.1a
 }
 
 // SetAreaFlowTrigger injects the area auto-trigger (called after construction to avoid circular deps).
@@ -538,6 +540,11 @@ func (s *PluginService) SetAreaFlowTrigger(t AreaFlowTrigger) {
 // SetAreaMCPProvider injects the MCP resolver for task contracts.
 func (s *PluginService) SetAreaMCPProvider(p AreaMCPProvider) {
 	s.areaMCPProvider = p
+}
+
+// SetAuditService injects the audit service for operation logging.
+func (s *PluginService) SetAuditService(a *AuditService) {
+	s.auditSvc = a
 }
 
 func NewPluginService(store PluginStore) *PluginService {
@@ -1450,9 +1457,10 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 	}
 	revision := maxRev + 1
 
-	// Step 6: Path dispatch (v1 simplified: first workflow path).
+	// Step 6: Path dispatch — match by PathHint, task_type in path_id, or default to first.
 	var pathRefs []struct {
 		WorkflowTemplateID string `json:"workflow_template_id"`
+		PathID             string `json:"path_id"`
 	}
 	if err := json.Unmarshal(room.WorkflowPaths, &pathRefs); err != nil || len(pathRefs) == 0 {
 		return nil, &ValidationError{Field: "workflow_paths", Message: "no workflow paths configured"}
@@ -1460,8 +1468,17 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 
 	selectedPath := pathRefs[0].WorkflowTemplateID
 	if req.PathHint != "" {
+		// Explicit hint: match by workflow_template_id or path_id
 		for _, p := range pathRefs {
-			if p.WorkflowTemplateID == req.PathHint {
+			if p.WorkflowTemplateID == req.PathHint || p.PathID == req.PathHint {
+				selectedPath = p.WorkflowTemplateID
+				break
+			}
+		}
+	} else if task.TaskType != "" {
+		// Auto-match: find workflow path whose path_id contains the task_type
+		for _, p := range pathRefs {
+			if strings.Contains(p.PathID, task.TaskType) {
 				selectedPath = p.WorkflowTemplateID
 				break
 			}
@@ -2386,6 +2403,27 @@ func (s *PluginService) buildContract(
 		}
 		if len(upstreamArtifacts) == 0 {
 			upstreamArtifacts = nil
+		}
+	}
+
+	// Inject cross-room upstream artifact from flow trigger.
+	// If task was created by a flow, input_payload contains source_artifact_id.
+	if len(taskInput) > 0 {
+		var flowInput struct {
+			SourceArtifactID string `json:"source_artifact_id"`
+		}
+		if json.Unmarshal(taskInput, &flowInput) == nil && flowInput.SourceArtifactID != "" {
+			if art, _ := s.store.GetArtifactContent(ctx, flowInput.SourceArtifactID); art != nil {
+				if upstreamArtifacts == nil {
+					upstreamArtifacts = make(map[string]UpstreamArtifactRef)
+				}
+				upstreamArtifacts["flow_source"] = UpstreamArtifactRef{
+					ArtifactID:       art.ArtifactID,
+					ArtifactType:     art.ArtifactType,
+					ArtifactRevision: art.ArtifactRevision,
+					Content:          art.Content,
+				}
+			}
 		}
 	}
 

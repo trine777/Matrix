@@ -172,11 +172,21 @@ type MCPBrief struct {
 	Config   json.RawMessage `json:"config,omitempty"`
 }
 
+// MCPBriefInfo is the public-facing MCP view (no config/credentials).
+type MCPBriefInfo struct {
+	AreaID    string    `json:"area_id"`
+	MCPKey    string    `json:"mcp_key"`
+	MCPType   string    `json:"mcp_type"`
+	Endpoint  string    `json:"endpoint"`
+	Status    string    `json:"status"`
+	MountedAt time.Time `json:"mounted_at"`
+}
+
 type AreaOverview struct {
 	Area  AreaInfo         `json:"area"`
 	Rooms []AreaRoomInfo   `json:"rooms"`
 	Flows []FlowInfo       `json:"flows"`
-	MCPs  []MCPInfo        `json:"mcps"`
+	MCPs  []MCPBriefInfo   `json:"mcps"`
 	Box   *BoxInfo         `json:"box,omitempty"`
 }
 
@@ -493,16 +503,24 @@ func (s *AreaService) GetAreaOverview(ctx context.Context, areaID string) (*Area
 		return nil, err
 	}
 
-	mcps, err := s.store.ListMCPs(ctx, areaID)
+	rawMCPs, err := s.store.ListMCPs(ctx, areaID)
 	if err != nil {
-		mcps = nil
+		rawMCPs = nil
+	}
+	// Strip config (may contain credentials) from public overview.
+	mcpBriefs := make([]MCPBriefInfo, len(rawMCPs))
+	for i, m := range rawMCPs {
+		mcpBriefs[i] = MCPBriefInfo{
+			AreaID: m.AreaID, MCPKey: m.MCPKey, MCPType: m.MCPType,
+			Endpoint: m.Endpoint, Status: m.Status, MountedAt: m.MountedAt,
+		}
 	}
 
 	overview := &AreaOverview{
 		Area:  *area,
 		Rooms: rooms,
 		Flows: flows,
-		MCPs:  mcps,
+		MCPs:  mcpBriefs,
 	}
 
 	// Look up area's box (best-effort).
@@ -625,7 +643,7 @@ func (s *AreaService) TriggerFlow(ctx context.Context, callerID, flowID, sourceA
 		if s.box == nil {
 			return nil, areaValidationErr("target_type", "box flows not supported")
 		}
-		item, err := s.box.StoreItem(ctx, area.OwnerID, flow.TargetBoxID, StoreItemReq{
+		item, err := s.box.StoreItem(ctx, area.AreaID, flow.TargetBoxID, StoreItemReq{
 			ArtifactID: sourceArtifactID,
 		})
 		if err != nil {
@@ -666,6 +684,8 @@ func (s *AreaService) GetMCPsForRoom(ctx context.Context, roomDefID string) ([]M
 // OnArtifactProduced implements AreaFlowTrigger — the conveyor belt.
 // Called async after a room's final node completes. Finds matching flows and auto-triggers them.
 func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifactID string) {
+	slog.Info("area flow trigger: START", "room_def_id", roomDefID, "artifact_id", artifactID)
+
 	// Timeout: prevent goroutine leak if DB/service hangs.
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -677,14 +697,32 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 		return
 	}
 	if len(areaRooms) == 0 {
+		slog.Info("area flow trigger: no areas found for room", "room_def_id", roomDefID)
 		return
 	}
+	slog.Info("area flow trigger: found areas", "room_def_id", roomDefID, "count", len(areaRooms))
 
 	// 2. Get artifact metadata.
 	artifact, err := s.matrix.GetArtifact(ctx, artifactID)
 	if err != nil {
 		slog.Warn("area flow trigger: get artifact failed", "artifact_id", artifactID, "error", err)
 		return
+	}
+	slog.Info("area flow trigger: artifact loaded", "artifact_id", artifactID, "output_type", artifact.OutputType)
+
+	// Parse agent's recommended_flows from artifact content (if present).
+	// When set, only trigger flows whose target_task_type or target_type matches.
+	// Box flows always trigger (archival should not be skippable).
+	var recommendedFlows []string
+	if len(artifact.Content) > 0 {
+		var contentObj struct {
+			RecommendedFlows []string `json:"recommended_flows"`
+		}
+		_ = json.Unmarshal(artifact.Content, &contentObj)
+		recommendedFlows = contentObj.RecommendedFlows
+	}
+	if len(recommendedFlows) > 0 {
+		slog.Info("area flow trigger: agent recommended flows", "recommended", recommendedFlows)
 	}
 
 	for _, ar := range areaRooms {
@@ -694,14 +732,25 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 			slog.Warn("area flow trigger: list flows failed", "area_id", ar.AreaID, "error", err)
 			continue
 		}
-
-		area, err := s.store.GetArea(ctx, ar.AreaID)
-		if err != nil {
-			slog.Warn("area flow trigger: get area failed", "area_id", ar.AreaID, "error", err)
-			continue
-		}
+		slog.Info("area flow trigger: matched flows", "area_id", ar.AreaID, "room_key", ar.RoomKey, "output_type", artifact.OutputType, "flow_count", len(flows))
 
 		for _, flow := range flows {
+			// 3.5. Agent flow steering: if agent specified recommended_flows,
+			// only trigger matching room flows. Box flows always pass.
+			if len(recommendedFlows) > 0 && flow.TargetType == "room" {
+				matched := false
+				for _, rec := range recommendedFlows {
+					if rec == flow.TargetTaskType || rec == flow.TargetRoomKey {
+						matched = true
+						break
+					}
+				}
+				if !matched {
+					slog.Info("area flow trigger: skipped (not recommended by agent)", "flow_id", flow.FlowID, "target_task_type", flow.TargetTaskType)
+					continue
+				}
+			}
+
 			// 4. Schema filter check.
 			if len(flow.SourceSchemaFilter) > 0 && string(flow.SourceSchemaFilter) != "null" {
 				if !jsonbContains(artifact.Content, flow.SourceSchemaFilter) {
@@ -710,10 +759,16 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 			}
 
 			// 5. Execute based on target type.
+			slog.Info("area flow trigger: processing flow", "flow_id", flow.FlowID, "target_type", flow.TargetType, "target_room_key", flow.TargetRoomKey, "target_box_id", flow.TargetBoxID)
 			switch flow.TargetType {
 			case "room":
 				targetRoom, err := s.store.GetAreaRoom(ctx, flow.AreaID, flow.TargetRoomKey)
-				if err != nil || !targetRoom.AcceptInboundFlows {
+				if err != nil {
+					slog.Warn("area flow trigger: get target room failed", "flow_id", flow.FlowID, "room_key", flow.TargetRoomKey, "error", err)
+					continue
+				}
+				if !targetRoom.AcceptInboundFlows {
+					slog.Warn("area flow trigger: target room not accepting inbound", "flow_id", flow.FlowID, "room_key", flow.TargetRoomKey)
 					continue
 				}
 				taskID, err := s.matrix.CreateAndAcceptTask(ctx, CreateFlowTaskParams{
@@ -730,8 +785,10 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 					SourceArtifactID: artifactID,
 				})
 				if err != nil {
+					slog.Warn("area flow trigger: create task failed", "flow_id", flow.FlowID, "error", err)
 					continue
 				}
+				slog.Info("area flow trigger: room flow task created", "flow_id", flow.FlowID, "task_id", taskID)
 				_, _ = s.store.WriteFlowEvent(ctx, FlowEventParams{
 					AreaID: flow.AreaID, FlowID: flow.FlowID,
 					SourceArtifactID: artifactID, TargetTaskID: taskID,
@@ -739,14 +796,17 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 
 			case "box":
 				if s.box == nil {
+					slog.Warn("area flow trigger: box service not wired", "flow_id", flow.FlowID)
 					continue
 				}
-				item, err := s.box.StoreItem(ctx, area.OwnerID, flow.TargetBoxID, StoreItemReq{
+				item, err := s.box.StoreItem(ctx, ar.AreaID, flow.TargetBoxID, StoreItemReq{
 					ArtifactID: artifactID,
 				})
 				if err != nil {
+					slog.Warn("area flow trigger: box store failed", "flow_id", flow.FlowID, "box_id", flow.TargetBoxID, "error", err)
 					continue
 				}
+				slog.Info("area flow trigger: box item stored", "flow_id", flow.FlowID, "item_id", item.ItemID)
 				_, _ = s.store.WriteFlowEvent(ctx, FlowEventParams{
 					AreaID: flow.AreaID, FlowID: flow.FlowID,
 					SourceArtifactID: artifactID, TargetTaskID: item.ItemID,

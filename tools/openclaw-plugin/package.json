@@ -1,0 +1,11 @@
+{
+  "name": "@matrix/openclaw-plugin",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Connect your OpenClaw agent to Matrix — auto-receive and execute tasks",
+  "main": "index.js",
+  "scripts": {
+    "start": "echo 'This is an OpenClaw plugin, not a standalone server'"
+  },
+  "dependencies": {}
+}

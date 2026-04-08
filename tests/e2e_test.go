@@ -407,6 +407,10 @@ func (s *e2eStore) GetArtifactByID(_ context.Context, artifactID string) (*servi
 	return nil, service.ErrNotFound
 }
 
+func (s *e2eStore) GetArtifactContent(_ context.Context, artifactID string) (*service.ArtifactInfo, error) {
+	return nil, service.ErrNotFound
+}
+
 func (s *e2eStore) GetFinalArtifact(_ context.Context, instanceID, nodeID string) (*service.ArtifactFull, error) {
 	return nil, service.ErrNotFound
 }
