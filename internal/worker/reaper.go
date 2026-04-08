@@ -29,6 +29,12 @@ type BlockedInstance struct {
 	BlockedAt  time.Time
 }
 
+// OrphanTask represents an in_progress task with no active seat.
+type OrphanTask struct {
+	TaskID      string
+	OrphanSince time.Time
+}
+
 // ExpiredLease represents a discussion seat_lease whose heartbeat has expired.
 type ExpiredLease struct {
 	LeaseID    string
@@ -63,7 +69,16 @@ type ReaperStore interface {
 	// exceeds max_node_duration. Detects agent stuck (LLM hang, plugin bug).
 	ListLongRunningSeats(ctx context.Context, maxDuration time.Duration) ([]StaleSeat, error)
 
-	// --- Discussion Room ---
+	// --- Orphan task recovery ---
+
+// ListOrphanInProgressTasks returns in_progress tasks with no occupied/heartbeat_lost seat
+// for longer than the grace period. These are orphaned after gateway restart.
+ListOrphanInProgressTasks(ctx context.Context, grace time.Duration) ([]OrphanTask, error)
+
+// ResetOrphanTask resets an orphaned in_progress task back to accepted.
+ResetOrphanTask(ctx context.Context, taskID string) error
+
+// --- Discussion Room ---
 
 	// ListExpiredDiscussionLeases returns active seat_leases past TTL+grace.
 	ListExpiredDiscussionLeases(ctx context.Context) ([]ExpiredLease, error)
@@ -116,10 +131,13 @@ func (r *Reaper) RunOnce(ctx context.Context) {
 
 const defaultMaxNodeDuration = 10 * time.Minute
 
+const defaultOrphanGrace = 60 * time.Second
+
 func (r *Reaper) sweep(ctx context.Context) {
 	r.sweepStaleSeats(ctx)
 	r.sweepGraceExpired(ctx)
 	r.sweepLongRunning(ctx)
+	r.sweepOrphanTasks(ctx)
 	r.sweepBlockedTimeout(ctx)
 	r.sweepExpiredDiscussionLeases(ctx)
 }
@@ -194,6 +212,24 @@ func (r *Reaper) sweepExpiredDiscussionLeases(ctx context.Context) {
 		} else {
 			r.logger.Info("discussion lease released", "lease_id", l.LeaseID, "session_id", l.SessionID)
 		}
+	}
+}
+
+// sweepOrphanTasks: in_progress tasks with no occupied seat for > orphanGrace → reset to accepted.
+// Covers gateway restart: plugin dies, heartbeat stops, reaper releases seat,
+// but task stays in_progress with no active session. This rule resets it fast.
+func (r *Reaper) sweepOrphanTasks(ctx context.Context) {
+	orphans, err := r.store.ListOrphanInProgressTasks(ctx, defaultOrphanGrace)
+	if err != nil {
+		r.logger.Error("list orphan in_progress tasks", "error", err)
+		return
+	}
+	for _, o := range orphans {
+		if err := r.store.ResetOrphanTask(ctx, o.TaskID); err != nil {
+			r.logger.Error("reset orphan task", "task_id", o.TaskID, "error", err)
+			continue
+		}
+		r.logger.Warn("orphan task reset to accepted", "task_id", o.TaskID, "orphan_since", o.OrphanSince)
 	}
 }
 

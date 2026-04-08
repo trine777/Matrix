@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -486,6 +487,38 @@ func (s *AdminStore) ListRooms(ctx context.Context, limit, offset int) ([]servic
 }
 
 func (s *AdminStore) ListTasks(ctx context.Context, status string, limit, offset int) ([]service.TaskListItem, error) {
+	// D21: Support comma-separated multi-status (e.g. "accepted,in_progress")
+	if status != "" && strings.Contains(status, ",") {
+		parts := strings.Split(status, ",")
+		statuses := make([]string, len(parts))
+		for i, p := range parts {
+			statuses[i] = strings.TrimSpace(p)
+		}
+		rows, err := s.pool.Query(ctx, `
+			SELECT task_id, task_type, status, requested_room_key, matched_room_definition_id, created_at, updated_at
+			FROM tasks WHERE status = ANY($1)
+			ORDER BY created_at DESC LIMIT $2 OFFSET $3`,
+			statuses, limit, offset)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		var out []service.TaskListItem
+		for rows.Next() {
+			var t service.TaskListItem
+			var reqKey, matchRoom pgtype.Text
+			var createdAt, updatedAt time.Time
+			if err := rows.Scan(&t.TaskID, &t.TaskType, &t.Status, &reqKey, &matchRoom, &createdAt, &updatedAt); err != nil {
+				return nil, err
+			}
+			t.RequestedRoomKey = reqKey.String
+			t.MatchedRoomDefinitionID = matchRoom.String
+			t.CreatedAt = createdAt.UTC().Format(time.RFC3339)
+			t.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+			out = append(out, t)
+		}
+		return out, nil
+	}
 	if status != "" {
 		rows, err := New(s.pool).ListTasksByStatus(ctx, ListTasksByStatusParams{
 			Status: TaskStatus(status),

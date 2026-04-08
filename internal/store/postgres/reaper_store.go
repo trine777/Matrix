@@ -394,3 +394,41 @@ func (s *ReaperStore) ReleaseLeaseAndPauseIfChair(ctx context.Context, leaseID, 
 
 	return tx.Commit(ctx)
 }
+
+// ListOrphanInProgressTasks finds in_progress tasks with no occupied/heartbeat_lost seat
+// for longer than the grace duration. These are orphaned after gateway restart.
+func (s *ReaperStore) ListOrphanInProgressTasks(ctx context.Context, grace time.Duration) ([]worker.OrphanTask, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT t.task_id, t.updated_at
+		FROM tasks t
+		WHERE t.status = 'in_progress'
+		  AND t.updated_at < now() - $1::interval
+		  AND NOT EXISTS (
+			SELECT 1 FROM room_instances ri
+			JOIN seats s ON s.instance_id = ri.instance_id
+			WHERE ri.task_id = t.task_id
+			  AND ri.status = 'running'
+			  AND s.status IN ('occupied', 'heartbeat_lost')
+		  )`, grace)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []worker.OrphanTask
+	for rows.Next() {
+		var o worker.OrphanTask
+		if err := rows.Scan(&o.TaskID, &o.OrphanSince); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, nil
+}
+
+// ResetOrphanTask resets an orphaned in_progress task back to accepted.
+func (s *ReaperStore) ResetOrphanTask(ctx context.Context, taskID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE tasks SET status = 'accepted', updated_at = now()
+		WHERE task_id = $1 AND status = 'in_progress'`, taskID)
+	return err
+}

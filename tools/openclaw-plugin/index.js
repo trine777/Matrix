@@ -14,7 +14,7 @@ const CHANNEL_ID = "matrix-mesh";
 const DEFAULT_ACCOUNT = "default";
 const HEARTBEAT_MS = 25_000;
 const MAX_SUBMIT_RETRIES = 3;
-const MAX_RECOVERY_ATTEMPTS = 3; // D21 Codex H-6: retry budget for in_progress recovery
+// Recovery is handled by server-side reaper (orphan task → accepted in 60s), not plugin-side poll.
 
 // --- Cost protection: hard limits on LLM dispatch ---
 const MAX_DISPATCHES_PER_HOUR = 120;  // max agent calls per hour (cascade: ~12 dispatches per user request)
@@ -230,15 +230,13 @@ const matrixMeshChannel = {
 
       const tracker = new TaskTracker();
       const limiter = new DispatchLimiter(MAX_DISPATCHES_PER_HOUR);
-      const recoveryAttempts = new Map(); // taskId → attempt count (D21 Codex H-6)
       let polling = false; // Reentrance guard (Codex H-6 fix)
 
       const poll = async () => {
         if (abortSignal?.aborted || polling) return;
         polling = true;
         try {
-          // D21: Poll both accepted and in_progress for session recovery
-          const tasks = await client.pollTasks("accepted,in_progress");
+          const tasks = await client.pollTasks("accepted");
 
           for (const task of tasks) {
             if (abortSignal?.aborted) break;
@@ -250,24 +248,12 @@ const matrixMeshChannel = {
             // Scope gate: room scope is authoritative (task_type is implicitly bounded by room).
             if (info.scope_rooms && !info.scope_rooms.includes(task.matched_room_definition_id)) continue;
 
-            // D21 Codex H-6: Recovery retry budget for in_progress tasks
-            if (task.status === "in_progress") {
-              const rKey = `recovery:${task.task_id}`;
-              const attempts = recoveryAttempts.get(rKey) || 0;
-              if (attempts >= MAX_RECOVERY_ATTEMPTS) continue; // exhausted, wait for reaper
-            }
-
             tracker.mark(task.task_id, "discovering");
-            log?.info?.(`[matrix-mesh] ${task.status === "in_progress" ? "Recovering" : "New"} task: ${task.task_id} (${task.task_type})`);
-            client.reportEvent("task_discovered", { task_id: task.task_id, task_type: task.task_type, recovery: task.status === "in_progress" });
+            log?.info?.(`[matrix-mesh] New task: ${task.task_id} (${task.task_type})`);
+            client.reportEvent("task_discovered", { task_id: task.task_id, task_type: task.task_type });
 
             try {
               const room = await client.enterRoom(task.task_id, task.matched_room_definition_id);
-              // D21: Clear recovery counter on success
-              recoveryAttempts.delete(`recovery:${task.task_id}`);
-              if (room.recovered) {
-                log?.info?.(`[matrix-mesh] Recovered session for ${task.task_id} (instance=${room.instance_id})`);
-              }
               const contract = room.contract || {};
 
               const session = new SessionActor({
@@ -316,11 +302,6 @@ const matrixMeshChannel = {
             } catch (err) {
               log?.error?.(`[matrix-mesh] Failed to enter room for ${task.task_id}: ${err.message}`);
               client.reportEvent("enter_room_failed", { task_id: task.task_id, error: err.message });
-              // D21: Track recovery attempts for in_progress tasks
-              if (task.status === "in_progress") {
-                const rKey = `recovery:${task.task_id}`;
-                recoveryAttempts.set(rKey, (recoveryAttempts.get(rKey) || 0) + 1);
-              }
               tracker.mark(task.task_id, "failed");
             }
           }

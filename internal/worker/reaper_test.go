@@ -71,6 +71,14 @@ func (m *mockReaperStore) ReleaseLeaseAndPauseIfChair(_ context.Context, _, _, _
 	return nil
 }
 
+func (m *mockReaperStore) ListOrphanInProgressTasks(_ context.Context, _ time.Duration) ([]OrphanTask, error) {
+	return nil, nil
+}
+
+func (m *mockReaperStore) ResetOrphanTask(_ context.Context, _ string) error {
+	return nil
+}
+
 // --- AC1: S5 — Stale heartbeat → heartbeat_lost ---
 
 func TestReaper_S5_HeartbeatLost(t *testing.T) {
