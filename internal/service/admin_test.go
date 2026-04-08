@@ -17,6 +17,7 @@ type mockStore struct {
 	rooms     map[string]bool
 
 	tasks         map[string]*TaskSummary
+	taskDetails   map[string]*TaskDetail
 	roomTaskTypes map[string][]string // roomDefID → accepted_task_types
 
 	createErr error // injectable error
@@ -224,6 +225,11 @@ func (m *mockStore) ListTasks(_ context.Context, _ string, _, _ int) ([]TaskList
 	return nil, nil
 }
 func (m *mockStore) GetTaskDetail(_ context.Context, taskID string) (*TaskDetail, error) {
+	if m.taskDetails != nil {
+		if d, ok := m.taskDetails[taskID]; ok {
+			return d, nil
+		}
+	}
 	return nil, ErrNotFound
 }
 
@@ -1069,5 +1075,171 @@ func TestAcceptTask_MissingFields(t *testing.T) {
 			_, err := svc.AcceptTask(context.Background(), tc.req)
 			assertValidationErr(t, err, tc.field)
 		})
+	}
+}
+
+// ============================================================
+// GetTaskDetail Tests
+// ============================================================
+
+func TestGetTaskDetail_Success(t *testing.T) {
+	store := newMockStore()
+	store.taskDetails = map[string]*TaskDetail{
+		"t-1": {
+			TaskID:    "t-1",
+			TaskType:  "seo",
+			Status:    "in_progress",
+			CreatedAt: "2026-04-01T00:00:00Z",
+			UpdatedAt: "2026-04-01T01:00:00Z",
+			Instances: []TaskInstanceItem{
+				{InstanceID: "inst-1", Status: "running", CurrentNode: "nt-1"},
+			},
+		},
+	}
+	svc := NewAdminService(store)
+
+	detail, err := svc.GetTaskDetail(context.Background(), "t-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if detail.TaskID != "t-1" {
+		t.Fatalf("expected t-1, got %s", detail.TaskID)
+	}
+	if len(detail.Instances) != 1 {
+		t.Fatalf("expected 1 instance, got %d", len(detail.Instances))
+	}
+}
+
+func TestGetTaskDetail_MissingTaskID(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	_, err := svc.GetTaskDetail(context.Background(), "")
+	assertValidationErr(t, err, "task_id")
+}
+
+func TestGetTaskDetail_NotFound(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	_, err := svc.GetTaskDetail(context.Background(), "nonexistent")
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got: %v", err)
+	}
+}
+
+func TestGetTaskDetail_WithWarnings(t *testing.T) {
+	store := newMockStore()
+	store.taskDetails = map[string]*TaskDetail{
+		"t-warn": {
+			TaskID:   "t-warn",
+			TaskType: "seo",
+			Status:   "in_progress",
+			Warnings: []string{"instance inst-1 is blocked", "instance inst-2 has been running for >10m"},
+			Instances: []TaskInstanceItem{
+				{InstanceID: "inst-1", Status: "blocked", CurrentNode: "nt-1"},
+				{InstanceID: "inst-2", Status: "running", CurrentNode: "nt-2"},
+			},
+		},
+	}
+	svc := NewAdminService(store)
+
+	detail, err := svc.GetTaskDetail(context.Background(), "t-warn")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(detail.Warnings) != 2 {
+		t.Fatalf("expected 2 warnings, got %d", len(detail.Warnings))
+	}
+}
+
+// ============================================================
+// ResetTask Tests
+// ============================================================
+
+func TestResetTask_Success_FromFailed(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "failed"},
+	}
+	svc := NewAdminService(store)
+
+	resp, err := svc.ResetTask(context.Background(), ResetTaskReq{
+		TaskID: "t-1", OperatorID: "admin-1", Reason: "retry after fix",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.TaskID != "t-1" {
+		t.Fatalf("expected t-1, got %s", resp.TaskID)
+	}
+	if resp.PreviousStatus != "failed" {
+		t.Fatalf("expected previous=failed, got %s", resp.PreviousStatus)
+	}
+	if resp.NewStatus != "accepted" {
+		t.Fatalf("expected new=accepted, got %s", resp.NewStatus)
+	}
+	if store.tasks["t-1"].Status != "accepted" {
+		t.Fatalf("task should be accepted, got %s", store.tasks["t-1"].Status)
+	}
+}
+
+func TestResetTask_Success_FromInProgress(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "in_progress"},
+	}
+	svc := NewAdminService(store)
+
+	resp, err := svc.ResetTask(context.Background(), ResetTaskReq{
+		TaskID: "t-1", OperatorID: "admin-1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.PreviousStatus != "in_progress" {
+		t.Fatalf("expected previous=in_progress, got %s", resp.PreviousStatus)
+	}
+}
+
+func TestResetTask_MissingFields(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	cases := []struct {
+		name  string
+		req   ResetTaskReq
+		field string
+	}{
+		{"no task_id", ResetTaskReq{OperatorID: "op"}, "task_id"},
+		{"no operator_id", ResetTaskReq{TaskID: "t"}, "operator_id"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := svc.ResetTask(context.Background(), tc.req)
+			assertValidationErr(t, err, tc.field)
+		})
+	}
+}
+
+func TestResetTask_TaskNotFound(t *testing.T) {
+	store := newMockStore()
+	store.tasks = make(map[string]*TaskSummary)
+	svc := NewAdminService(store)
+
+	_, err := svc.ResetTask(context.Background(), ResetTaskReq{
+		TaskID: "nonexistent", OperatorID: "admin-1",
+	})
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("expected ErrNotFound, got: %v", err)
+	}
+}
+
+func TestResetTask_WrongStatus(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-1": {TaskID: "t-1", TaskType: "seo", Status: "created"},
+	}
+	svc := NewAdminService(store)
+
+	_, err := svc.ResetTask(context.Background(), ResetTaskReq{
+		TaskID: "t-1", OperatorID: "admin-1",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for status=created, got: %v", err)
 	}
 }
