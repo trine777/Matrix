@@ -59,6 +59,10 @@ func (m *mockReaperStore) FailBlockedInstance(_ context.Context, instanceID, tas
 	return nil
 }
 
+func (m *mockReaperStore) ListLongRunningSeats(_ context.Context, _ time.Duration) ([]StaleSeat, error) {
+	return nil, nil
+}
+
 func (m *mockReaperStore) ListExpiredDiscussionLeases(_ context.Context) ([]ExpiredLease, error) {
 	return nil, nil
 }

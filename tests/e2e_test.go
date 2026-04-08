@@ -411,6 +411,14 @@ func (s *e2eStore) GetArtifactContent(_ context.Context, artifactID string) (*se
 	return nil, service.ErrNotFound
 }
 
+func (s *e2eStore) UpdateFlowHints(_ context.Context, _ string, _ json.RawMessage) error {
+	return nil
+}
+
+func (s *e2eStore) GetFlowHints(_ context.Context, _ string) (json.RawMessage, error) {
+	return nil, service.ErrNotFound
+}
+
 func (s *e2eStore) GetFinalArtifact(_ context.Context, instanceID, nodeID string) (*service.ArtifactFull, error) {
 	return nil, service.ErrNotFound
 }
@@ -877,6 +885,9 @@ func (m *mockReaperStoreE2E) ListTimedOutBlockedInstances(_ context.Context) ([]
 func (m *mockReaperStoreE2E) FailBlockedInstance(_ context.Context, instID, taskID string) error {
 	m.failCalls = append(m.failCalls, instID+":"+taskID)
 	return nil
+}
+func (m *mockReaperStoreE2E) ListLongRunningSeats(_ context.Context, _ time.Duration) ([]worker.StaleSeat, error) {
+	return nil, nil
 }
 func (m *mockReaperStoreE2E) ListExpiredDiscussionLeases(_ context.Context) ([]worker.ExpiredLease, error) {
 	return nil, nil

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"sort"
 	"sync/atomic"
 	"net/http"
@@ -103,6 +104,8 @@ type PluginStore interface {
 	GetLatestArtifact(ctx context.Context, instanceID, nodeID string) (*ArtifactInfo, error)
 	GetArtifactContent(ctx context.Context, artifactID string) (*ArtifactInfo, error)
 	HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error)
+	UpdateFlowHints(ctx context.Context, instanceID string, flowHints json.RawMessage) error
+	GetFlowHints(ctx context.Context, instanceID string) (json.RawMessage, error)
 	MaxRevision(ctx context.Context, taskID string) (int, error)
 
 	// Idempotency
@@ -1910,6 +1913,13 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	if gatePassed && !currentStep.IsFinal {
 		// BRANCH 4a: gate_passed + !is_final → advance to next node.
 		completedNodes := append(inst.CompletedNodes, inst.CurrentNode)
+
+		// Intent → Flow steering: if this is the first node (position 0),
+		// extract flow hints from artifact for OnArtifactProduced to use.
+		if currentStep.Position == 0 && artifact != nil {
+			s.extractAndStoreFlowHints(ctx, req.InstanceID, artifact.Content)
+		}
+
 		if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
 			Branch:         "advance",
 			InstanceID:     req.InstanceID,
@@ -2325,6 +2335,53 @@ func (s *PluginService) ForceReleaseSeat(ctx context.Context, req ForceReleaseSe
 		TaskID:           inst.TaskID,
 		RoomDefinitionID: task.MatchedRoomDefinitionID,
 	}, nil
+}
+
+// extractAndStoreFlowHints reads the first node's artifact and stores flow routing hints
+// on the instance. OnArtifactProduced reads these hints to selectively trigger flows.
+// Looks for: recommended_flows, matched_families, execution_plan.steps[].family
+func (s *PluginService) extractAndStoreFlowHints(ctx context.Context, instanceID string, content json.RawMessage) {
+	if len(content) == 0 {
+		return
+	}
+
+	var parsed struct {
+		RecommendedFlows []string `json:"recommended_flows"`
+		MatchedFamilies  []string `json:"matched_families"`
+		ExecutionPlan    *struct {
+			Steps []struct {
+				Family string `json:"family"`
+			} `json:"steps"`
+		} `json:"execution_plan"`
+	}
+	if err := json.Unmarshal(content, &parsed); err != nil {
+		return
+	}
+
+	// Priority: explicit recommended_flows > matched_families > execution_plan families
+	var hints []string
+	if len(parsed.RecommendedFlows) > 0 {
+		hints = parsed.RecommendedFlows
+	} else if len(parsed.MatchedFamilies) > 0 {
+		hints = parsed.MatchedFamilies
+	} else if parsed.ExecutionPlan != nil {
+		for _, step := range parsed.ExecutionPlan.Steps {
+			if step.Family != "" {
+				hints = append(hints, step.Family)
+			}
+		}
+	}
+
+	if len(hints) == 0 {
+		return
+	}
+
+	flowHints, _ := json.Marshal(map[string]any{"recommended_flows": hints})
+	if err := s.store.UpdateFlowHints(ctx, instanceID, flowHints); err != nil {
+		slog.Warn("flow hints: failed to store", "instance_id", instanceID, "error", err)
+	} else {
+		slog.Info("flow hints: stored from first node", "instance_id", instanceID, "hints", hints)
+	}
 }
 
 // --- TaskContract builder ---

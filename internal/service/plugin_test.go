@@ -256,6 +256,14 @@ func (m *mockPluginStore) GetArtifactContent(_ context.Context, artifactID strin
 	return nil, ErrNotFound
 }
 
+func (m *mockPluginStore) UpdateFlowHints(_ context.Context, _ string, _ json.RawMessage) error {
+	return nil
+}
+
+func (m *mockPluginStore) GetFlowHints(_ context.Context, _ string) (json.RawMessage, error) {
+	return nil, ErrNotFound
+}
+
 // --- Helpers ---
 
 func setupTestRoom(store *mockPluginStore) {
