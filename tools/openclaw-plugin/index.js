@@ -16,8 +16,8 @@ const HEARTBEAT_MS = 25_000;
 const MAX_SUBMIT_RETRIES = 3;
 
 // --- Cost protection: hard limits on LLM dispatch ---
-const MAX_DISPATCHES_PER_HOUR = 30;   // max agent calls per hour
-const MAX_DISPATCHES_PER_TASK = 5;    // max agent calls per single task (including retries/next_node)
+const MAX_DISPATCHES_PER_HOUR = 120;  // max agent calls per hour (cascade: ~12 dispatches per user request)
+const MAX_DISPATCHES_PER_TASK = 8;    // max agent calls per single task (multi-node + retries)
 
 class DispatchLimiter {
   constructor(perHour, perTask) {
@@ -225,8 +225,8 @@ const matrixMeshChannel = {
           for (const task of tasks) {
             if (abortSignal?.aborted) break;
             if (!tracker.isProcessable(task.task_id)) continue;
-            if (info.scope_task_types && !info.scope_task_types.includes(task.task_type)) continue;
             if (!task.matched_room_definition_id) continue;
+            // Scope gate: room scope is authoritative (task_type is implicitly bounded by room).
             if (info.scope_rooms && !info.scope_rooms.includes(task.matched_room_definition_id)) continue;
 
             tracker.mark(task.task_id, "discovering");
