@@ -129,7 +129,7 @@ func (r *Reaper) RunOnce(ctx context.Context) {
 	r.sweep(ctx)
 }
 
-const defaultMaxNodeDuration = 10 * time.Minute // node stall: no artifact for 10min = stuck
+const defaultMaxNodeDuration = 20 * time.Minute // node stall: no artifact for 20min = stuck
 
 const defaultOrphanGrace = 60 * time.Second
 
