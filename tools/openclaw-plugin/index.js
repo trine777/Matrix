@@ -422,6 +422,12 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
   const text = payload?.text || payload?.body
     || (Array.isArray(payload?.blocks) ? payload.blocks.map((b) => b.text || "").join("\n") : "")
     || "";
+  // H fix: Guard against heartbeat 409 race — session may have been terminated mid-flight
+  if (session.state === "failed" || !sessions.has(session.instanceId)) {
+    log?.warn?.(`[matrix-mesh] Session already dead for ${taskId}, dropping reply`);
+    return;
+  }
+
   if (!text) {
     log?.warn?.(`[matrix-mesh] Empty reply for ${taskId}, failing session`);
     try {
@@ -504,7 +510,7 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
 
       if (attempt < MAX_SUBMIT_RETRIES && channelRuntime && limiter?.canDispatch(taskId)?.allowed) {
         const retryMsg = `## Submission Failed (attempt ${attempt}/${MAX_SUBMIT_RETRIES})\n\nError: ${err.message}\n\nPlease revise your output and try again. Required fields: ${session.requiredFields.join(", ")}`;
-        limiter.record(taskId); // M6: count retry dispatch against limit to prevent runaway
+        // dispatchTaskToAgent will record the dispatch — don't double-count here (Codex MH fix)
         await dispatchTaskToAgent({ taskId, taskMessage: retryMsg, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
         return;
       }
