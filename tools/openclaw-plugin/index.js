@@ -376,21 +376,22 @@ async function dispatchTaskToAgent({ taskId, taskMessage, session, channelRuntim
   }
 
   const areaPeerId = `matrix-area-${areaId || accountId}`;
-  // Each node gets a completely isolated session — prevents context accumulation
-  const nodeSessionId = `${areaPeerId}-${session.instanceId}-${session.nodeId}`;
+  // Per-task session: nodes within one task share context (retry sees previous attempt).
+  // Context won't blow up because only node 0 carries raw data, subsequent nodes use small artifacts.
+  const taskSessionId = `${areaPeerId}-${session.instanceId}`;
 
   const ctxPayload = channelRuntime.reply?.finalizeInboundContext?.({
     Body: taskMessage,
     RawBody: taskMessage,
     CommandBody: taskMessage,
-    From: `matrix:${nodeSessionId}`,
+    From: `matrix:${taskSessionId}`,
     To: `matrix:agent`,
-    SessionKey: nodeSessionId,
+    SessionKey: taskSessionId,
     AccountId: accountId,
     ChatType: "direct",
-    ConversationLabel: `Matrix ${taskId} ${session.nodeId}`,
+    ConversationLabel: `Matrix ${taskId}`,
     SenderName: "Matrix",
-    SenderId: nodeSessionId,
+    SenderId: taskSessionId,
     Provider: CHANNEL_ID,
     Surface: CHANNEL_ID,
     OriginatingChannel: CHANNEL_ID,
