@@ -65,9 +65,9 @@ func (s *ReaperStore) ListStaleSeats(ctx context.Context) ([]worker.StaleSeat, e
 }
 
 func (s *ReaperStore) ListLongRunningSeats(ctx context.Context, maxDuration time.Duration) ([]worker.StaleSeat, error) {
-	// Find occupied seats with active heartbeat but current node running longer than maxDuration.
-	// Use instance.updated_at (refreshed on each node advance) instead of created_at,
-	// so multi-node workflows aren't killed just because the instance is old.
+	// Node stall detection: agent may be alive (heartbeat OK) but stuck on a node.
+	// Stalled = no artifact submitted on current node for > maxDuration.
+	// Uses GREATEST(instance.updated_at, last artifact time) as last-progress signal.
 	cutoff := time.Now().Add(-maxDuration)
 	rows, err := s.pool.Query(ctx,
 		`SELECT s.seat_id, s.instance_id, s.last_heartbeat, s.ttl, s.grace_period
@@ -75,7 +75,10 @@ func (s *ReaperStore) ListLongRunningSeats(ctx context.Context, maxDuration time
 		 JOIN room_instances i ON i.instance_id = s.instance_id
 		 WHERE s.status = 'occupied'
 		   AND i.status = 'running'
-		   AND i.updated_at < $1`, cutoff)
+		   AND GREATEST(
+		       i.updated_at,
+		       COALESCE((SELECT MAX(a.created_at) FROM artifacts a WHERE a.instance_id = s.instance_id), i.updated_at)
+		   ) < $1`, cutoff)
 	if err != nil {
 		return nil, err
 	}
