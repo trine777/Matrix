@@ -140,10 +140,8 @@ class TaskTracker {
     if (!entry) return true;
     // Completed: re-processable (covers human review rejection → re-accepted)
     if (entry.state === "completed") return true;
-    // Failed/blocked: cooldown 5 min before retry (prevents infinite pick-up loop)
-    if (entry.state === "failed" && Date.now() - entry.ts > 300_000) return true;
-    // blocked by limiter: never re-process automatically
-    if (entry.state === "blocked") return false;
+    // Failed/blocked: cooldown 5 min before retry (reaper will reset task to accepted)
+    if ((entry.state === "failed" || entry.state === "blocked") && Date.now() - entry.ts > 300_000) return true;
     // In-progress: not re-processable
     return false;
   }
