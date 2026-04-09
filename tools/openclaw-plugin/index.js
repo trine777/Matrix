@@ -423,12 +423,46 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
     || (Array.isArray(payload?.blocks) ? payload.blocks.map((b) => b.text || "").join("\n") : "")
     || "";
   if (!text) {
-    log?.warn?.(`[matrix-mesh] Empty reply for ${taskId}, ignoring`);
+    log?.warn?.(`[matrix-mesh] Empty reply for ${taskId}, failing session`);
+    try {
+      await session.client.blockInstance(session.instanceId, session.seatId, session.leaseGeneration, "agent_empty_reply");
+    } catch { /* best effort */ }
+    session.terminate("failed");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "failed");
     return;
   }
 
   log?.info?.(`[matrix-mesh] Agent reply for ${taskId}: ${text.slice(0, 100)}...`);
   session.client.reportEvent("agent_replied", { task_id: taskId, reply_length: text.length }, session.instanceId);
+
+  // M1: Detect agent provider errors before parsing — don't let timeout/401 become artifacts
+  const agentErrorPatterns = [
+    { pattern: "request timed out before a response was generated", label: "agent_timeout" },
+    { pattern: "authentication_error", label: "auth_error" },
+    { pattern: "rate_limit_exceeded", label: "rate_limit" },
+    { pattern: "context_length_exceeded", label: "context_overflow" },
+  ];
+  const lowerText = text.toLowerCase();
+  const agentError = agentErrorPatterns.find(p => lowerText.includes(p.pattern));
+  if (agentError) {
+    log?.error?.(`[matrix-mesh] Agent provider error for ${taskId}: ${agentError.label}`);
+    session.client.reportEvent("agent_provider_error", { task_id: taskId, error: agentError.label }, session.instanceId);
+    // Retry via dispatch if budget allows — agent may succeed on next attempt
+    if (limiter && limiter.canDispatch(taskId).allowed && channelRuntime) {
+      const retryMsg = `## Agent Error: ${agentError.label}\n\nYour previous response was an error from the provider. Please try again with the original task.`;
+      await dispatchTaskToAgent({ taskId, taskMessage: retryMsg, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
+      return;
+    }
+    // No retry budget — block instance
+    try {
+      await session.client.blockInstance(session.instanceId, session.seatId, session.leaseGeneration, agentError.label);
+    } catch { /* best effort */ }
+    session.terminate("failed");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "failed");
+    return;
+  }
 
   const { artifact } = parseAgentResponse(text, session.requiredFields);
 
@@ -468,8 +502,9 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
       log?.error?.(`[matrix-mesh] Submit ${attempt}/${MAX_SUBMIT_RETRIES} failed for ${taskId}: ${err.message}`);
       session.client.reportEvent("submit_failed", { task_id: taskId, attempt, error: err.message }, session.instanceId);
 
-      if (attempt < MAX_SUBMIT_RETRIES && channelRuntime) {
+      if (attempt < MAX_SUBMIT_RETRIES && channelRuntime && limiter?.canDispatch(taskId)?.allowed) {
         const retryMsg = `## Submission Failed (attempt ${attempt}/${MAX_SUBMIT_RETRIES})\n\nError: ${err.message}\n\nPlease revise your output and try again. Required fields: ${session.requiredFields.join(", ")}`;
+        limiter.record(taskId); // M6: count retry dispatch against limit to prevent runaway
         await dispatchTaskToAgent({ taskId, taskMessage: retryMsg, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
         return;
       }
@@ -516,7 +551,7 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
     // D21 G5: blocked = server already blocked instance + released seat. Stop heartbeat.
     session.terminate("paused");
     sessions.delete(session.instanceId);
-    if (tracker) tracker.mark(taskId, "completed"); // re-pick after resume
+    if (tracker) tracker.mark(taskId, "blocked"); // 5min cooldown then re-pick
     log?.info?.(`[matrix-mesh] Task ${taskId} blocked: ${result.blocked_reason || "unknown"}`);
     session.client.reportEvent("task_blocked", { task_id: taskId, reason: result.blocked_reason }, session.instanceId);
 
