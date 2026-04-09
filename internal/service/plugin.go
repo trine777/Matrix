@@ -2651,7 +2651,8 @@ func (s *PluginService) buildContract(
 			QualityChecks:  cell.QualityChecks,
 		},
 		Input: TaskContractInput{
-			TaskInput:         taskInput,
+			// Only first node gets raw task input. Subsequent nodes work from upstream artifacts.
+			TaskInput:         func() json.RawMessage { if currentStep.Position == 0 { return taskInput }; return nil }(),
 			UpstreamArtifacts: upstreamArtifacts,
 		},
 		Constraints: TaskContractConstr{
