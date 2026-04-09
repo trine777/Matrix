@@ -26,29 +26,39 @@ func NewReaperStore(pool Pool) *ReaperStore {
 }
 
 func (s *ReaperStore) ListStaleSeats(ctx context.Context) ([]worker.StaleSeat, error) {
-	q := New(s.pool)
-	// Find occupied seats whose last_heartbeat + ttl < now().
-	// ListStaleSeats takes a cutoff time — we pass now() so the DB compares
-	// last_heartbeat < cutoff. But TTL is per-seat, so we fetch all occupied seats
-	// with last_heartbeat older than (now - min possible TTL) and filter in Go.
-	// Actually, the query returns all occupied seats with last_heartbeat < $1.
-	// We need per-seat TTL check, so we pass now() and re-check in Go.
+	// Liveness = GREATEST(last_heartbeat, last_artifact_time, instance.updated_at).
+	// Even if heartbeat is blocked by LLM call, recent artifact submission or
+	// node advance proves the agent is alive. Only mark stale if ALL signals are old.
 	now := time.Now()
-	seats, err := q.ListStaleSeats(ctx, now)
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.seat_id, s.instance_id, s.last_heartbeat, s.ttl, s.grace_period,
+		       GREATEST(
+		           s.last_heartbeat,
+		           i.updated_at,
+		           COALESCE((SELECT MAX(a.created_at) FROM artifacts a WHERE a.instance_id = s.instance_id), s.last_heartbeat)
+		       ) AS last_activity
+		FROM seats s
+		JOIN room_instances i ON i.instance_id = s.instance_id
+		WHERE s.status = 'occupied'
+		  AND i.status = 'running'`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var result []worker.StaleSeat
-	for _, seat := range seats {
-		deadline := seat.LastHeartbeat.Add(time.Duration(seat.Ttl) * time.Second)
+	for rows.Next() {
+		var seat worker.StaleSeat
+		var ttl, grace int32
+		var lastActivity time.Time
+		if err := rows.Scan(&seat.SeatID, &seat.InstanceID, &seat.LastHeartbeat, &ttl, &grace, &lastActivity); err != nil {
+			return nil, err
+		}
+		seat.TTL = int(ttl)
+		seat.GracePeriod = int(grace)
+		// Use last_activity (not just last_heartbeat) to judge staleness
+		deadline := lastActivity.Add(time.Duration(ttl) * time.Second)
 		if now.After(deadline) {
-			result = append(result, worker.StaleSeat{
-				SeatID:        seat.SeatID,
-				InstanceID:    seat.InstanceID,
-				LastHeartbeat: seat.LastHeartbeat,
-				TTL:           int(seat.Ttl),
-				GracePeriod:   int(seat.GracePeriod),
-			})
+			result = append(result, seat)
 		}
 	}
 	return result, nil
@@ -94,24 +104,39 @@ func (s *ReaperStore) MarkHeartbeatLost(ctx context.Context, seatID string) erro
 }
 
 func (s *ReaperStore) ListGraceExpiredSeats(ctx context.Context) ([]worker.GraceExpiredSeat, error) {
-	q := New(s.pool)
 	now := time.Now()
-	// Pass now so we get all heartbeat_lost seats with last_heartbeat < now.
-	// Then filter per-seat by grace period.
-	seats, err := q.ListHeartbeatLostSeats(ctx, now)
+	// Use GREATEST(last_heartbeat, instance.updated_at, last_artifact) as liveness signal
+	rows, err := s.pool.Query(ctx, `
+		SELECT s.seat_id, s.instance_id, s.last_heartbeat, s.ttl, s.grace_period,
+		       GREATEST(
+		           s.last_heartbeat,
+		           COALESCE(i.updated_at, s.last_heartbeat),
+		           COALESCE((SELECT MAX(a.created_at) FROM artifacts a WHERE a.instance_id = s.instance_id), s.last_heartbeat)
+		       ) AS last_activity
+		FROM seats s
+		JOIN room_instances i ON i.instance_id = s.instance_id
+		WHERE s.status = 'heartbeat_lost'
+		  AND i.status = 'running'`)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	var result []worker.GraceExpiredSeat
-	for _, seat := range seats {
-		graceDeadline := seat.LastHeartbeat.Add(
-			time.Duration(seat.Ttl+seat.GracePeriod) * time.Second,
+	for rows.Next() {
+		var seatID, instanceID string
+		var lastHB, lastActivity time.Time
+		var ttl, grace int32
+		if err := rows.Scan(&seatID, &instanceID, &lastHB, &ttl, &grace, &lastActivity); err != nil {
+			return nil, err
+		}
+		graceDeadline := lastActivity.Add(
+			time.Duration(ttl+grace) * time.Second,
 		)
 		if now.After(graceDeadline) {
 			result = append(result, worker.GraceExpiredSeat{
-				SeatID:        seat.SeatID,
-				InstanceID:    seat.InstanceID,
-				LastHeartbeat: seat.LastHeartbeat,
+				SeatID:        seatID,
+				InstanceID:    instanceID,
+				LastHeartbeat: lastHB,
 			})
 		}
 	}
