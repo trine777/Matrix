@@ -130,9 +130,9 @@ func (r *Reaper) RunOnce(ctx context.Context) {
 }
 
 func (r *Reaper) sweep(ctx context.Context) {
-	r.sweepStaleSeats(ctx)
-	r.sweepGraceExpired(ctx)
-	r.sweepBlockedTimeout(ctx)
+	// Execution rooms: no interference. Matrix only dispatches and collects.
+	// Plugin/agent owns the execution lifecycle entirely.
+	// Only discussion room leases are managed (different lifecycle model).
 	r.sweepExpiredDiscussionLeases(ctx)
 }
 

@@ -984,28 +984,31 @@ func TestHeartbeat_Success(t *testing.T) {
 	}
 }
 
-func TestHeartbeat_StaleGeneration(t *testing.T) {
+func TestHeartbeat_StaleGeneration_NoConflict(t *testing.T) {
 	store := newMockPluginStore()
 	store.seats["seat-1"] = &SeatInfo{
 		SeatID:          "seat-1",
 		InstanceID:      "inst-1",
 		Status:          "occupied",
+		AgentID:         "agent-1",
 		LeaseGeneration: 2,
 	}
 	svc := NewPluginService(store)
 
-	_, err := svc.Heartbeat(context.Background(), HeartbeatReq{
+	resp, err := svc.Heartbeat(context.Background(), HeartbeatReq{
 		InstanceID:      "inst-1",
 		SeatID:          "seat-1",
-		LeaseGeneration: 1, // stale
+		LeaseGeneration: 1, // stale — but no conflict, uses server's lease
 	})
-	var ve *ValidationError
-	if !errors.As(err, &ve) {
-		t.Fatalf("expected ValidationError, got: %v", err)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if resp.Renewed != true {
+		t.Errorf("expected renewed=true")
 	}
 }
 
-func TestHeartbeat_SeatReleased(t *testing.T) {
+func TestHeartbeat_SeatReleased_NoConflict(t *testing.T) {
 	store := newMockPluginStore()
 	store.seats["seat-1"] = &SeatInfo{
 		SeatID: "seat-1",
@@ -1013,13 +1016,16 @@ func TestHeartbeat_SeatReleased(t *testing.T) {
 	}
 	svc := NewPluginService(store)
 
-	_, err := svc.Heartbeat(context.Background(), HeartbeatReq{
+	resp, err := svc.Heartbeat(context.Background(), HeartbeatReq{
 		InstanceID:      "inst-1",
 		SeatID:          "seat-1",
 		LeaseGeneration: 1,
 	})
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("expected ErrConflict, got: %v", err)
+	if err != nil {
+		t.Fatalf("expected no error, got: %v", err)
+	}
+	if resp.Renewed != false {
+		t.Errorf("expected renewed=false for released seat")
 	}
 }
 

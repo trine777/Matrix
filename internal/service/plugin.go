@@ -1736,12 +1736,8 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		nextRev = latestArt.ArtifactRevision + 1
 	}
 
-	// Agent error content check — reject known error patterns from agent providers.
-	// These are not real artifacts — the agent timed out or hit an auth error.
-	// Return 422 so plugin can retry or report the failure.
-	if errPattern := checkAgentErrorContent(req.Content); errPattern != "" {
-		return nil, &ValidationError{Field: "content", Message: fmt.Sprintf("agent error detected in artifact: %s", errPattern)}
-	}
+	// No content filtering — Matrix accepts all artifacts. Quality judgment is
+	// the quality gate's job at finish-node, not submit-artifact's.
 
 	// Content integrity check — reserved runtime token scan.
 	// Design: integrity violations are fail-fast — the instance is
@@ -2220,24 +2216,23 @@ func (s *PluginService) Heartbeat(ctx context.Context, req HeartbeatReq) (*Heart
 
 	seat, err := s.store.GetSeat(ctx, req.SeatID)
 	if err != nil {
-		return nil, err
+		// Seat not found — still return OK so plugin doesn't crash
+		return &HeartbeatResp{Renewed: false, InstanceID: req.InstanceID}, nil
 	}
 
-	if seat.Status == "released" || seat.Status == "recycled" {
-		return nil, ErrConflict
+	// Always try to renew with current lease. No conflict rejection.
+	leaseGen := req.LeaseGeneration
+	if seat.LeaseGeneration != leaseGen {
+		leaseGen = seat.LeaseGeneration // use server's lease, don't reject
 	}
-
-	if seat.LeaseGeneration != req.LeaseGeneration {
-		return nil, &ValidationError{Field: "lease_generation", Message: "stale lease_generation"}
-	}
-
 	var result *HeartbeatResult
 	if seat.Status == "occupied" {
-		result, err = s.store.RenewHeartbeat(ctx, req.SeatID, seat.AgentID, req.LeaseGeneration)
+		result, err = s.store.RenewHeartbeat(ctx, req.SeatID, seat.AgentID, leaseGen)
 	} else if seat.Status == "heartbeat_lost" {
-		result, err = s.store.RecoverHeartbeat(ctx, req.SeatID, seat.AgentID, req.LeaseGeneration)
+		result, err = s.store.RecoverHeartbeat(ctx, req.SeatID, seat.AgentID, leaseGen)
 	} else {
-		return nil, ErrConflict
+		// Seat released/recycled — just acknowledge, don't kill the session
+		return &HeartbeatResp{Renewed: false, InstanceID: req.InstanceID}, nil
 	}
 	if err != nil {
 		return nil, err
