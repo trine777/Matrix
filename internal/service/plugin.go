@@ -707,6 +707,29 @@ func init() {
 // digest against the integrity fingerprint.  It normalizes the input
 // through JSON decode to defeat unicode-escape bypasses (\uXXXX).
 // Returns true if a reserved token is detected (content must be frozen).
+// checkAgentErrorContent detects known agent error patterns that should not be accepted as artifacts.
+// Returns the error pattern if detected, empty string if content is clean.
+func checkAgentErrorContent(raw []byte) string {
+	s := strings.ToLower(string(raw))
+	patterns := []struct {
+		substr string
+		label  string
+	}{
+		{"request timed out before a response was generated", "agent_timeout"},
+		{"authentication_error: invalid api key", "auth_error"},
+		{"http 401", "http_401"},
+		{"rate_limit_exceeded", "rate_limit"},
+		{"context_length_exceeded", "context_overflow"},
+		{"internal_error", "provider_error"},
+	}
+	for _, p := range patterns {
+		if strings.Contains(s, p.substr) {
+			return p.label
+		}
+	}
+	return ""
+}
+
 func checkContentIntegrity(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -1711,6 +1734,13 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 	nextRev := 1
 	if latestArt != nil {
 		nextRev = latestArt.ArtifactRevision + 1
+	}
+
+	// Agent error content check — reject known error patterns from agent providers.
+	// These are not real artifacts — the agent timed out or hit an auth error.
+	// Return 422 so plugin can retry or report the failure.
+	if errPattern := checkAgentErrorContent(req.Content); errPattern != "" {
+		return nil, &ValidationError{Field: "content", Message: fmt.Sprintf("agent error detected in artifact: %s", errPattern)}
 	}
 
 	// Content integrity check — reserved runtime token scan.
