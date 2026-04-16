@@ -98,6 +98,7 @@ func (s *PluginStore) GetRoomDefinition(ctx context.Context, id string) (*servic
 		DispatchRules:     room.DispatchRules,
 		InputSchema:       room.InputSchema,
 		OutputSchema:      room.OutputSchema,
+		QualityGates:      room.QualityGates,
 	}, nil
 }
 
@@ -668,6 +669,25 @@ func (s *PluginStore) PersistFinishNode(ctx context.Context, p service.FinishNod
 	}
 	defer tx.Rollback(ctx)
 
+	// D26 CAS: Lock the instance row and verify expected state to prevent concurrent mutations.
+	// CurrentNode must always be set by callers — an empty value is a programming error, not a
+	// reason to skip the check.
+	if p.CurrentNode == "" {
+		return fmt.Errorf("CAS error: CurrentNode must be set by caller (InstanceID=%s)", p.InstanceID)
+	}
+	var lockedNode string
+	var lockedStatus RoomInstanceStatus
+	casErr := tx.QueryRow(ctx,
+		`SELECT current_node, status FROM room_instances WHERE instance_id = $1 FOR UPDATE`,
+		p.InstanceID).Scan(&lockedNode, &lockedStatus)
+	if casErr != nil {
+		return fmt.Errorf("CAS lock: %w", casErr)
+	}
+	if lockedNode != p.CurrentNode || lockedStatus != RoomInstanceStatusRunning {
+		return fmt.Errorf("CAS failed: expected node=%s status=running, got node=%s status=%s",
+			p.CurrentNode, lockedNode, string(lockedStatus))
+	}
+
 	q := New(tx)
 
 	switch p.Branch {
@@ -1121,6 +1141,152 @@ func (s *PluginStore) RecoverHeartbeat(ctx context.Context, seatID, agentID stri
 		TTLRemaining:    int(seat.Ttl),
 		LeaseGeneration: int(seat.LeaseGeneration),
 	}, nil
+}
+
+// --- D26: Discussion Gate store methods ---
+
+func (s *PluginStore) GetActiveGateApproval(ctx context.Context, instanceID, nodeID, gateID string) (*service.GateApproval, error) {
+	row := s.pool.QueryRow(ctx,
+		`SELECT approval_id, instance_id, node_id, gate_id, artifact_id, discussion_session_id,
+		        confirmed_count, resolution_type, status
+		 FROM discussion_gate_approvals
+		 WHERE instance_id = $1 AND node_id = $2 AND gate_id = $3 AND superseded = false
+		 LIMIT 1`, instanceID, nodeID, gateID)
+
+	var a service.GateApproval
+	err := row.Scan(&a.ApprovalID, &a.InstanceID, &a.NodeID, &a.GateID, &a.ArtifactID,
+		&a.DiscussionSessionID, &a.ConfirmedCount, &a.ResolutionType, &a.Status)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, service.ErrNotFound
+		}
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *PluginStore) SupersedeGateApproval(ctx context.Context, instanceID, nodeID, gateID string) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE discussion_gate_approvals SET superseded = true
+		 WHERE instance_id = $1 AND node_id = $2 AND gate_id = $3 AND superseded = false`,
+		instanceID, nodeID, gateID)
+	return err
+}
+
+func (s *PluginStore) CreateGateApproval(ctx context.Context, p service.CreateGateApprovalParams) (*service.GateApproval, error) {
+	b := make([]byte, 12)
+	_, _ = crand.Read(b)
+	approvalID := "gappr-" + hex.EncodeToString(b)
+
+	row := s.pool.QueryRow(ctx,
+		`INSERT INTO discussion_gate_approvals
+		 (approval_id, instance_id, node_id, gate_id, artifact_id, discussion_session_id,
+		  confirmed_count, resolution_type, status)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'approved')
+		 RETURNING approval_id, instance_id, node_id, gate_id, artifact_id, discussion_session_id,
+		           confirmed_count, resolution_type, status`,
+		approvalID, p.InstanceID, p.NodeID, p.GateID, p.ArtifactID,
+		p.DiscussionSessionID, p.ConfirmedCount, p.ResolutionType)
+
+	var a service.GateApproval
+	err := row.Scan(&a.ApprovalID, &a.InstanceID, &a.NodeID, &a.GateID, &a.ArtifactID,
+		&a.DiscussionSessionID, &a.ConfirmedCount, &a.ResolutionType, &a.Status)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *PluginStore) GetDiscussionSessionStatus(ctx context.Context, sessionID string) (string, string, error) {
+	row := s.pool.QueryRow(ctx,
+		`SELECT status, session_type FROM room_instances WHERE instance_id = $1`, sessionID)
+	var status RoomInstanceStatus
+	var sessionType string
+	err := row.Scan(&status, &sessionType)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", "", service.ErrNotFound
+		}
+		return "", "", err
+	}
+	return string(status), sessionType, nil
+}
+
+// GetDiscussionSessionSourceTaskID returns the source_task_id of the topic associated with the
+// given discussion session (room instance). Returns empty string (no error) when the session has
+// no topic or the topic has no source_task_id.
+func (s *PluginStore) GetDiscussionSessionSourceTaskID(ctx context.Context, sessionID string) (string, error) {
+	var sourceTaskID pgtype.Text
+	err := s.pool.QueryRow(ctx,
+		`SELECT t.source_task_id
+		 FROM room_instances ri
+		 JOIN topics t ON t.topic_id = ri.topic_id
+		 WHERE ri.instance_id = $1`,
+		sessionID).Scan(&sourceTaskID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Session has no associated topic (or session not found) — return empty, not an error.
+			return "", nil
+		}
+		return "", err
+	}
+	return sourceTaskID.String, nil
+}
+
+// ReplaceGateApproval atomically supersedes any existing active gate approval and inserts the new
+// one, ensuring no window where two active approvals coexist.
+func (s *PluginStore) ReplaceGateApproval(ctx context.Context, instanceID, nodeID, gateID string, p service.CreateGateApprovalParams) (*service.GateApproval, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Supersede existing active approvals: set both superseded flag AND status for consistency
+	// with the CHECK constraint (status IN ('approved','rejected','superseded')).
+	_, err = tx.Exec(ctx,
+		`UPDATE discussion_gate_approvals
+		 SET superseded = true, status = 'superseded'
+		 WHERE instance_id = $1 AND node_id = $2 AND gate_id = $3 AND superseded = false`,
+		instanceID, nodeID, gateID)
+	if err != nil {
+		return nil, fmt.Errorf("supersede old approval: %w", err)
+	}
+
+	// Insert new approval.
+	b := make([]byte, 12)
+	_, _ = crand.Read(b)
+	approvalID := "gappr-" + hex.EncodeToString(b)
+
+	var a service.GateApproval
+	err = tx.QueryRow(ctx,
+		`INSERT INTO discussion_gate_approvals
+		 (approval_id, instance_id, node_id, gate_id, artifact_id, discussion_session_id,
+		  confirmed_count, resolution_type, status)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'approved')
+		 RETURNING approval_id, instance_id, node_id, gate_id, artifact_id, discussion_session_id,
+		           confirmed_count, resolution_type, status`,
+		approvalID, p.InstanceID, p.NodeID, p.GateID, p.ArtifactID,
+		p.DiscussionSessionID, p.ConfirmedCount, p.ResolutionType,
+	).Scan(&a.ApprovalID, &a.InstanceID, &a.NodeID, &a.GateID, &a.ArtifactID,
+		&a.DiscussionSessionID, &a.ConfirmedCount, &a.ResolutionType, &a.Status)
+	if err != nil {
+		return nil, fmt.Errorf("create gate approval: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *PluginStore) CountAgreeConfirmations(ctx context.Context, sessionID string) (int, error) {
+	row := s.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM discussion_confirmations
+		 WHERE session_id = $1 AND stance = 'agree'`, sessionID)
+	var count int
+	err := row.Scan(&count)
+	return count, err
 }
 
 // --- Event log helper ---

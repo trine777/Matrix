@@ -11,6 +11,13 @@ import (
 
 // --- Mock PluginStore ---
 
+type discussionSessionMock struct {
+	status         string
+	sessionType    string
+	agreeCount     int
+	sourceTaskID   string
+}
+
 type mockPluginStore struct {
 	agents         map[string]bool             // "agentID:roomDefID" → verified (static auth)
 	verifiedAgents map[string]bool             // "agentID:roomDefID" → verified (session cache)
@@ -24,6 +31,10 @@ type mockPluginStore struct {
 	skills         map[string]*SkillInfo
 	artifacts      map[string]*ArtifactInfo   // "instanceID:nodeID" → latest
 	idemKeys       map[string]*IdempotencyHit // idempotency key → cached
+
+	// D26: Discussion Gate
+	gateApprovals      map[string]*GateApproval            // "instanceID:nodeID:gateID" → approval
+	discussionSessions map[string]*discussionSessionMock   // sessionID → mock info
 
 	// Context fetch override (default: success)
 	contextFetchResult *ContextFetchResult
@@ -40,18 +51,20 @@ type mockPluginStore struct {
 
 func newMockPluginStore() *mockPluginStore {
 	return &mockPluginStore{
-		agents:         make(map[string]bool),
-		verifiedAgents: make(map[string]bool),
-		rooms:          make(map[string]*RoomDefInfo),
-		tasks:          make(map[string]*TaskInfo),
-		instances:      make(map[string]*InstanceInfo),
-		seats:          make(map[string]*SeatInfo),
-		workflows:      make(map[string][]WorkflowStep),
-		nodes:          make(map[string]*NodeInfo),
-		cells:          make(map[string]*CellInfo),
-		skills:         make(map[string]*SkillInfo),
-		artifacts:      make(map[string]*ArtifactInfo),
-		idemKeys:       make(map[string]*IdempotencyHit),
+		agents:             make(map[string]bool),
+		verifiedAgents:     make(map[string]bool),
+		rooms:              make(map[string]*RoomDefInfo),
+		tasks:              make(map[string]*TaskInfo),
+		instances:          make(map[string]*InstanceInfo),
+		seats:              make(map[string]*SeatInfo),
+		workflows:          make(map[string][]WorkflowStep),
+		nodes:              make(map[string]*NodeInfo),
+		cells:              make(map[string]*CellInfo),
+		skills:             make(map[string]*SkillInfo),
+		artifacts:          make(map[string]*ArtifactInfo),
+		idemKeys:           make(map[string]*IdempotencyHit),
+		gateApprovals:      make(map[string]*GateApproval),
+		discussionSessions: make(map[string]*discussionSessionMock),
 	}
 }
 
@@ -271,6 +284,71 @@ func (m *mockPluginStore) GetRunningInstanceByTask(_ context.Context, _ string) 
 func (m *mockPluginStore) RenewSeatOnRecovery(_ context.Context, _ string, _ int) error { return nil }
 func (m *mockPluginStore) BlockInstance(_ context.Context, _ BlockInstanceParams) error  { return nil }
 func (m *mockPluginStore) TouchHeartbeat(_ context.Context, _ string) error              { return nil }
+
+// D26: Discussion Gate mock methods
+func (m *mockPluginStore) GetActiveGateApproval(_ context.Context, instanceID, nodeID, gateID string) (*GateApproval, error) {
+	key := instanceID + ":" + nodeID + ":" + gateID
+	if a, ok := m.gateApprovals[key]; ok {
+		return a, nil
+	}
+	return nil, ErrNotFound
+}
+func (m *mockPluginStore) SupersedeGateApproval(_ context.Context, instanceID, nodeID, gateID string) error {
+	key := instanceID + ":" + nodeID + ":" + gateID
+	delete(m.gateApprovals, key)
+	return nil
+}
+func (m *mockPluginStore) CreateGateApproval(_ context.Context, p CreateGateApprovalParams) (*GateApproval, error) {
+	a := &GateApproval{
+		ApprovalID:          "gappr-test-001",
+		InstanceID:          p.InstanceID,
+		NodeID:              p.NodeID,
+		GateID:              p.GateID,
+		ArtifactID:          p.ArtifactID,
+		DiscussionSessionID: p.DiscussionSessionID,
+		ConfirmedCount:      p.ConfirmedCount,
+		ResolutionType:      p.ResolutionType,
+		Status:              "approved",
+	}
+	key := p.InstanceID + ":" + p.NodeID + ":" + p.GateID
+	m.gateApprovals[key] = a
+	return a, nil
+}
+func (m *mockPluginStore) GetDiscussionSessionStatus(_ context.Context, sessionID string) (string, string, error) {
+	if info, ok := m.discussionSessions[sessionID]; ok {
+		return info.status, info.sessionType, nil
+	}
+	return "", "", ErrNotFound
+}
+func (m *mockPluginStore) CountAgreeConfirmations(_ context.Context, sessionID string) (int, error) {
+	if info, ok := m.discussionSessions[sessionID]; ok {
+		return info.agreeCount, nil
+	}
+	return 0, nil
+}
+func (m *mockPluginStore) GetDiscussionSessionSourceTaskID(_ context.Context, sessionID string) (string, error) {
+	if info, ok := m.discussionSessions[sessionID]; ok {
+		return info.sourceTaskID, nil
+	}
+	return "", nil
+}
+func (m *mockPluginStore) ReplaceGateApproval(_ context.Context, instanceID, nodeID, gateID string, p CreateGateApprovalParams) (*GateApproval, error) {
+	key := instanceID + ":" + nodeID + ":" + gateID
+	delete(m.gateApprovals, key)
+	a := &GateApproval{
+		ApprovalID:          "gappr-test-001",
+		InstanceID:          p.InstanceID,
+		NodeID:              p.NodeID,
+		GateID:              p.GateID,
+		ArtifactID:          p.ArtifactID,
+		DiscussionSessionID: p.DiscussionSessionID,
+		ConfirmedCount:      p.ConfirmedCount,
+		ResolutionType:      p.ResolutionType,
+		Status:              "approved",
+	}
+	m.gateApprovals[key] = a
+	return a, nil
+}
 
 // --- Helpers ---
 
@@ -1720,5 +1798,239 @@ func TestProcessGate_WithDeviations(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("deviation should include declared deviation, got %v", r.Deviation)
+	}
+}
+
+// ============================================================
+// D26: Discussion Gate tests
+// ============================================================
+
+func setupDiscussionGateTest(store *mockPluginStore, hasApproval bool, approvalArtifactID string, confirmedCount int) {
+	setupTestRoom(store)
+	// Add quality_gates with a discussion_consensus gate.
+	store.rooms["room-1"].QualityGates = json.RawMessage(`[{
+		"gate_id": "dg-review-1",
+		"applies_to": "nt-1",
+		"type": "discussion_consensus",
+		"layer": "soft",
+		"config": {"min_agents": 3, "min_speeches": 5}
+	}]`)
+
+	store.instances["inst-1"] = &InstanceInfo{
+		InstanceID:       "inst-1",
+		RoomDefinitionID: "room-1",
+		TaskID:           "task-1",
+		WorkflowPath:     "wf-1",
+		CurrentNode:      "nt-1",
+		RetryCount:       0,
+		Status:           "running",
+	}
+	store.tasks["task-1"] = &TaskInfo{
+		TaskID:                  "task-1",
+		Status:                  "in_progress",
+		MatchedRoomDefinitionID: "room-1",
+		InputPayload:            json.RawMessage(`{}`),
+	}
+	store.seats["seat-1"] = &SeatInfo{
+		SeatID:          "seat-1",
+		InstanceID:      "inst-1",
+		AgentID:         "agent-1",
+		Status:          "occupied",
+		LeaseGeneration: 1,
+	}
+	store.artifacts["inst-1:nt-1"] = &ArtifactInfo{
+		ArtifactID:       "art-1",
+		InstanceID:       "inst-1",
+		NodeID:           "nt-1",
+		ArtifactRevision: 1,
+		Content:          json.RawMessage(`{"result":"done"}`),
+	}
+
+	if hasApproval {
+		store.gateApprovals["inst-1:nt-1:dg-review-1"] = &GateApproval{
+			ApprovalID:          "gappr-test-001",
+			InstanceID:          "inst-1",
+			NodeID:              "nt-1",
+			GateID:              "dg-review-1",
+			ArtifactID:          approvalArtifactID,
+			DiscussionSessionID: "disc-sess-1",
+			ConfirmedCount:      confirmedCount,
+			ResolutionType:      "consensus",
+			Status:              "approved",
+		}
+	}
+}
+
+func TestFinishNode_DiscussionGate_NoApproval_ReturnsGate(t *testing.T) {
+	store := newMockPluginStore()
+	setupDiscussionGateTest(store, false, "", 0)
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-dg-1",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "discussion_gate" {
+		t.Fatalf("expected discussion_gate, got %s", resp.Result)
+	}
+}
+
+func TestFinishNode_DiscussionGate_ValidApproval_Advances(t *testing.T) {
+	store := newMockPluginStore()
+	setupDiscussionGateTest(store, true, "art-1", 5) // matching artifact, 5 confirmed >= 3 min_agents
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-dg-2",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "next_node" {
+		t.Fatalf("expected next_node (gate passed + not final), got %s", resp.Result)
+	}
+}
+
+func TestFinishNode_DiscussionGate_WrongArtifact_ReturnsGate(t *testing.T) {
+	store := newMockPluginStore()
+	setupDiscussionGateTest(store, true, "art-OLD", 5) // different artifact ID
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-dg-3",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "discussion_gate" {
+		t.Fatalf("expected discussion_gate (artifact mismatch), got %s", resp.Result)
+	}
+}
+
+func TestFinishNode_DiscussionGate_NoGateConfig_NormalAdvance(t *testing.T) {
+	store := newMockPluginStore()
+	setupFinishNodeTest(store, false, 0, 3, true) // normal test, no quality_gates on room
+	svc := NewPluginService(store)
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-dg-4",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "next_node" {
+		t.Fatalf("expected next_node (no discussion gate configured), got %s", resp.Result)
+	}
+}
+
+func TestRecordGateApproval_Success(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	store.rooms["room-1"].QualityGates = json.RawMessage(`[{
+		"gate_id": "dg-review-1",
+		"applies_to": "nt-1",
+		"type": "discussion_consensus",
+		"layer": "soft",
+		"config": {"min_agents": 3, "min_speeches": 5}
+	}]`)
+	store.instances["inst-1"] = &InstanceInfo{
+		InstanceID:       "inst-1",
+		RoomDefinitionID: "room-1",
+		TaskID:           "task-1",
+		WorkflowPath:     "wf-1",
+		CurrentNode:      "nt-1",
+		Status:           "running",
+	}
+	store.tasks["task-1"] = &TaskInfo{
+		TaskID:                  "task-1",
+		Status:                  "in_progress",
+		MatchedRoomDefinitionID: "room-1",
+	}
+	store.seats["seat-1"] = &SeatInfo{
+		SeatID:          "seat-1",
+		InstanceID:      "inst-1",
+		AgentID:         "agent-1",
+		Status:          "occupied",
+		LeaseGeneration: 1,
+	}
+	store.artifacts["inst-1:nt-1"] = &ArtifactInfo{
+		ArtifactID:       "art-1",
+		InstanceID:       "inst-1",
+		NodeID:           "nt-1",
+		ArtifactRevision: 1,
+		Content:          json.RawMessage(`{"result":"done"}`),
+	}
+	store.discussionSessions["disc-sess-1"] = &discussionSessionMock{
+		status:      "completed",
+		sessionType: "discussion",
+		agreeCount:  4,
+	}
+
+	svc := NewPluginService(store)
+	resp, err := svc.RecordGateApproval(context.Background(), RecordGateApprovalReq{
+		InstanceID:          "inst-1",
+		NodeID:              "nt-1",
+		GateID:              "dg-review-1",
+		ArtifactID:          "art-1",
+		DiscussionSessionID: "disc-sess-1",
+		SeatID:              "seat-1",
+		LeaseGeneration:     1,
+	}, "agent-1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Status != "approved" {
+		t.Fatalf("expected approved, got %s", resp.Status)
+	}
+	if resp.ConfirmedCount != 4 {
+		t.Fatalf("expected confirmed_count 4, got %d", resp.ConfirmedCount)
+	}
+}
+
+func TestRecordGateApproval_WrongSeat_Rejected(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	store.rooms["room-1"].QualityGates = json.RawMessage(`[{
+		"gate_id": "dg-review-1",
+		"applies_to": "nt-1",
+		"type": "discussion_consensus",
+		"layer": "soft",
+		"config": {"min_agents": 3, "min_speeches": 5}
+	}]`)
+	store.instances["inst-1"] = &InstanceInfo{
+		InstanceID:       "inst-1",
+		RoomDefinitionID: "room-1",
+		TaskID:           "task-1",
+		WorkflowPath:     "wf-1",
+		CurrentNode:      "nt-1",
+		Status:           "running",
+	}
+	store.seats["seat-1"] = &SeatInfo{
+		SeatID:          "seat-1",
+		InstanceID:      "inst-1",
+		AgentID:         "agent-1",
+		Status:          "occupied",
+		LeaseGeneration: 1,
+	}
+
+	svc := NewPluginService(store)
+	// Wrong agent — agent-2 instead of agent-1
+	_, err := svc.RecordGateApproval(context.Background(), RecordGateApprovalReq{
+		InstanceID:          "inst-1",
+		NodeID:              "nt-1",
+		GateID:              "dg-review-1",
+		ArtifactID:          "art-1",
+		DiscussionSessionID: "disc-sess-1",
+		SeatID:              "seat-1",
+		LeaseGeneration:     1,
+	}, "agent-2")
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden, got: %v", err)
 	}
 }

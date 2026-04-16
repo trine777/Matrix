@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Matrix Cockpit</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0a0e14; --panel: #131822; --border: #1f2937; --text: #e6edf3;
+  --dim: #7d8590; --accent: #58a6ff;
+  --green: #3fb950; --yellow: #e3b341; --red: #f85149;
+  --mono: 'SF Mono', Monaco, Consolas, monospace;
+}
+body {
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  font-size: 13px; line-height: 1.5;
+  min-height: 100vh; padding: 16px;
+}
+
+/* Header */
+.header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; margin-bottom: 16px;
+}
+.header-title { font-size: 16px; font-weight: 600; letter-spacing: 0.5px; }
+.header-title .area { color: var(--dim); font-weight: 400; margin-left: 8px; }
+.health-badge {
+  padding: 4px 12px; border-radius: 4px; font-weight: 700;
+  font-family: var(--mono); font-size: 12px; letter-spacing: 1px;
+}
+.health-badge.green { background: rgba(63,185,80,.15); color: var(--green); border: 1px solid var(--green); }
+.health-badge.yellow { background: rgba(227,179,65,.15); color: var(--yellow); border: 1px solid var(--yellow); }
+.health-badge.red { background: rgba(248,81,73,.15); color: var(--red); border: 1px solid var(--red); }
+
+/* 3D Axes Panel — the defining feature */
+.axes {
+  display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;
+  margin-bottom: 16px;
+}
+.axis {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; padding: 12px;
+}
+.axis-label {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 2px;
+  color: var(--dim); margin-bottom: 8px; font-family: var(--mono);
+}
+.axis-label .axis-letter {
+  display: inline-block; width: 18px; height: 18px; line-height: 18px;
+  text-align: center; background: var(--accent); color: var(--bg);
+  border-radius: 3px; font-weight: 700; margin-right: 6px;
+}
+.axis-options { display: flex; flex-wrap: wrap; gap: 4px; }
+.axis-option {
+  padding: 6px 10px; background: transparent; border: 1px solid var(--border);
+  color: var(--dim); border-radius: 4px; cursor: pointer;
+  font-size: 12px; transition: all 0.15s;
+}
+.axis-option:hover { border-color: var(--accent); color: var(--text); }
+.axis-option.active {
+  background: var(--accent); color: var(--bg); border-color: var(--accent);
+  font-weight: 600;
+}
+.axis-option .hint { color: inherit; opacity: 0.6; margin-left: 4px; font-size: 10px; }
+
+/* Position indicator — "you are here" */
+.position {
+  font-family: var(--mono); font-size: 12px; color: var(--dim);
+  padding: 8px 16px; background: var(--panel);
+  border-left: 3px solid var(--accent); border-radius: 4px;
+  margin-bottom: 16px;
+}
+.position .coord { color: var(--accent); font-weight: 600; }
+.position .sep { color: var(--border); margin: 0 6px; }
+
+/* Content area */
+.content {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 6px; padding: 20px; min-height: 400px;
+}
+
+/* Grid view (Y=概览, Z=观) */
+.grid-3x3 {
+  display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px;
+  margin-bottom: 20px;
+}
+.grid-cell {
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 14px; cursor: pointer;
+  transition: transform 0.15s, border-color 0.15s;
+}
+.grid-cell:hover { transform: translateY(-2px); border-color: var(--accent); }
+.grid-cell.green { border-left: 4px solid var(--green); }
+.grid-cell.yellow { border-left: 4px solid var(--yellow); }
+.grid-cell.red { border-left: 4px solid var(--red); }
+.cell-coord {
+  font-family: var(--mono); font-size: 10px; color: var(--dim);
+  text-transform: uppercase; letter-spacing: 1px; margin-bottom: 6px;
+}
+.cell-title { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+.cell-label { color: var(--dim); font-size: 12px; }
+
+.mcp-row {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 12px 14px; display: flex; align-items: center; gap: 12px;
+}
+.mcp-row.green { border-left: 4px solid var(--green); }
+.mcp-row.yellow { border-left: 4px solid var(--yellow); }
+.mcp-row.red { border-left: 4px solid var(--red); }
+
+/* Issues (Z=断) */
+.issues-list { display: flex; flex-direction: column; gap: 8px; }
+.issue {
+  background: var(--bg); border: 1px solid var(--border);
+  border-radius: 6px; padding: 12px 14px;
+  display: flex; gap: 12px; align-items: flex-start;
+}
+.issue.high { border-left: 4px solid var(--red); }
+.issue.medium { border-left: 4px solid var(--yellow); }
+.issue.low { border-left: 4px solid var(--dim); }
+.issue-sev {
+  font-family: var(--mono); font-size: 10px; font-weight: 700;
+  padding: 2px 6px; border-radius: 3px;
+}
+.issue-sev.high { background: var(--red); color: var(--bg); }
+.issue-sev.medium { background: var(--yellow); color: var(--bg); }
+.issue-sev.low { background: var(--dim); color: var(--bg); }
+.issue-body { flex: 1; }
+.issue-msg { font-size: 13px; margin-bottom: 4px; }
+.issue-action { color: var(--dim); font-size: 11px; margin-bottom: 4px; }
+.issue-coord {
+  font-family: var(--mono); font-size: 10px; color: var(--accent);
+  text-decoration: none;
+}
+.issue-coord:hover { text-decoration: underline; }
+
+/* Actions (Z=行) */
+.actions-list { display: flex; flex-direction: column; gap: 8px; }
+.action {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+  padding: 12px 14px; display: flex; justify-content: space-between; align-items: center;
+}
+.action-info { flex: 1; }
+.action-name { font-weight: 600; margin-bottom: 2px; }
+.action-desc { color: var(--dim); font-size: 11px; }
+.action-tag {
+  font-family: var(--mono); font-size: 10px; padding: 2px 6px;
+  border-radius: 3px; margin-left: 8px;
+}
+.action-tag.view { background: rgba(88,166,255,.15); color: var(--accent); }
+.action-tag.operate { background: rgba(227,179,65,.15); color: var(--yellow); }
+.action-tag.govern { background: rgba(248,81,73,.15); color: var(--red); }
+.action-btn {
+  padding: 6px 14px; background: var(--accent); color: var(--bg);
+  border: none; border-radius: 4px; cursor: pointer; font-weight: 600; font-size: 12px;
+}
+.action-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* Setup form */
+.setup {
+  max-width: 400px; margin: 80px auto; background: var(--panel);
+  border: 1px solid var(--border); border-radius: 6px; padding: 24px;
+}
+.setup h2 { font-size: 18px; margin-bottom: 16px; }
+.setup label { display: block; font-size: 12px; color: var(--dim); margin-bottom: 4px; }
+.setup input {
+  width: 100%; padding: 8px 10px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); border-radius: 4px; font-family: var(--mono);
+  font-size: 12px; margin-bottom: 12px;
+}
+.setup button {
+  width: 100%; padding: 10px; background: var(--accent); color: var(--bg);
+  border: none; border-radius: 4px; cursor: pointer; font-weight: 600;
+}
+
+.footer {
+  margin-top: 16px; padding: 8px 16px; color: var(--dim); font-size: 11px;
+  font-family: var(--mono); text-align: right;
+}
+
+.empty { color: var(--dim); text-align: center; padding: 40px; font-style: italic; }
+.error { color: var(--red); padding: 12px; background: rgba(248,81,73,.1); border-radius: 4px; margin-bottom: 12px; }
+
+/* Section title */
+.section-title {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 2px;
+  color: var(--dim); margin-bottom: 10px; font-family: var(--mono);
+}
+</style>
+</head>
+<body>
+
+<div id="setup" class="setup" style="display:none">
+  <h2>Matrix Cockpit 登录</h2>
+  <label>API 地址</label>
+  <input id="api-base" value="https://matrix-os-test.fly.dev">
+  <label>JWT Token</label>
+  <input id="jwt-input" placeholder="Bearer token">
+  <label>Area ID</label>
+  <input id="area-input" value="area-3ddc7cfbc5fa73691b3ef271">
+  <button onclick="saveAndLoad()">连接</button>
+</div>
+
+<div id="app" style="display:none">
+  <!-- Header -->
+  <div class="header">
+    <div class="header-title">
+      MATRIX COCKPIT
+      <span class="area" id="area-name">—</span>
+    </div>
+    <div id="health-badge" class="health-badge">—</div>
+  </div>
+
+  <!-- 3 Axes — the 3D navigation -->
+  <div class="axes">
+    <div class="axis">
+      <div class="axis-label"><span class="axis-letter">X</span>实体 (where)</div>
+      <div class="axis-options" id="x-options">
+        <button class="axis-option active" data-x="area">Area</button>
+        <button class="axis-option" data-x="room">Room</button>
+        <button class="axis-option" data-x="flow">Flow</button>
+        <button class="axis-option" data-x="task">Task</button>
+        <button class="axis-option" data-x="seat">Seat</button>
+        <button class="axis-option" data-x="mcp">MCP</button>
+      </div>
+    </div>
+    <div class="axis">
+      <div class="axis-label"><span class="axis-letter">Y</span>深度 (how deep)</div>
+      <div class="axis-options" id="y-options">
+        <button class="axis-option active" data-y="overview">概览</button>
+        <button class="axis-option" data-y="detail">详情</button>
+        <button class="axis-option" data-y="trace">溯源</button>
+      </div>
+    </div>
+    <div class="axis">
+      <div class="axis-label"><span class="axis-letter">Z</span>意图 (what for)</div>
+      <div class="axis-options" id="z-options">
+        <button class="axis-option active" data-z="observe">观</button>
+        <button class="axis-option" data-z="diagnose">断</button>
+        <button class="axis-option" data-z="act">行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Position: "you are here" -->
+  <div class="position" id="position">位置: —</div>
+
+  <!-- Content area -->
+  <div class="content" id="content">
+    <div class="empty">加载中…</div>
+  </div>
+
+  <div class="footer">
+    <span id="last-refresh">—</span> · 自动刷新 30s ·
+    <a href="#" onclick="clearAuth()" style="color:var(--dim)">退出</a>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// State
+// ============================================================
+let state = {
+  apiBase: '',
+  token: '',
+  areaId: '',
+  data: null,
+  coord: { x: 'area', y: 'overview', z: 'observe' },
+};
+
+const ENTITY_LABEL = { area: 'Area', room: 'Room', flow: 'Flow', task: 'Task', seat: 'Seat', mcp: 'MCP' };
+const DEPTH_LABEL = { overview: '概览', detail: '详情', trace: '溯源' };
+const INTENT_LABEL = { observe: '观', diagnose: '断', act: '行' };
+const PRODUCT_CELL_NAMES = {
+  'construction.kernel':  '构界·内核 规则书健康',
+  'construction.product': '构界·产品 能力图谱',
+  'construction.surface': '构界·外观 变更日志',
+  'engineering.kernel':   '铸形·内核 引擎仪表',
+  'engineering.product':  '铸形·产品 吞吐看板',
+  'engineering.surface':  '铸形·外观 活动流',
+  'runtime.kernel':       '行世·内核 质量门禁',
+  'runtime.product':      '行世·产品 交付记录',
+  'runtime.surface':      '行世·外观 注意力板',
+  'mcp.kernel':           'MCP 挂载状态',
+};
+
+// ============================================================
+// Setup / Auth
+// ============================================================
+function init() {
+  const saved = localStorage.getItem('cockpit');
+  if (saved) {
+    const s = JSON.parse(saved);
+    state.apiBase = s.apiBase; state.token = s.token; state.areaId = s.areaId;
+    showApp();
+    fetchDashboard();
+  } else {
+    document.getElementById('setup').style.display = 'block';
+  }
+}
+
+function saveAndLoad() {
+  state.apiBase = document.getElementById('api-base').value.trim();
+  state.token = document.getElementById('jwt-input').value.trim();
+  state.areaId = document.getElementById('area-input').value.trim();
+  localStorage.setItem('cockpit', JSON.stringify({
+    apiBase: state.apiBase, token: state.token, areaId: state.areaId
+  }));
+  showApp();
+  fetchDashboard();
+}
+
+function clearAuth() {
+  localStorage.removeItem('cockpit');
+  location.reload();
+}
+
+function showApp() {
+  document.getElementById('setup').style.display = 'none';
+  document.getElementById('app').style.display = 'block';
+  document.getElementById('area-name').textContent = state.areaId;
+}
+
+// ============================================================
+// Data fetch
+// ============================================================
+async function fetchDashboard() {
+  const since = new Date(Date.now() - 30*24*3600*1000).toISOString();
+  const url = `${state.apiBase}/api/cockpit?area_id=${encodeURIComponent(state.areaId)}&since=${since}`;
+  try {
+    const res = await fetch(url, { headers: { 'Authorization': 'Bearer ' + state.token } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    state.data = await res.json();
+    document.getElementById('last-refresh').textContent = new Date().toLocaleTimeString();
+    render();
+  } catch (e) {
+    document.getElementById('content').innerHTML = `<div class="error">加载失败: ${e.message}</div>`;
+  }
+}
+
+// ============================================================
+// Axis wiring
+// ============================================================
+document.querySelectorAll('#x-options .axis-option').forEach(btn => {
+  btn.onclick = () => { setAxis('x', btn.dataset.x); };
+});
+document.querySelectorAll('#y-options .axis-option').forEach(btn => {
+  btn.onclick = () => { setAxis('y', btn.dataset.y); };
+});
+document.querySelectorAll('#z-options .axis-option').forEach(btn => {
+  btn.onclick = () => { setAxis('z', btn.dataset.z); };
+});
+
+function setAxis(axis, value) {
+  state.coord[axis] = value;
+  // Update UI
+  document.querySelectorAll(`#${axis}-options .axis-option`).forEach(b => {
+    b.classList.toggle('active', b.dataset[axis] === value);
+  });
+  render();
+}
+
+// ============================================================
+// Render
+// ============================================================
+function render() {
+  if (!state.data) return;
+  const d = state.data;
+  const { x, y, z } = state.coord;
+
+  // Health badge
+  const health = d.diagnosis?.health || 'green';
+  const badge = document.getElementById('health-badge');
+  badge.className = 'health-badge ' + health;
+  badge.textContent = health.toUpperCase();
+
+  // Position indicator
+  document.getElementById('position').innerHTML = `
+    位置: <span class="coord">${ENTITY_LABEL[x]}</span>
+    <span class="sep">›</span>
+    <span class="coord">${DEPTH_LABEL[y]}</span>
+    <span class="sep">›</span>
+    <span class="coord">${INTENT_LABEL[z]}</span>
+  `;
+
+  // Content: dispatch on (X, Y, Z)
+  const content = document.getElementById('content');
+  content.innerHTML = renderContent(x, y, z, d);
+  wireContentActions();
+}
+
+function renderContent(x, y, z, d) {
+  // Z=行 — actions
+  if (z === 'act') return renderActions(x, y, d);
+  // Z=断 — diagnosis issues filtered by X
+  if (z === 'diagnose') return renderDiagnosis(x, y, d);
+  // Z=观 — observation
+  return renderObserve(x, y, d);
+}
+
+// --- Z=观 ---
+function renderObserve(x, y, d) {
+  // Area overview: the 3×3 + MCP grid
+  if (x === 'area' && y === 'overview') {
+    return render3x3Grid(d.diagnosis);
+  }
+  if (x === 'area' && y === 'detail') {
+    return `<div class="section-title">Area 详情 — 产品 3×3 原始数据</div>${renderJSON({
+      construction: d.construction, engineering: d.engineering, runtime: d.runtime, mcp: d.mcp
+    })}`;
+  }
+  if (x === 'area' && y === 'trace') {
+    const changes = d.construction?.surface || [];
+    return `<div class="section-title">Area 时间线 — 变更日志</div>${renderChangeLog(changes)}`;
+  }
+
+  // Room views
+  if (x === 'room') {
+    return renderRoomView(y, d);
+  }
+
+  // Flow views
+  if (x === 'flow') {
+    return renderFlowView(y, d);
+  }
+
+  // Task views
+  if (x === 'task') {
+    return renderTaskView(y, d);
+  }
+
+  // Seat views
+  if (x === 'seat') {
+    return renderSeatView(y, d);
+  }
+
+  // MCP views
+  if (x === 'mcp') {
+    return renderMCPView(y, d);
+  }
+
+  return '<div class="empty">该坐标 (X,Y) 的视图未实现</div>';
+}
+
+function render3x3Grid(diagnosis) {
+  if (!diagnosis) return '<div class="empty">暂无诊断数据</div>';
+  const grid = diagnosis.grid || [];
+  let html = '<div class="section-title">产品 3×3 + MCP · 健康概览</div>';
+  html += '<div class="grid-3x3">';
+  // 9 cells
+  const productCells = grid.filter(g => g.coord.x !== 'mcp');
+  for (const cell of productCells) {
+    const name = PRODUCT_CELL_NAMES[`${cell.coord.x}.${cell.coord.y}`] || `${cell.coord.x}.${cell.coord.y}`;
+    html += `
+      <div class="grid-cell ${cell.color}">
+        <div class="cell-coord">${cell.coord.x} · ${cell.coord.y}</div>
+        <div class="cell-title">${name}</div>
+        <div class="cell-label">${cell.label}</div>
+      </div>`;
+  }
+  html += '</div>';
+  // MCP
+  const mcpCell = grid.find(g => g.coord.x === 'mcp');
+  if (mcpCell) {
+    html += `
+      <div class="mcp-row ${mcpCell.color}">
+        <div class="cell-coord">MCP · kernel</div>
+        <div style="flex:1"><strong>外接工具</strong> · ${mcpCell.label}</div>
+      </div>`;
+  }
+  return html;
+}
+
+function renderRoomView(y, d) {
+  const rooms = d.engineering?.product?.by_room || [];
+  const capacity = d.construction?.product?.rooms_capacity || [];
+  if (y === 'overview') {
+    if (rooms.length === 0) return '<div class="empty">没有 Room 数据</div>';
+    return `<div class="section-title">Room 列表</div>` + rooms.map(r => {
+      const failRate = r.created ? (r.failed / r.created) : 0;
+      const color = failRate > 0.5 ? 'red' : failRate > 0.3 ? 'yellow' : 'green';
+      return `
+        <div class="grid-cell ${color}" style="margin-bottom:8px">
+          <div class="cell-title">${r.room_key}</div>
+          <div class="cell-label">
+            ${r.created} tasks · ${r.completed} done · ${r.failed} failed (${(failRate*100).toFixed(0)}%)
+            · avg ${(r.avg_duration_s/60).toFixed(1)} min
+          </div>
+        </div>`;
+    }).join('');
+  }
+  if (y === 'detail') return renderJSON({ rooms, capacity });
+  if (y === 'trace') return '<div class="empty">Room 版本演进 — v0.2 待实现</div>';
+}
+
+function renderFlowView(y, d) {
+  const flows = d.construction?.product?.flow_graph || [];
+  if (y === 'overview') {
+    if (flows.length === 0) return '<div class="empty">没有定义的 Flow</div>';
+    return `<div class="section-title">Flow 规则图</div>` + flows.map(f => `
+      <div class="grid-cell green" style="margin-bottom:8px">
+        <div class="cell-label" style="font-family:var(--mono)">
+          ${f.from} <span style="color:var(--accent)">→</span> ${f.to}
+          <span style="color:var(--dim);margin-left:8px">[${f.type}]</span>
+        </div>
+      </div>`).join('');
+  }
+  if (y === 'detail') {
+    return `<div class="section-title">Flow 触发统计</div>
+      <div class="grid-cell green"><div class="cell-label">
+        时间段内触发 ${d.engineering?.product?.flow_triggers || 0} 次
+      </div></div>`;
+  }
+  if (y === 'trace') return '<div class="empty">单次 flow 上下游链路 — 需要 flow_id，v0.2</div>';
+}
+
+function renderTaskView(y, d) {
+  const live = d.engineering?.surface?.live_agents || [];
+  const events = d.engineering?.surface?.recent_events || [];
+  if (y === 'overview') {
+    const ep = d.engineering?.product || {};
+    return `<div class="section-title">Task 概况</div>
+      <div class="grid-3x3">
+        <div class="grid-cell green"><div class="cell-title">${ep.tasks_created||0}</div><div class="cell-label">Created</div></div>
+        <div class="grid-cell green"><div class="cell-title">${ep.tasks_completed||0}</div><div class="cell-label">Completed</div></div>
+        <div class="grid-cell ${(ep.tasks_failed||0) > 10 ? 'red' : 'yellow'}"><div class="cell-title">${ep.tasks_failed||0}</div><div class="cell-label">Failed</div></div>
+      </div>
+      <div class="section-title" style="margin-top:16px">进行中的 Task (${live.length})</div>
+      ${live.map(a => `
+        <div class="grid-cell yellow" style="margin-bottom:6px">
+          <div class="cell-label" style="font-family:var(--mono);font-size:11px">
+            ${a.task_id} · ${a.room_key}/${a.current_node} · ${a.agent_id}
+          </div>
+        </div>`).join('')}`;
+  }
+  if (y === 'detail') return renderJSON({ live_agents: live });
+  if (y === 'trace') {
+    return `<div class="section-title">最近事件时间线</div>
+      <div style="font-family:var(--mono);font-size:11px">
+      ${events.map(e => `
+        <div style="padding:4px 0;border-bottom:1px solid var(--border);color:var(--dim)">
+          <span style="color:var(--accent)">${new Date(e.at).toLocaleString()}</span>
+          · ${e.event}
+          ${e.task_id ? `· <span style="color:var(--text)">${e.task_id}</span>` : ''}
+        </div>`).join('')}
+      </div>`;
+  }
+}
+
+function renderSeatView(y, d) {
+  const live = d.engineering?.surface?.live_agents || [];
+  const seats = d.engineering?.kernel?.seats || {};
+  if (y === 'overview') {
+    return `<div class="section-title">Seat 状态</div>
+      <div class="grid-3x3">
+        ${Object.entries(seats).map(([k,v]) => {
+          const color = k === 'heartbeat_lost' ? 'red' : k === 'occupied' ? 'yellow' : 'green';
+          return `<div class="grid-cell ${color}">
+            <div class="cell-title">${v}</div><div class="cell-label">${k}</div></div>`;
+        }).join('')}
+      </div>
+      <div class="section-title" style="margin-top:16px">占用 Seat 的 Agent (${live.length})</div>
+      ${live.map(a => {
+        const days = ((Date.now() - new Date(a.since).getTime()) / (86400*1000)).toFixed(1);
+        const zombie = parseFloat(days) > 1;
+        return `<div class="grid-cell ${zombie?'red':'yellow'}" style="margin-bottom:6px">
+          <div class="cell-label" style="font-family:var(--mono);font-size:11px">
+            ${a.agent_id} · ${a.room_key} · 占用 ${days} 天 ${zombie?'⚠':''}
+          </div></div>`;
+      }).join('')}`;
+  }
+  if (y === 'detail') return renderJSON({ seats, live_agents: live });
+  if (y === 'trace') return '<div class="empty">Seat 行为轨迹 — 需查 audit_events, v0.2</div>';
+}
+
+function renderMCPView(y, d) {
+  const mounts = d.mcp?.mount || [];
+  const usage = d.mcp?.usage || [];
+  if (y === 'overview') {
+    if (mounts.length === 0) return '<div class="empty">此 Area 无 MCP 挂载</div>';
+    return `<div class="section-title">MCP 挂载</div>` + mounts.map(m => `
+      <div class="grid-cell ${m.status === 'active' ? 'green' : 'yellow'}" style="margin-bottom:8px">
+        <div class="cell-title">${m.mcp_key}</div>
+        <div class="cell-label">${m.mcp_type} · ${m.endpoint} · ${m.status}</div>
+      </div>`).join('');
+  }
+  if (y === 'detail') return renderJSON({ mounts, usage });
+  if (y === 'trace') return '<div class="empty">Tool 调用明细 — 需要 agent 上报, v0.3</div>';
+}
+
+// --- Z=断 ---
+function renderDiagnosis(x, y, d) {
+  const issues = d.diagnosis?.issues || [];
+  const filtered = x === 'area' ? issues : issues.filter(i => i.coord.x === x);
+  if (filtered.length === 0) {
+    return `<div class="empty">✓ ${ENTITY_LABEL[x]} 层级无 issue</div>`;
+  }
+  return `<div class="section-title">诊断 issues (${filtered.length})</div>
+    <div class="issues-list">${filtered.map(i => `
+      <div class="issue ${i.severity}">
+        <span class="issue-sev ${i.severity}">${i.severity.toUpperCase()}</span>
+        <div class="issue-body">
+          <div class="issue-msg">${i.message}</div>
+          <div class="issue-action">→ ${i.action}</div>
+          <a class="issue-coord" href="#" onclick="jumpTo('${i.coord.x}','detail','observe');return false;">
+            jump to ${i.coord.x}.${i.coord.y}.observe
+          </a>
+        </div>
+      </div>`).join('')}</div>`;
+}
+
+// --- Z=行 ---
+function renderActions(x, y, d) {
+  const actions = ACTIONS_BY_XY[`${x}.${y}`] || [];
+  if (actions.length === 0) {
+    return `<div class="empty">该坐标 (${ENTITY_LABEL[x]}, ${DEPTH_LABEL[y]}) 无可执行操作</div>`;
+  }
+  return `<div class="section-title">可执行操作 (v0.2 实现)</div>
+    <div class="actions-list">${actions.map(a => `
+      <div class="action">
+        <div class="action-info">
+          <div class="action-name">${a.name}
+            <span class="action-tag ${a.level}">${a.level}</span>
+          </div>
+          <div class="action-desc">${a.desc}</div>
+        </div>
+        <button class="action-btn" disabled title="v0.2 实现">执行</button>
+      </div>`).join('')}</div>`;
+}
+
+const ACTIONS_BY_XY = {
+  'area.overview':  [
+    { name: 'trigger-flow', desc: '手动触发一条 flow', level: 'operate' },
+    { name: 'health-check', desc: '一键全量健康探测（MCP probe + stale 清理）', level: 'operate' },
+  ],
+  'area.detail':    [{ name: 'batch-reset-stale', desc: '批量重置所有 stale task / seat', level: 'govern' }],
+  'room.overview':  [
+    { name: 'create-task', desc: '在此 room 投放新任务（选 type + input）', level: 'operate' },
+    { name: 'register-room', desc: '注册 room 到 area', level: 'operate' },
+    { name: 'deregister-room', desc: '从 area 注销 room', level: 'govern' },
+  ],
+  'room.detail':    [{ name: 'modify-policy', desc: '修改 review_policy / inbound', level: 'operate' }],
+  'flow.overview':  [
+    { name: 'enable', desc: '启用 flow', level: 'operate' },
+    { name: 'disable', desc: '禁用 flow', level: 'operate' },
+  ],
+  'flow.detail':    [{ name: 'define-flow', desc: '定义新的 flow 规则', level: 'operate' }],
+  'task.overview':  [{ name: 'reset-task', desc: '重置 task 到初始态', level: 'operate' }],
+  'task.detail':    [
+    { name: 'retry', desc: '从失败 node 重跑', level: 'operate' },
+    { name: 'abandon', desc: '放弃 task', level: 'govern' },
+  ],
+  'seat.overview':  [{ name: 'release-seat', desc: '踢 agent 下线', level: 'operate' }],
+  'seat.detail':    [
+    { name: 'revoke-token', desc: '吊销 agent token', level: 'govern' },
+    { name: 'update-quota', desc: '调整并发 / 预算限额', level: 'operate' },
+  ],
+  'mcp.overview':   [
+    { name: 'mount-mcp', desc: '挂载新 MCP', level: 'operate' },
+    { name: 'unmount-mcp', desc: '卸载 MCP', level: 'govern' },
+  ],
+  'mcp.detail':     [
+    { name: 'enable-mcp', desc: '启用 MCP', level: 'operate' },
+    { name: 'disable-mcp', desc: '禁用 MCP', level: 'operate' },
+  ],
+};
+
+// --- Helpers ---
+function renderJSON(obj) {
+  return `<pre style="font-family:var(--mono);font-size:11px;color:var(--dim);white-space:pre-wrap;max-height:500px;overflow:auto">${
+    JSON.stringify(obj, null, 2)
+  }</pre>`;
+}
+
+function renderChangeLog(changes) {
+  if (changes.length === 0) return '<div class="empty">时间段内无变更</div>';
+  return `<div style="font-family:var(--mono);font-size:11px">` + changes.map(c => `
+    <div style="padding:6px 0;border-bottom:1px solid var(--border)">
+      <span style="color:var(--accent)">${new Date(c.at).toLocaleString()}</span>
+      · <span style="color:var(--dim)">${c.type}</span>
+      · ${c.detail}
+    </div>`).join('') + `</div>`;
+}
+
+function jumpTo(x, y, z) {
+  state.coord = { x, y, z };
+  document.querySelectorAll('.axis-option').forEach(b => {
+    b.classList.remove('active');
+    if (b.dataset.x === x || b.dataset.y === y || b.dataset.z === z) b.classList.add('active');
+  });
+  render();
+}
+
+function wireContentActions() { /* reserved */ }
+
+// ============================================================
+// Auto-refresh
+// ============================================================
+setInterval(() => {
+  if (state.data) fetchDashboard();
+}, 30000);
+
+// Bootstrap
+init();
+</script>
+</body>
+</html>

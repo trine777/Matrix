@@ -25,6 +25,7 @@ func RegisterPluginRoutes(mux *http.ServeMux, svc *service.PluginService) {
 	mux.HandleFunc("POST /api/plugin/block-instance", h.blockInstance)
 	mux.HandleFunc("POST /api/plugin/resume-instance", h.resumeInstance)
 	mux.HandleFunc("POST /api/plugin/force-release-seat", h.forceReleaseSeat)
+	mux.HandleFunc("POST /api/plugin/record-gate-approval", h.recordGateApproval)
 }
 
 func (h *pluginHandler) requestPlugin(w http.ResponseWriter, r *http.Request) {
@@ -185,6 +186,25 @@ func (h *pluginHandler) forceReleaseSeat(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	resp, err := h.svc.ForceReleaseSeat(r.Context(), req)
+	if err != nil {
+		writePluginError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) recordGateApproval(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	agentID := r.Header.Get("X-Agent-ID")
+	var req service.RecordGateApprovalReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.RecordGateApproval(r.Context(), req, agentID)
 	if err != nil {
 		writePluginError(w, err)
 		return
