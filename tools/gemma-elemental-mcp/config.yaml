@@ -1,0 +1,17 @@
+llm:
+  base_url: http://localhost:11435/v1
+  model: mlx-community/gemma-4-31b-it-4bit
+  timeout: 300
+  temperature: 0.1
+  max_tokens: 800
+
+server:
+  host: 0.0.0.0
+  port: 8766
+
+retry:
+  max_attempts: 3
+  backoff_base: 0.5
+
+logging:
+  level: INFO
