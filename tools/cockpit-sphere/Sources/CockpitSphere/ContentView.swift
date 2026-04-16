@@ -182,9 +182,12 @@ struct SetupView: View {
     @ObservedObject var api: CockpitAPI
     var isSheet: Bool = false
     @Environment(\.dismiss) private var dismiss
+    @FocusState private var focused: Field?
+
+    enum Field: Hashable { case api, token, area }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18) {
             Text("Matrix Cockpit 设置")
                 .font(.title2).bold()
 
@@ -193,14 +196,22 @@ struct SetupView: View {
                 TextField("https://matrix-os-test.fly.dev", text: $api.apiBase)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
+                    .focused($focused, equals: .api)
+                    .onSubmit { focused = .token }
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("JWT Token").font(.caption).foregroundColor(.secondary)
-                TextField("Bearer token", text: $api.token, axis: .vertical)
+                TextField("粘贴 Bearer token", text: $api.token)
                     .textFieldStyle(.roundedBorder)
-                    .lineLimit(3)
                     .font(.system(size: 11, design: .monospaced))
+                    .focused($focused, equals: .token)
+                    .onSubmit { focused = .area }
+                if !api.token.isEmpty {
+                    Text("长度: \(api.token.count)")
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundColor(.secondary)
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -208,23 +219,35 @@ struct SetupView: View {
                 TextField("area-xxx", text: $api.areaID)
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 12, design: .monospaced))
+                    .focused($focused, equals: .area)
+                    .onSubmit { submit() }
             }
 
-            HStack {
+            HStack(spacing: 12) {
                 Spacer()
-                Button(isSheet ? "取消" : "") {
-                    if isSheet { dismiss() }
-                }.opacity(isSheet ? 1 : 0)
-                Button("连接") {
-                    api.save()
-                    Task { await api.fetch() }
-                    if isSheet { dismiss() }
+                if isSheet {
+                    Button("取消") { dismiss() }
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!api.isConfigured)
+                Button("连接") { submit() }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!api.isConfigured)
+                    .buttonStyle(.borderedProminent)
             }
         }
         .padding(32)
-        .frame(width: 500)
+        .frame(width: 520)
+        .onAppear {
+            // Delay to ensure window is ready for focus
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                focused = api.apiBase.isEmpty ? .api : (api.token.isEmpty ? .token : .area)
+            }
+        }
+    }
+
+    private func submit() {
+        guard api.isConfigured else { return }
+        api.save()
+        Task { await api.fetch() }
+        if isSheet { dismiss() }
     }
 }
