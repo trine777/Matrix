@@ -31,14 +31,15 @@ type CockpitStore interface {
 
 // --- Response DTOs ---
 
-// Dashboard is the top-level cockpit response: 3×3 + MCP.
+// Dashboard is the top-level cockpit response: Diagnosis + 3×3 + MCP.
 type Dashboard struct {
 	AreaID       string          `json:"area_id"`
 	Period       DashboardPeriod `json:"period"`
-	Construction ConstructionCol `json:"construction"`
-	Engineering  EngineeringCol  `json:"engineering"`
-	Runtime      RuntimeCol      `json:"runtime"`
-	MCP          MCPPanel        `json:"mcp"`
+	Diagnosis    *Diagnosis      `json:"diagnosis"`    // Z=1 — read this first
+	Construction ConstructionCol `json:"construction"`  // Z=0 detail
+	Engineering  EngineeringCol  `json:"engineering"`   // Z=0 detail
+	Runtime      RuntimeCol      `json:"runtime"`       // Z=0 detail
+	MCP          MCPPanel        `json:"mcp"`           // Z=0 detail
 }
 
 type DashboardPeriod struct {
@@ -342,6 +343,9 @@ func (s *CockpitService) GetDashboard(ctx context.Context, userID, areaID string
 	if dash.MCP.Usage == nil {
 		dash.MCP.Usage = []MCPUsageEntry{}
 	}
+
+	// Z=1: Diagnose — run rules against assembled cells.
+	dash.Diagnosis = diagnose(dash)
 
 	return dash, nil
 }
