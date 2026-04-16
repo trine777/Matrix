@@ -2,18 +2,17 @@
 
 MVP v0.1: Wind (感知) + Earth (成形)
 Protocol: HTTP (MCP streamable), port 8766
-Backend: Ollama gemma2:9b
+Backend: Any OpenAI-compatible API (MLX, Ollama, LM Studio, etc.)
 """
 
 import json
 import logging
 import time
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import yaml
 from mcp.server.fastmcp import FastMCP
-from ollama import AsyncClient as OllamaClient
+from openai import AsyncOpenAI
 
 from elements import wind, earth
 
@@ -23,9 +22,13 @@ CONFIG_PATH = Path(__file__).parent / "config.yaml"
 with open(CONFIG_PATH) as f:
     CONFIG = yaml.safe_load(f)
 
-OLLAMA_BASE = CONFIG["ollama"]["base_url"]
-MODEL = CONFIG["ollama"]["model"]
+LLM_BASE = CONFIG["llm"]["base_url"]
+MODEL = CONFIG["llm"]["model"]
 MAX_RETRIES = CONFIG["retry"]["max_attempts"]
+LLM_KW = {
+    "temperature": CONFIG["llm"].get("temperature", 0.1),
+    "max_tokens": CONFIG["llm"].get("max_tokens", 800),
+}
 
 # --- Logging ---
 
@@ -35,9 +38,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger("gemma.server")
 
-# --- Ollama client ---
+# --- LLM client (OpenAI-compatible) ---
 
-ollama = OllamaClient(host=OLLAMA_BASE)
+client = AsyncOpenAI(base_url=LLM_BASE, api_key="not-needed")
 
 # --- Health tracking ---
 
@@ -76,7 +79,7 @@ async def structure_intent(text: str, target_schema: str | None = None) -> str:
     try:
         schema = json.loads(target_schema) if target_schema else None
         inp = wind.StructureIntentInput(text=text, target_schema=schema)
-        result = await wind.structure_intent(ollama, MODEL, inp, MAX_RETRIES)
+        result = await wind.structure_intent(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("structure_intent", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -96,7 +99,7 @@ async def translate(text: str, source_lang: str = "auto", target_lang: str = "en
     start = time.monotonic()
     try:
         inp = wind.TranslateInput(text=text, source_lang=source_lang, target_lang=target_lang)
-        result = await wind.translate(ollama, MODEL, inp, MAX_RETRIES)
+        result = await wind.translate(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("translate", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -116,7 +119,7 @@ async def extract_entities(text: str, entity_types: str | None = None) -> str:
     try:
         types = [t.strip() for t in entity_types.split(",")] if entity_types else None
         inp = wind.ExtractEntitiesInput(text=text, entity_types=types)
-        result = await wind.extract_entities(ollama, MODEL, inp, MAX_RETRIES)
+        result = await wind.extract_entities(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("extract_entities", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -136,7 +139,7 @@ async def summarize(text: str, max_length: int | None = None, style: str = "bull
     start = time.monotonic()
     try:
         inp = wind.SummarizeInput(text=text, max_length=max_length, style=style)
-        result = await wind.summarize(ollama, MODEL, inp, MAX_RETRIES)
+        result = await wind.summarize(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("summarize", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -161,13 +164,11 @@ async def transform_format(data: str, from_format: str, to_format: str, mapping:
     start = time.monotonic()
     try:
         map_dict = json.loads(mapping) if mapping else None
-        # Try to parse structured data
         parsed = data
         if from_format == "json":
             parsed = json.loads(data)
-
         inp = earth.TransformFormatInput(data=parsed, from_format=from_format, to_format=to_format, mapping=map_dict)
-        result = await earth.transform_format(ollama, MODEL, inp, MAX_RETRIES)
+        result = await earth.transform_format(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("transform_format", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -188,7 +189,7 @@ async def fill_template(template: str, variables: str, syntax: str = "mustache")
     try:
         vars_dict = json.loads(variables)
         inp = earth.FillTemplateInput(template=template, variables=vars_dict, syntax=syntax)
-        result = await earth.fill_template(ollama, MODEL, inp, MAX_RETRIES)
+        result = await earth.fill_template(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("fill_template", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -210,7 +211,7 @@ async def enforce_schema(data: str, schema_def: str, fix_mode: str = "best_effor
         parsed_data = json.loads(data)
         parsed_schema = json.loads(schema_def)
         inp = earth.EnforceSchemaInput(data=parsed_data, schema_def=parsed_schema, fix_mode=fix_mode)
-        result = await earth.enforce_schema(ollama, MODEL, inp, MAX_RETRIES)
+        result = await earth.enforce_schema(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("enforce_schema", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -224,13 +225,13 @@ async def enforce_schema(data: str, schema_def: str, fix_mode: str = "best_effor
 
 @mcp.tool()
 async def health() -> str:
-    """Check server health: Ollama connection status and tool statistics."""
-    ollama_ok = False
-    ollama_models = []
+    """Check server health: LLM backend status and tool statistics."""
+    backend_ok = False
+    models = []
     try:
-        models = await ollama.list()
-        ollama_ok = True
-        ollama_models = [m.model for m in models.models]
+        model_list = await client.models.list()
+        backend_ok = True
+        models = [m.id for m in model_list.data]
     except Exception:
         pass
 
@@ -245,9 +246,10 @@ async def health() -> str:
         }
 
     return json.dumps({
-        "status": "ok" if ollama_ok else "degraded",
-        "ollama_connected": ollama_ok,
-        "ollama_models": ollama_models,
+        "status": "ok" if backend_ok else "degraded",
+        "backend_connected": backend_ok,
+        "backend_url": LLM_BASE,
+        "available_models": models,
         "model_configured": MODEL,
         "tools_registered": 7,
         "tool_stats": tool_stats,
@@ -262,6 +264,6 @@ if __name__ == "__main__":
     port = CONFIG["server"]["port"]
     host = CONFIG["server"]["host"]
     logger.info(f"Starting Gemma Elemental MCP on {host}:{port}")
-    logger.info(f"Ollama: {OLLAMA_BASE}, Model: {MODEL}")
+    logger.info(f"Backend: {LLM_BASE}, Model: {MODEL}")
     logger.info("Elements: Wind (4 tools) + Earth (3 tools) + health")
     mcp.run(transport="streamable-http", host=host, port=port)

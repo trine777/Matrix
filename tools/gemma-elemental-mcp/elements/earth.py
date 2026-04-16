@@ -2,11 +2,13 @@
 
 import json
 import logging
-import time
 from pathlib import Path
 from typing import Any
 
+from openai import AsyncOpenAI
 from pydantic import BaseModel
+
+from .llm import call_with_retry
 
 logger = logging.getLogger("gemma.earth")
 
@@ -50,8 +52,7 @@ class EnforceSchemaOutput(BaseModel):
 
 # --- Tool implementations ---
 
-async def transform_format(ollama_client, model: str, inp: TransformFormatInput, max_retries: int = 3) -> TransformFormatOutput:
-    """Convert data between formats."""
+async def transform_format(client: AsyncOpenAI, model: str, inp: TransformFormatInput, max_retries: int = 3, **kw) -> TransformFormatOutput:
     data_str = inp.data if isinstance(inp.data, str) else json.dumps(inp.data, ensure_ascii=False)
     mapping_hint = ""
     if inp.mapping:
@@ -64,15 +65,14 @@ Input data ({inp.from_format}):
 
 Respond with JSON: {{"result": <converted data in {inp.to_format}>, "format": "{inp.to_format}"}}"""
 
-    return await _call_with_retry(ollama_client, model, prompt, TransformFormatOutput, max_retries)
+    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, TransformFormatOutput, max_retries, element="earth", **kw)
 
 
-async def fill_template(ollama_client, model: str, inp: FillTemplateInput, max_retries: int = 3) -> FillTemplateOutput:
-    """Populate template with variables."""
+async def fill_template(client: AsyncOpenAI, model: str, inp: FillTemplateInput, max_retries: int = 3, **kw) -> FillTemplateOutput:
     # For simple mustache/jinja, try pure code first
     rendered = _try_code_render(inp.template, inp.variables, inp.syntax)
     if rendered is not None:
-        logger.info("earth fill_template: code path (no LLM)", extra={"tool": "FillTemplateOutput"})
+        logger.info("earth fill_template: code path (no LLM)")
         return FillTemplateOutput(rendered=rendered)
 
     # Fall back to LLM for semantic template filling
@@ -86,11 +86,10 @@ Variables:
 
 Respond with JSON: {{"rendered": "<filled template>"}}"""
 
-    return await _call_with_retry(ollama_client, model, prompt, FillTemplateOutput, max_retries)
+    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, FillTemplateOutput, max_retries, element="earth", **kw)
 
 
-async def enforce_schema(ollama_client, model: str, inp: EnforceSchemaInput, max_retries: int = 3) -> EnforceSchemaOutput:
-    """Validate data against JSON Schema, optionally fix violations."""
+async def enforce_schema(client: AsyncOpenAI, model: str, inp: EnforceSchemaInput, max_retries: int = 3, **kw) -> EnforceSchemaOutput:
     data_str = json.dumps(inp.data, ensure_ascii=False)
     schema_str = json.dumps(inp.schema_def, ensure_ascii=False)
 
@@ -111,19 +110,17 @@ Schema: {schema_str}
 
 Respond with JSON: {{"valid": true/false, "fixed_data": <fixed data or null>, "violations": [{{"field": "path.to.field", "reason": "..."}}]}}"""
 
-    return await _call_with_retry(ollama_client, model, prompt, EnforceSchemaOutput, max_retries)
+    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, EnforceSchemaOutput, max_retries, element="earth", **kw)
 
 
 # --- Code-path template rendering ---
 
 def _try_code_render(template: str, variables: dict, syntax: str) -> str | None:
-    """Attempt pure-code template rendering without LLM."""
     try:
         if syntax == "mustache":
             result = template
             for key, value in variables.items():
                 result = result.replace("{{" + key + "}}", str(value))
-            # Check if any unresolved placeholders remain
             if "{{" in result:
                 return None
             return result
@@ -136,49 +133,3 @@ def _try_code_render(template: str, variables: dict, syntax: str) -> str | None:
     except Exception:
         return None
     return None
-
-
-# --- Retry + validation helper ---
-
-async def _call_with_retry(ollama_client, model: str, prompt: str, output_model: type[BaseModel], max_retries: int) -> Any:
-    last_error = None
-    for attempt in range(1, max_retries + 1):
-        start = time.monotonic()
-        try:
-            response = await ollama_client.chat(
-                model=model,
-                messages=[
-                    {"role": "system", "content": SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                format="json",
-            )
-            elapsed = time.monotonic() - start
-            raw = response.message.content
-
-            data = json.loads(raw)
-            result = output_model.model_validate(data)
-
-            logger.info(
-                "earth tool ok",
-                extra={"tool": output_model.__name__, "attempt": attempt, "latency_ms": int(elapsed * 1000)},
-            )
-            return result
-
-        except Exception as e:
-            elapsed = time.monotonic() - start
-            last_error = e
-            logger.warning(
-                "earth tool retry",
-                extra={"tool": output_model.__name__, "attempt": attempt, "error": str(e), "latency_ms": int(elapsed * 1000)},
-            )
-            if attempt < max_retries:
-                await _backoff(attempt)
-
-    logger.error("earth tool failed", extra={"tool": output_model.__name__, "attempts": max_retries, "error": str(last_error)})
-    raise last_error
-
-
-async def _backoff(attempt: int):
-    import asyncio
-    await asyncio.sleep(0.5 * (2 ** (attempt - 1)))
