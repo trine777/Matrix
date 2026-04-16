@@ -268,8 +268,8 @@ func (s *DiscussionService) JoinSeat(ctx context.Context, req JoinSeatReq) (*Joi
 			SeatInstanceIndex: 0, // computed atomically inside JoinSeatAtomic from roleCount
 			Powers:            powers,
 			ReadinessProfile:  readiness,
-			TTL:               300,
-			GracePeriod:       30,
+			TTL:               1800,
+			GracePeriod:       300,
 			MaxCardinality:    maxCardinality,
 		},
 	)
