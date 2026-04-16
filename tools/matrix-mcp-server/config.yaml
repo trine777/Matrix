@@ -1,0 +1,14 @@
+matrix:
+  base_url: https://matrix-os.fly.dev
+  admin_secret: admin-secret
+
+server:
+  host: 0.0.0.0
+  port: 8767
+
+heartbeat:
+  interval: 60
+  enabled: true
+
+logging:
+  level: INFO
