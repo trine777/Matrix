@@ -483,6 +483,49 @@ func (s *e2eStore) TouchHeartbeat(_ context.Context, seatID string) error {
 	return nil
 }
 
+// D26: Discussion Gate mock methods
+func (s *e2eStore) GetActiveGateApproval(_ context.Context, instanceID, nodeID, gateID string) (*service.GateApproval, error) {
+	return nil, service.ErrNotFound
+}
+func (s *e2eStore) SupersedeGateApproval(_ context.Context, instanceID, nodeID, gateID string) error {
+	return nil
+}
+func (s *e2eStore) CreateGateApproval(_ context.Context, p service.CreateGateApprovalParams) (*service.GateApproval, error) {
+	return &service.GateApproval{
+		ApprovalID:          "gappr-e2e-001",
+		InstanceID:          p.InstanceID,
+		NodeID:              p.NodeID,
+		GateID:              p.GateID,
+		ArtifactID:          p.ArtifactID,
+		DiscussionSessionID: p.DiscussionSessionID,
+		ConfirmedCount:      p.ConfirmedCount,
+		ResolutionType:      p.ResolutionType,
+		Status:              "approved",
+	}, nil
+}
+func (s *e2eStore) GetDiscussionSessionStatus(_ context.Context, sessionID string) (string, string, error) {
+	return "", "", service.ErrNotFound
+}
+func (s *e2eStore) GetDiscussionSessionSourceTaskID(_ context.Context, sessionID string) (string, error) {
+	return "", nil
+}
+func (s *e2eStore) CountAgreeConfirmations(_ context.Context, sessionID string) (int, error) {
+	return 0, nil
+}
+func (s *e2eStore) ReplaceGateApproval(_ context.Context, instanceID, nodeID, gateID string, p service.CreateGateApprovalParams) (*service.GateApproval, error) {
+	return &service.GateApproval{
+		ApprovalID:          "gappr-e2e-001",
+		InstanceID:          p.InstanceID,
+		NodeID:              p.NodeID,
+		GateID:              p.GateID,
+		ArtifactID:          p.ArtifactID,
+		DiscussionSessionID: p.DiscussionSessionID,
+		ConfirmedCount:      p.ConfirmedCount,
+		ResolutionType:      p.ResolutionType,
+		Status:              "approved",
+	}, nil
+}
+
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 func setupE2ERoom(s *e2eStore) {

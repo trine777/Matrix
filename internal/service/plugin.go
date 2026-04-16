@@ -129,6 +129,15 @@ type PluginStore interface {
 	RenewSeatOnRecovery(ctx context.Context, seatID string, leaseGen int) error
 	BlockInstance(ctx context.Context, p BlockInstanceParams) error
 	TouchHeartbeat(ctx context.Context, seatID string) error
+
+	// D26: Discussion Gate
+	GetActiveGateApproval(ctx context.Context, instanceID, nodeID, gateID string) (*GateApproval, error)
+	SupersedeGateApproval(ctx context.Context, instanceID, nodeID, gateID string) error
+	CreateGateApproval(ctx context.Context, p CreateGateApprovalParams) (*GateApproval, error)
+	ReplaceGateApproval(ctx context.Context, instanceID, nodeID, gateID string, p CreateGateApprovalParams) (*GateApproval, error)
+	GetDiscussionSessionStatus(ctx context.Context, sessionID string) (string, string, error) // status, session_type, error
+	GetDiscussionSessionSourceTaskID(ctx context.Context, sessionID string) (string, error)   // source_task_id from topic, error
+	CountAgreeConfirmations(ctx context.Context, sessionID string) (int, error)
 }
 
 // --- Info types (service-layer DTOs, decoupled from pgstore) ---
@@ -145,6 +154,7 @@ type RoomDefInfo struct {
 	DispatchRules     json.RawMessage
 	InputSchema       json.RawMessage
 	OutputSchema      json.RawMessage
+	QualityGates      json.RawMessage
 }
 
 type TaskInfo struct {
@@ -388,6 +398,60 @@ type BlockInstanceParams struct {
 	LeaseGeneration int
 	TaskID          string
 	BlockReason     string
+}
+
+// --- D26: Discussion Gate types ---
+
+type GateApproval struct {
+	ApprovalID          string
+	InstanceID          string
+	NodeID              string
+	GateID              string
+	ArtifactID          string
+	DiscussionSessionID string
+	ConfirmedCount      int
+	ResolutionType      string
+	Status              string
+}
+
+type CreateGateApprovalParams struct {
+	InstanceID          string
+	NodeID              string
+	GateID              string
+	ArtifactID          string
+	DiscussionSessionID string
+	ConfirmedCount      int
+	ResolutionType      string
+}
+
+type DiscussionGateConfig struct {
+	GateID    string `json:"gate_id"`
+	AppliesTo string `json:"applies_to"`
+	Type      string `json:"type"`
+	Layer     string `json:"layer"`
+	Config    struct {
+		MinAgents   int `json:"min_agents"`
+		MinSpeeches int `json:"min_speeches"`
+	} `json:"config"`
+}
+
+type RecordGateApprovalReq struct {
+	InstanceID          string `json:"instance_id"`
+	NodeID              string `json:"node_id"`
+	GateID              string `json:"gate_id"`
+	ArtifactID          string `json:"artifact_id"`
+	DiscussionSessionID string `json:"discussion_session_id"`
+	SeatID              string `json:"seat_id"`
+	LeaseGeneration     int    `json:"lease_generation"`
+}
+
+type RecordGateApprovalResp struct {
+	ApprovalID     string `json:"approval_id"`
+	InstanceID     string `json:"instance_id"`
+	NodeID         string `json:"node_id"`
+	GateID         string `json:"gate_id"`
+	ConfirmedCount int    `json:"confirmed_count"`
+	Status         string `json:"status"`
 }
 
 type SubmitArtifactReq struct {
@@ -1758,6 +1822,7 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 			TaskID:         inst.TaskID,
 			SeatID:         seatID,
 			FailureReasons: []string{"content integrity violation"},
+			CurrentNode:    inst.CurrentNode,
 		}); err != nil {
 			return nil, err
 		}
@@ -1891,6 +1956,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			TaskID:         inst.TaskID,
 			SeatID:         seatID,
 			FailureReasons: []string{"content integrity violation"},
+			CurrentNode:    inst.CurrentNode,
 		}); err != nil {
 			return nil, err
 		}
@@ -2002,6 +2068,48 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 		"quality_gate":      qualityGateResult,
 		"execution_summary": req.ExecutionSummary,
 	})
+
+	// D26: Discussion gate check — after quality gates, before advance/complete.
+	dgGates := parseDiscussionGates(room.QualityGates, inst.CurrentNode)
+	if len(dgGates) > 0 && gatePassed {
+		for _, dg := range dgGates {
+			approval, dgErr := s.store.GetActiveGateApproval(ctx, req.InstanceID, inst.CurrentNode, dg.GateID)
+			if dgErr != nil || approval == nil {
+				// No approval — return discussion_gate result.
+				resp = &FinishNodeResp{
+					Result:           "discussion_gate",
+					InstanceID:       req.InstanceID,
+					TaskID:           inst.TaskID,
+					RoomDefinitionID: inst.RoomDefinitionID,
+					FailureReasons:   []string{fmt.Sprintf("discussion gate %s: no approval recorded", dg.GateID)},
+				}
+				resp.ProcessGate = processGateResult
+				resp.QualityGate = qualityGateResult
+				respJSON, _ := json.Marshal(resp)
+				_ = s.store.RecordIdempotency(ctx, req.FinishRequestID, "finish-node", bh, respJSON, 200)
+				return resp, nil
+			}
+			// Check artifact match — if artifact changed, need re-review.
+			if approval.ArtifactID != artifact.ArtifactID {
+				resp = &FinishNodeResp{
+					Result:           "discussion_gate",
+					InstanceID:       req.InstanceID,
+					TaskID:           inst.TaskID,
+					RoomDefinitionID: inst.RoomDefinitionID,
+					FailureReasons:   []string{fmt.Sprintf("discussion gate %s: artifact changed since approval", dg.GateID)},
+				}
+				resp.ProcessGate = processGateResult
+				resp.QualityGate = qualityGateResult
+				respJSON, _ := json.Marshal(resp)
+				_ = s.store.RecordIdempotency(ctx, req.FinishRequestID, "finish-node", bh, respJSON, 200)
+				return resp, nil
+			}
+			// Check min_agents threshold.
+			if approval.ConfirmedCount < dg.Config.MinAgents {
+				return nil, validationErr("gate_id", fmt.Sprintf("discussion gate %s: confirmed_count %d < min_agents %d", dg.GateID, approval.ConfirmedCount, dg.Config.MinAgents))
+			}
+		}
+	}
 
 	if gatePassed && !currentStep.IsFinal {
 		// BRANCH 4a: gate_passed + !is_final → advance to next node.
@@ -2504,6 +2612,170 @@ func (s *PluginService) extractAndStoreFlowHints(ctx context.Context, instanceID
 	} else {
 		slog.Info("flow hints: stored from first node", "instance_id", instanceID, "hints", hints)
 	}
+}
+
+// --- D26: record-gate-approval ---
+
+func (s *PluginService) RecordGateApproval(ctx context.Context, req RecordGateApprovalReq, agentID string) (*RecordGateApprovalResp, error) {
+	// 1. X-Agent-ID header present (caller provides agentID).
+	if agentID == "" {
+		return nil, validationErr("X-Agent-ID", "required")
+	}
+	if req.InstanceID == "" {
+		return nil, validationErr("instance_id", "required")
+	}
+	if req.NodeID == "" {
+		return nil, validationErr("node_id", "required")
+	}
+	if req.GateID == "" {
+		return nil, validationErr("gate_id", "required")
+	}
+	if req.ArtifactID == "" {
+		return nil, validationErr("artifact_id", "required")
+	}
+	if req.DiscussionSessionID == "" {
+		return nil, validationErr("discussion_session_id", "required")
+	}
+	if req.SeatID == "" {
+		return nil, validationErr("seat_id", "required")
+	}
+
+	// 2. Seat exists + occupied + seat.instance_id == req.instance_id + seat.agent_id == X-Agent-ID + seat.lease_generation == req.lease_generation
+	seat, err := s.store.GetSeat(ctx, req.SeatID)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	if seat.Status != "occupied" {
+		return nil, validationErr("seat_id", "seat not occupied")
+	}
+	if seat.InstanceID != req.InstanceID {
+		return nil, validationErr("seat_id", "seat instance mismatch")
+	}
+	if seat.AgentID != agentID {
+		return nil, ErrForbidden
+	}
+	if seat.LeaseGeneration != req.LeaseGeneration {
+		return nil, validationErr("lease_generation", "lease generation mismatch")
+	}
+
+	// 3-4. Discussion session exists + session_type == 'discussion' + status == 'completed'
+	status, sessionType, err := s.store.GetDiscussionSessionStatus(ctx, req.DiscussionSessionID)
+	if err != nil {
+		return nil, validationErr("discussion_session_id", "discussion session not found")
+	}
+	if sessionType != "discussion" {
+		return nil, validationErr("discussion_session_id", "not a discussion session")
+	}
+	if status != "completed" {
+		return nil, validationErr("discussion_session_id", "discussion session not completed")
+	}
+
+	// 5. Instance running + current_node == node_id
+	inst, err := s.store.GetInstance(ctx, req.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Status != "running" {
+		return nil, ErrConflict
+	}
+	if inst.CurrentNode != req.NodeID {
+		return nil, validationErr("node_id", fmt.Sprintf("expected %s, got %s", inst.CurrentNode, req.NodeID))
+	}
+
+	// 5a. Verify the discussion session is topically bound to this instance's task.
+	// The topic's source_task_id should reference the instance's task — this is a
+	// convention-based soft binding (we cannot enforce discussion content), but it
+	// prevents an agent from recycling an unrelated completed session to gate a node.
+	// NOTE residual risk: a malicious agent could create a topic with source_task_id
+	// pointing to the correct task but use it in a different discussion; the gate would
+	// still pass this check. Full enforcement would require the discussion room itself
+	// to record the triggering instance_id+node_id, which is a future improvement.
+	// TODO(D26): strengthen binding — store instance_id+node_id on topic at gate-open time.
+	sessionSourceTaskID, err := s.store.GetDiscussionSessionSourceTaskID(ctx, req.DiscussionSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("verify session binding: %w", err)
+	}
+	if sessionSourceTaskID != "" && sessionSourceTaskID != inst.TaskID {
+		return nil, validationErr("discussion_session_id", "discussion session source_task_id does not match instance task")
+	}
+
+	// 6. gate_id exists in room's quality_gates with type=discussion_consensus
+	room, err := s.store.GetRoomDefinition(ctx, inst.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	dgGates := parseDiscussionGates(room.QualityGates, req.NodeID)
+	found := false
+	for _, dg := range dgGates {
+		if dg.GateID == req.GateID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, validationErr("gate_id", "gate not found in room's quality_gates for this node")
+	}
+
+	// 7. Artifact exists for instance+node
+	artifact, err := s.store.GetLatestArtifact(ctx, req.InstanceID, req.NodeID)
+	if err != nil {
+		return nil, validationErr("artifact_id", "no artifact for instance+node")
+	}
+	if artifact.ArtifactID != req.ArtifactID {
+		return nil, validationErr("artifact_id", "artifact_id does not match latest artifact")
+	}
+
+	// Count agree stances from the discussion session.
+	confirmedCount, err := s.store.CountAgreeConfirmations(ctx, req.DiscussionSessionID)
+	if err != nil {
+		return nil, fmt.Errorf("count confirmations: %w", err)
+	}
+
+	// 8+9. Atomically supersede old approval and insert new one in a single transaction.
+	// This prevents the race window where two active approvals could briefly coexist.
+	approval, err := s.store.ReplaceGateApproval(ctx, req.InstanceID, req.NodeID, req.GateID, CreateGateApprovalParams{
+		InstanceID:          req.InstanceID,
+		NodeID:              req.NodeID,
+		GateID:              req.GateID,
+		ArtifactID:          req.ArtifactID,
+		DiscussionSessionID: req.DiscussionSessionID,
+		ConfirmedCount:      confirmedCount,
+		ResolutionType:      "consensus",
+	})
+	if err != nil {
+		return nil, fmt.Errorf("replace gate approval: %w", err)
+	}
+
+	return &RecordGateApprovalResp{
+		ApprovalID:     approval.ApprovalID,
+		InstanceID:     req.InstanceID,
+		NodeID:         req.NodeID,
+		GateID:         req.GateID,
+		ConfirmedCount: approval.ConfirmedCount,
+		Status:         approval.Status,
+	}, nil
+}
+
+// parseDiscussionGates extracts discussion_consensus gates from quality_gates that apply to nodeID.
+func parseDiscussionGates(qualityGatesRaw json.RawMessage, nodeID string) []DiscussionGateConfig {
+	if len(qualityGatesRaw) == 0 {
+		return nil
+	}
+	var gates []DiscussionGateConfig
+	if err := json.Unmarshal(qualityGatesRaw, &gates); err != nil {
+		return nil
+	}
+	var result []DiscussionGateConfig
+	for _, g := range gates {
+		if g.Type != "discussion_consensus" {
+			continue
+		}
+		if g.AppliesTo != "" && g.AppliesTo != nodeID && g.AppliesTo != "*" {
+			continue
+		}
+		result = append(result, g)
+	}
+	return result
 }
 
 // --- TaskContract builder ---
