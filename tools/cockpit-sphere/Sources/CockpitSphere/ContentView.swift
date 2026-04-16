@@ -30,11 +30,9 @@ struct ContentView: View {
                 .frame(minWidth: 380, idealWidth: 440, maxWidth: 500)
         }
         .task {
+            // Fetch immediately, then poll every 30s.
             await api.fetch()
-        }
-        .task {
-            // Auto refresh every 30s
-            while true {
+            while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
                 await api.fetch()
             }
@@ -86,10 +84,25 @@ struct ContentView: View {
                 )
             } else {
                 VStack(spacing: 12) {
-                    ProgressView()
-                    Text("加载驾驶舱数据…")
-                        .foregroundColor(.secondary)
-                        .font(.system(size: 12))
+                    if api.lastError == nil {
+                        ProgressView()
+                        Text("加载驾驶舱数据…")
+                            .foregroundColor(.secondary)
+                            .font(.system(size: 12))
+                    } else {
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 40))
+                            .foregroundColor(.red)
+                        Text("无法加载")
+                            .font(.system(size: 14, weight: .semibold))
+                        Text(api.lastError ?? "")
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 40)
+                        Button("重试") { Task { await api.fetch() } }
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
 
