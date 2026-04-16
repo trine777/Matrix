@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // --- Mock PluginStore ---
@@ -929,6 +932,107 @@ func TestFinishNode_NextNode(t *testing.T) {
 	if store.finishNodePersist.Branch != "advance" {
 		t.Fatalf("expected advance branch, got %s", store.finishNodePersist.Branch)
 	}
+}
+
+// D29 Phase 2: deploy-verify probe tests.
+func TestFinishNode_VerifyProbe_Success(t *testing.T) {
+	store := newMockPluginStore()
+	setupFinishNodeTest(store, false, 0, 3, true)
+	svc := NewPluginService(store)
+
+	// Spin up a test server that returns 200.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-probe-ok",
+		VerifyProbe:     &DeployVerifyProbe{URL: server.URL, ExpectedStatus: 200},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "next_node" {
+		t.Fatalf("expected next_node with passing probe, got %s", resp.Result)
+	}
+}
+
+func TestFinishNode_VerifyProbe_WrongStatus(t *testing.T) {
+	store := newMockPluginStore()
+	setupFinishNodeTest(store, false, 0, 3, true)
+	svc := NewPluginService(store)
+
+	// Server returns 404 — probe expects 200.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-probe-fail",
+		VerifyProbe:     &DeployVerifyProbe{URL: server.URL, ExpectedStatus: 200},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "retry" {
+		t.Fatalf("expected retry when probe fails, got %s", resp.Result)
+	}
+	// Gate reason should mention deploy_verify_probe
+	foundReason := false
+	for _, reason := range resp.FailureReasons {
+		if len(reason) > 0 && (reason[:min(len(reason), 20)] == "deploy_verify_probe:" || contains(reason, "deploy_verify_probe")) {
+			foundReason = true
+			break
+		}
+	}
+	if !foundReason {
+		t.Fatalf("expected deploy_verify_probe in failure reasons, got %v", resp.FailureReasons)
+	}
+}
+
+func TestFinishNode_VerifyProbe_Timeout(t *testing.T) {
+	store := newMockPluginStore()
+	setupFinishNodeTest(store, false, 0, 3, true)
+	svc := NewPluginService(store)
+
+	// Server that never responds — will timeout.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+	}))
+	defer server.Close()
+
+	resp, err := svc.FinishNode(context.Background(), FinishNodeReq{
+		InstanceID:      "inst-1",
+		FinishRequestID: "fin-probe-timeout",
+		VerifyProbe:     &DeployVerifyProbe{URL: server.URL, ExpectedStatus: 200, TimeoutMS: 100},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if resp.Result != "retry" {
+		t.Fatalf("expected retry when probe times out, got %s", resp.Result)
+	}
+}
+
+// helper for substring match used by probe tests.
+func contains(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func TestFinishNode_PendingReview(t *testing.T) {
