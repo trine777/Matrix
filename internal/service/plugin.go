@@ -276,6 +276,7 @@ type CreateArtifactParams struct {
 	ContentHash      string
 	AgentID          string
 	TaskID           string
+	AuditMeta        json.RawMessage // D29 Phase 1: declarative audit trail (nil => '{}'::jsonb)
 }
 
 type ArtifactResult struct {
@@ -463,6 +464,69 @@ type SubmitArtifactReq struct {
 	SeatID          string          `json:"seat_id,omitempty"`          // D28: optional in v0.1
 	LeaseGeneration int             `json:"lease_generation,omitempty"` // D28: optional in v0.1
 	AgentIdentity   string          `json:"agent_identity,omitempty"`   // D28: caller/framework/model
+	AuditMeta       *AuditMeta      `json:"audit_meta,omitempty"`       // D29 Phase 1: declarative audit trail
+}
+
+// AuditMeta is the D29 Phase 1 declarative audit record for implementation-type
+// artifacts. The server records claims (commit_sha, new_functions, etc.) but
+// does not verify them at submit time — CI / review stages perform substantive
+// verification by diffing the claimed commit against what the artifact asserts.
+// Format validation only: sha must be 40 hex, counts non-negative, round monotonic.
+type AuditMeta struct {
+	CommitSHA    string        `json:"commit_sha,omitempty"`    // 40-hex git SHA
+	BranchName   string        `json:"branch_name,omitempty"`   // feature branch name
+	NewFunctions []string      `json:"new_functions,omitempty"` // "pkg.Func" claims
+	NewAPIs      []string      `json:"new_apis,omitempty"`      // "METHOD /path" claims
+	ChangedFiles []string      `json:"changed_files,omitempty"` // relative paths
+	CodexReviews []CodexReview `json:"codex_reviews,omitempty"` // review rounds history
+}
+
+// CodexReview records a single round of automated review against the artifact.
+type CodexReview struct {
+	Round         int    `json:"round"`
+	Result        string `json:"result"` // "reject" | "approve"
+	IssuesCount   int    `json:"issues_count,omitempty"`
+	ResolvedCount int    `json:"resolved_count,omitempty"`
+	Note          string `json:"note,omitempty"`
+}
+
+// validateAuditMeta performs format-only validation. Substantive verification
+// (does the claimed function exist in the claimed commit?) is deferred to CI
+// / code review. The server cannot access the caller's filesystem or git repo.
+func validateAuditMeta(am *AuditMeta) error {
+	if am == nil {
+		return nil
+	}
+	if am.CommitSHA != "" {
+		if len(am.CommitSHA) != 40 {
+			return &ValidationError{Field: "audit_meta.commit_sha", Message: "must be 40-character git sha"}
+		}
+		for _, c := range am.CommitSHA {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+				return &ValidationError{Field: "audit_meta.commit_sha", Message: "must be lowercase hex"}
+			}
+		}
+	}
+	if am.BranchName != "" && len(am.BranchName) > 200 {
+		return &ValidationError{Field: "audit_meta.branch_name", Message: "too long (max 200)"}
+	}
+	if len(am.CodexReviews) > 0 {
+		for i, rv := range am.CodexReviews {
+			if rv.Round < 1 {
+				return &ValidationError{Field: "audit_meta.codex_reviews", Message: "round must be >= 1"}
+			}
+			if rv.Result != "reject" && rv.Result != "approve" {
+				return &ValidationError{Field: "audit_meta.codex_reviews", Message: `result must be "reject" or "approve"`}
+			}
+			if rv.IssuesCount < 0 || rv.ResolvedCount < 0 {
+				return &ValidationError{Field: "audit_meta.codex_reviews", Message: "counts must be non-negative"}
+			}
+			if i > 0 && rv.Round <= am.CodexReviews[i-1].Round {
+				return &ValidationError{Field: "audit_meta.codex_reviews", Message: "rounds must be strictly increasing"}
+			}
+		}
+	}
+	return nil
 }
 
 type SubmitArtifactResp struct {
@@ -1764,6 +1828,10 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 	if req.SubmitRequestID == "" {
 		return nil, validationErr("submit_request_id", "required")
 	}
+	// D29 Phase 1: validate optional audit metadata format.
+	if err := validateAuditMeta(req.AuditMeta); err != nil {
+		return nil, err
+	}
 
 	// Idempotency check.
 	bodyBytes, _ := json.Marshal(req)
@@ -1857,6 +1925,15 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		return nil, err
 	}
 
+	// D29 Phase 1: marshal audit_meta (nil => {}).
+	auditMetaJSON := json.RawMessage(`{}`)
+	if req.AuditMeta != nil {
+		b, err := json.Marshal(req.AuditMeta)
+		if err != nil {
+			return nil, err
+		}
+		auditMetaJSON = b
+	}
 	result, err := s.store.CreateArtifact(ctx, CreateArtifactParams{
 		ArtifactID:       artifactID,
 		InstanceID:       req.InstanceID,
@@ -1867,6 +1944,7 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		ContentHash:      contentHash,
 		AgentID:          agentID, // D28: caller/framework/model or empty for compat
 		TaskID:           inst.TaskID,
+		AuditMeta:        auditMetaJSON, // D29 Phase 1
 	})
 	if err != nil {
 		return nil, err

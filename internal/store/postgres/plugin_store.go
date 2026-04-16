@@ -620,6 +620,10 @@ func (s *PluginStore) TouchHeartbeat(ctx context.Context, seatID string) error {
 
 func (s *PluginStore) CreateArtifact(ctx context.Context, p service.CreateArtifactParams) (*service.ArtifactResult, error) {
 	q := New(s.pool)
+	auditMeta := p.AuditMeta
+	if len(auditMeta) == 0 {
+		auditMeta = json.RawMessage(`{}`)
+	}
 	a, err := q.CreateArtifact(ctx, CreateArtifactParams{
 		ArtifactID:       p.ArtifactID,
 		InstanceID:       p.InstanceID,
@@ -629,6 +633,7 @@ func (s *PluginStore) CreateArtifact(ctx context.Context, p service.CreateArtifa
 		Content:          p.Content,
 		ContentHash:      p.ContentHash,
 		CreatedByAgentID: pgtype.Text{String: p.AgentID, Valid: p.AgentID != ""},
+		AuditMeta:        auditMeta,
 	})
 	if err != nil {
 		return nil, err

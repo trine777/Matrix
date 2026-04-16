@@ -733,6 +733,85 @@ func TestSubmitArtifact_Success(t *testing.T) {
 	}
 }
 
+// D29 Phase 1: AuditMeta validation tests.
+func TestSubmitArtifact_AuditMeta_Valid(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	store.instances["inst-1"] = &InstanceInfo{
+		InstanceID:       "inst-1",
+		RoomDefinitionID: "room-1",
+		TaskID:           "task-1",
+		CurrentNode:      "nt-1",
+		Status:           "running",
+	}
+	store.tasks["task-1"] = &TaskInfo{TaskID: "task-1", MatchedRoomDefinitionID: "room-1"}
+	svc := NewPluginService(store)
+
+	resp, err := svc.SubmitArtifact(context.Background(), SubmitArtifactReq{
+		InstanceID:      "inst-1",
+		NodeID:          "nt-1",
+		ArtifactType:    "implementation",
+		Content:         json.RawMessage(`{"ok":true}`),
+		SubmitRequestID: "sub-audit-1",
+		AuditMeta: &AuditMeta{
+			CommitSHA:    "0123456789abcdef0123456789abcdef01234567",
+			BranchName:   "feat/d29-example",
+			NewFunctions: []string{"service.Foo"},
+			NewAPIs:      []string{"POST /api/x"},
+			ChangedFiles: []string{"internal/service/foo.go"},
+			CodexReviews: []CodexReview{
+				{Round: 1, Result: "reject", IssuesCount: 3, ResolvedCount: 0},
+				{Round: 2, Result: "approve", IssuesCount: 0, ResolvedCount: 3},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("valid audit_meta should not error: %v", err)
+	}
+	if resp.ArtifactID == "" {
+		t.Fatal("expected artifact_id")
+	}
+}
+
+func TestSubmitArtifact_AuditMeta_BadSHA(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	store.instances["inst-1"] = &InstanceInfo{InstanceID: "inst-1", RoomDefinitionID: "room-1", TaskID: "task-1", CurrentNode: "nt-1", Status: "running"}
+	store.tasks["task-1"] = &TaskInfo{TaskID: "task-1", MatchedRoomDefinitionID: "room-1"}
+	svc := NewPluginService(store)
+
+	_, err := svc.SubmitArtifact(context.Background(), SubmitArtifactReq{
+		InstanceID: "inst-1", NodeID: "nt-1", ArtifactType: "t",
+		Content: json.RawMessage(`{}`), SubmitRequestID: "sub-bad-sha",
+		AuditMeta: &AuditMeta{CommitSHA: "not-a-real-sha"},
+	})
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.Field != "audit_meta.commit_sha" {
+		t.Fatalf("expected audit_meta.commit_sha validation error, got %v", err)
+	}
+}
+
+func TestSubmitArtifact_AuditMeta_NonMonotonicRound(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	store.instances["inst-1"] = &InstanceInfo{InstanceID: "inst-1", RoomDefinitionID: "room-1", TaskID: "task-1", CurrentNode: "nt-1", Status: "running"}
+	store.tasks["task-1"] = &TaskInfo{TaskID: "task-1", MatchedRoomDefinitionID: "room-1"}
+	svc := NewPluginService(store)
+
+	_, err := svc.SubmitArtifact(context.Background(), SubmitArtifactReq{
+		InstanceID: "inst-1", NodeID: "nt-1", ArtifactType: "t",
+		Content: json.RawMessage(`{}`), SubmitRequestID: "sub-bad-round",
+		AuditMeta: &AuditMeta{CodexReviews: []CodexReview{
+			{Round: 2, Result: "approve"},
+			{Round: 1, Result: "reject"}, // out of order
+		}},
+	})
+	var ve *ValidationError
+	if !errors.As(err, &ve) || ve.Field != "audit_meta.codex_reviews" {
+		t.Fatalf("expected audit_meta.codex_reviews validation error, got %v", err)
+	}
+}
+
 func TestSubmitArtifact_NodeMismatch(t *testing.T) {
 	store := newMockPluginStore()
 	store.instances["inst-1"] = &InstanceInfo{
