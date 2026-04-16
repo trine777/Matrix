@@ -387,6 +387,19 @@ func (s *DiscussionStore) GetActiveLeasesForSession(ctx context.Context, session
 	return result, nil
 }
 
+func (s *DiscussionStore) GetAllLeasesForSession(ctx context.Context, sessionID string) ([]service.SeatLeaseInfo, error) {
+	q := New(s.pool)
+	rows, err := q.GetAllLeasesBySession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]service.SeatLeaseInfo, len(rows))
+	for i := range rows {
+		result[i] = *seatLeaseToInfo(&rows[i])
+	}
+	return result, nil
+}
+
 func (s *DiscussionStore) CheckLineageExclusivity(ctx context.Context, agentID string) (bool, error) {
 	q := New(s.pool)
 	count, err := q.CountActiveDiscussionRuntimes(ctx, agentID)

@@ -879,6 +879,26 @@ func (s *DiscussionService) OwnerAction(ctx context.Context, req OwnerActionReq)
 		})
 		newStatus = "paused"
 
+	case "resolve":
+		// Owner-level resolve: finalize paused or confirming/resolving sessions.
+		// Uses historical leases (including released) for structure gate.
+		canResolve := session.Status == "paused" || session.CurrentPhase == "confirming" || session.CurrentPhase == "resolving"
+		if !canResolve {
+			return nil, &ValidationError{Field: "action", Message: "resolve requires paused session or confirming/resolving phase"}
+		}
+
+		_, err := s.OwnerResolve(ctx, req.SessionID, req.CallerID)
+		if err != nil {
+			return nil, err
+		}
+		// OwnerResolve handles its own transition — return directly.
+		return &OwnerActionResp{
+			SessionID:      req.SessionID,
+			NewStatus:      "completed",
+			ActionRecorded: true,
+			EventID:        eventID,
+		}, nil
+
 	default:
 		return nil, validationErr("action", fmt.Sprintf("unknown action: %s", req.Action))
 	}
@@ -893,6 +913,89 @@ func (s *DiscussionService) OwnerAction(ctx context.Context, req OwnerActionReq)
 		ActionRecorded: true,
 		EventID:        eventID,
 	}, nil
+}
+
+// OwnerResolve finalizes a session without requiring an active chair lease.
+// Used for paused sessions where leases have been released by the reaper.
+func (s *DiscussionService) OwnerResolve(ctx context.Context, sessionID, callerID string) (*ResolutionInfo, error) {
+	session, err := s.store.GetDiscussionSession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session.OwnerID != callerID {
+		return nil, ErrForbidden
+	}
+
+	// If paused, resume first to get the correct phase.
+	effectivePhase := session.CurrentPhase
+	if session.Status == "paused" {
+		effectivePhase = session.PausedFrom
+	}
+
+	// Get confirmations for current revision.
+	confirmations, err := s.store.GetConfirmations(ctx, sessionID, session.RevisionCount+1)
+	if err != nil {
+		return nil, err
+	}
+
+	resType := determineResolutionType(confirmations)
+
+	// Structure gate using ALL leases (including released) — because paused sessions have no active leases.
+	allLeases, _ := s.store.GetAllLeasesForSession(ctx, sessionID)
+	requiredSeatIDSet := make(map[string]bool)
+	for _, l := range allLeases {
+		if l.SeatRole != "observer" {
+			requiredSeatIDSet[l.SeatID] = true
+		}
+	}
+	confirmedSeatIDs := make(map[string]bool)
+	for _, c := range confirmations {
+		confirmedSeatIDs[c.SeatID] = true
+	}
+
+	// If no confirmations at all, allow resolve with "no_consensus" type.
+	if len(confirmations) == 0 {
+		resType = "no_consensus"
+	} else {
+		// Check all required seats confirmed.
+		for sid := range requiredSeatIDSet {
+			if !confirmedSeatIDs[sid] {
+				return nil, &ValidationError{Field: "confirmations",
+					Message: fmt.Sprintf("seat %s has not confirmed — use 'cancel' action instead if resolution is not possible", sid)}
+			}
+		}
+	}
+
+	confJSON, _ := json.Marshal(confirmations)
+	resolutionID := generateID("res-")
+	res, err := s.store.CreateResolution(ctx, CreateResolutionParams{
+		ResolutionID:      resolutionID,
+		SessionID:         sessionID,
+		TopicID:           session.TopicID,
+		ResolutionType:    resType,
+		RoundsUsed:        session.RoundCount,
+		RevisionsUsed:     session.RevisionCount,
+		HumanReviewed:     true, // Owner is human
+		SeatConfirmations: confJSON,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Transition to completed.
+	if err := s.store.PersistDiscussionTransition(ctx, DiscussionTransition{
+		Branch:       "resolve",
+		SessionID:    sessionID,
+		TaskID:       session.TaskID,
+		EventID:      generateID("evt-"),
+		ResolutionID: resolutionID,
+		FromPhase:    effectivePhase,
+		ToPhase:      "resolved",
+	}); err != nil {
+		return nil, err
+	}
+
+	return res, nil
 }
 
 func isTerminal(status string) bool {
