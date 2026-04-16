@@ -12,7 +12,6 @@ from pathlib import Path
 
 import yaml
 from mcp.server.fastmcp import FastMCP
-from openai import AsyncOpenAI
 
 from elements import wind, earth
 
@@ -38,9 +37,8 @@ logging.basicConfig(
 )
 logger = logging.getLogger("gemma.server")
 
-# --- LLM client (OpenAI-compatible) ---
-
-client = AsyncOpenAI(base_url=LLM_BASE, api_key="not-needed")
+# --- LLM backend URL ---
+# Uses curl subprocess internally (avoids Python HTTP lib 502 with mlx_vlm)
 
 # --- Health tracking ---
 
@@ -59,7 +57,9 @@ def _record(tool_name: str, success: bool, latency_ms: int):
 
 mcp = FastMCP(
     "Gemma Elemental MCP",
-    description="Four Elements Cognitive MCP: Wind (perception) + Earth (shaping)",
+    instructions="Four Elements Cognitive MCP: Wind (perception) + Earth (shaping)",
+    host=CONFIG["server"]["host"],
+    port=CONFIG["server"]["port"],
 )
 
 
@@ -79,7 +79,7 @@ async def structure_intent(text: str, target_schema: str | None = None) -> str:
     try:
         schema = json.loads(target_schema) if target_schema else None
         inp = wind.StructureIntentInput(text=text, target_schema=schema)
-        result = await wind.structure_intent(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await wind.structure_intent(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("structure_intent", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -99,7 +99,7 @@ async def translate(text: str, source_lang: str = "auto", target_lang: str = "en
     start = time.monotonic()
     try:
         inp = wind.TranslateInput(text=text, source_lang=source_lang, target_lang=target_lang)
-        result = await wind.translate(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await wind.translate(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("translate", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -119,7 +119,7 @@ async def extract_entities(text: str, entity_types: str | None = None) -> str:
     try:
         types = [t.strip() for t in entity_types.split(",")] if entity_types else None
         inp = wind.ExtractEntitiesInput(text=text, entity_types=types)
-        result = await wind.extract_entities(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await wind.extract_entities(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("extract_entities", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -139,7 +139,7 @@ async def summarize(text: str, max_length: int | None = None, style: str = "bull
     start = time.monotonic()
     try:
         inp = wind.SummarizeInput(text=text, max_length=max_length, style=style)
-        result = await wind.summarize(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await wind.summarize(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("summarize", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -168,7 +168,7 @@ async def transform_format(data: str, from_format: str, to_format: str, mapping:
         if from_format == "json":
             parsed = json.loads(data)
         inp = earth.TransformFormatInput(data=parsed, from_format=from_format, to_format=to_format, mapping=map_dict)
-        result = await earth.transform_format(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await earth.transform_format(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("transform_format", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -189,7 +189,7 @@ async def fill_template(template: str, variables: str, syntax: str = "mustache")
     try:
         vars_dict = json.loads(variables)
         inp = earth.FillTemplateInput(template=template, variables=vars_dict, syntax=syntax)
-        result = await earth.fill_template(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await earth.fill_template(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("fill_template", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -211,7 +211,7 @@ async def enforce_schema(data: str, schema_def: str, fix_mode: str = "best_effor
         parsed_data = json.loads(data)
         parsed_schema = json.loads(schema_def)
         inp = earth.EnforceSchemaInput(data=parsed_data, schema_def=parsed_schema, fix_mode=fix_mode)
-        result = await earth.enforce_schema(client, MODEL, inp, MAX_RETRIES, **LLM_KW)
+        result = await earth.enforce_schema(LLM_BASE, MODEL, inp, MAX_RETRIES, **LLM_KW)
         _record("enforce_schema", True, int((time.monotonic() - start) * 1000))
         return result.model_dump_json()
     except Exception as e:
@@ -226,12 +226,15 @@ async def enforce_schema(data: str, schema_def: str, fix_mode: str = "best_effor
 @mcp.tool()
 async def health() -> str:
     """Check server health: LLM backend status and tool statistics."""
+    import subprocess
     backend_ok = False
     models = []
     try:
-        model_list = await client.models.list()
+        url = LLM_BASE.rstrip("/").replace("/v1", "") + "/v1/models"
+        r = subprocess.run(["curl", "-s", "-m", "5", url], capture_output=True, text=True, timeout=10)
+        data = json.loads(r.stdout)
         backend_ok = True
-        models = [m.id for m in model_list.data]
+        models = [m["id"] for m in data.get("data", [])]
     except Exception:
         pass
 
@@ -266,4 +269,4 @@ if __name__ == "__main__":
     logger.info(f"Starting Gemma Elemental MCP on {host}:{port}")
     logger.info(f"Backend: {LLM_BASE}, Model: {MODEL}")
     logger.info("Elements: Wind (4 tools) + Earth (3 tools) + health")
-    mcp.run(transport="streamable-http", host=host, port=port)
+    mcp.run(transport="streamable-http")

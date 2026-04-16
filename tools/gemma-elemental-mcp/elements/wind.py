@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from .llm import call_with_retry
@@ -56,7 +55,7 @@ class SummarizeOutput(BaseModel):
 
 # --- Tool implementations ---
 
-async def structure_intent(client: AsyncOpenAI, model: str, inp: StructureIntentInput, max_retries: int = 3, **kw) -> StructureIntentOutput:
+async def structure_intent(base_url: str, model: str, inp: StructureIntentInput, max_retries: int = 3, **kw) -> StructureIntentOutput:
     schema_hint = ""
     if inp.target_schema:
         schema_hint = f"\n\nTarget schema:\n```json\n{json.dumps(inp.target_schema, indent=2)}\n```"
@@ -68,10 +67,10 @@ Text: {inp.text}
 Respond with JSON:
 {{"intent": "<primary intent>", "entities": [{{"name": "...", "type": "...", "value": "..."}}], "structured": {{...}}}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, StructureIntentOutput, max_retries, element="wind", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, StructureIntentOutput, max_retries, element="wind", **kw)
 
 
-async def translate(client: AsyncOpenAI, model: str, inp: TranslateInput, max_retries: int = 3, **kw) -> TranslateOutput:
+async def translate(base_url: str, model: str, inp: TranslateInput, max_retries: int = 3, **kw) -> TranslateOutput:
     prompt = f"""Translate the following text from {inp.source_lang} to {inp.target_lang}.
 Only output the translation, no explanations.
 
@@ -79,24 +78,24 @@ Text: {inp.text}
 
 Respond with JSON: {{"translated": "<translation>", "confidence": <0.0-1.0>}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, TranslateOutput, max_retries, element="wind", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, TranslateOutput, max_retries, element="wind", **kw)
 
 
-async def extract_entities(client: AsyncOpenAI, model: str, inp: ExtractEntitiesInput, max_retries: int = 3, **kw) -> ExtractEntitiesOutput:
+async def extract_entities(base_url: str, model: str, inp: ExtractEntitiesInput, max_retries: int = 3, **kw) -> ExtractEntitiesOutput:
     type_hint = ""
     if inp.entity_types:
         type_hint = f"\nOnly extract these entity types: {', '.join(inp.entity_types)}"
 
-    prompt = f"""Extract all named entities from this text.{type_hint}
+    prompt = f"""Extract all named entities from this text. Return ONLY the top 10 most important entities. Keep each entity concise.{type_hint}
 
 Text: {inp.text}
 
-Respond with JSON: {{"entities": [{{"name": "...", "type": "...", "value": "...", "span": "..."}}]}}"""
+Respond with a single compact JSON object (no trailing commas): {{"entities": [{{"name": "...", "type": "...", "value": "..."}}]}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, ExtractEntitiesOutput, max_retries, element="wind", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, ExtractEntitiesOutput, max_retries, element="wind", **kw)
 
 
-async def summarize(client: AsyncOpenAI, model: str, inp: SummarizeInput, max_retries: int = 3, **kw) -> SummarizeOutput:
+async def summarize(base_url: str, model: str, inp: SummarizeInput, max_retries: int = 3, **kw) -> SummarizeOutput:
     length_hint = f" Maximum {inp.max_length} characters." if inp.max_length else ""
     style_hint = "bullet points" if inp.style == "bullet" else "a single paragraph"
 
@@ -106,4 +105,4 @@ Text: {inp.text}
 
 Respond with JSON: {{"summary": "<summary>", "compression_ratio": <original_len/summary_len>}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, SummarizeOutput, max_retries, element="wind", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, SummarizeOutput, max_retries, element="wind", **kw)

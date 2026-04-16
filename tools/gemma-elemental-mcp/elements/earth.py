@@ -5,7 +5,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from openai import AsyncOpenAI
 from pydantic import BaseModel
 
 from .llm import call_with_retry
@@ -52,7 +51,7 @@ class EnforceSchemaOutput(BaseModel):
 
 # --- Tool implementations ---
 
-async def transform_format(client: AsyncOpenAI, model: str, inp: TransformFormatInput, max_retries: int = 3, **kw) -> TransformFormatOutput:
+async def transform_format(base_url: str, model: str, inp: TransformFormatInput, max_retries: int = 3, **kw) -> TransformFormatOutput:
     data_str = inp.data if isinstance(inp.data, str) else json.dumps(inp.data, ensure_ascii=False)
     mapping_hint = ""
     if inp.mapping:
@@ -65,10 +64,10 @@ Input data ({inp.from_format}):
 
 Respond with JSON: {{"result": <converted data in {inp.to_format}>, "format": "{inp.to_format}"}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, TransformFormatOutput, max_retries, element="earth", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, TransformFormatOutput, max_retries, element="earth", **kw)
 
 
-async def fill_template(client: AsyncOpenAI, model: str, inp: FillTemplateInput, max_retries: int = 3, **kw) -> FillTemplateOutput:
+async def fill_template(base_url: str, model: str, inp: FillTemplateInput, max_retries: int = 3, **kw) -> FillTemplateOutput:
     # For simple mustache/jinja, try pure code first
     rendered = _try_code_render(inp.template, inp.variables, inp.syntax)
     if rendered is not None:
@@ -86,10 +85,10 @@ Variables:
 
 Respond with JSON: {{"rendered": "<filled template>"}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, FillTemplateOutput, max_retries, element="earth", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, FillTemplateOutput, max_retries, element="earth", **kw)
 
 
-async def enforce_schema(client: AsyncOpenAI, model: str, inp: EnforceSchemaInput, max_retries: int = 3, **kw) -> EnforceSchemaOutput:
+async def enforce_schema(base_url: str, model: str, inp: EnforceSchemaInput, max_retries: int = 3, **kw) -> EnforceSchemaOutput:
     data_str = json.dumps(inp.data, ensure_ascii=False)
     schema_str = json.dumps(inp.schema_def, ensure_ascii=False)
 
@@ -110,7 +109,7 @@ Schema: {schema_str}
 
 Respond with JSON: {{"valid": true/false, "fixed_data": <fixed data or null>, "violations": [{{"field": "path.to.field", "reason": "..."}}]}}"""
 
-    return await call_with_retry(client, model, SYSTEM_PROMPT, prompt, EnforceSchemaOutput, max_retries, element="earth", **kw)
+    return await call_with_retry(base_url, model, SYSTEM_PROMPT, prompt, EnforceSchemaOutput, max_retries, element="earth", **kw)
 
 
 # --- Code-path template rendering ---
