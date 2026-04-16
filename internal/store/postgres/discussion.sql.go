@@ -417,6 +417,34 @@ func (q *Queries) FinalizeResolution(ctx context.Context, resolutionID string) e
 	return err
 }
 
+const getAllLeasesBySession = `-- name: GetAllLeasesBySession :many
+SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 ORDER BY seat_role, seat_instance_index
+`
+
+func (q *Queries) GetAllLeasesBySession(ctx context.Context, sessionID string) ([]SeatLease, error) {
+	rows, err := q.db.Query(ctx, getAllLeasesBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SeatLease{}
+	for rows.Next() {
+		var i SeatLease
+		if err := rows.Scan(
+			&i.LeaseID, &i.RuntimeID, &i.SessionID, &i.SeatID, &i.SeatRole, &i.SeatVersion,
+			&i.AgentID, &i.SeatInstanceIndex, &i.Powers, &i.ReadinessProfile,
+			&i.GrantedAt, &i.ReleasedAt, &i.ReleaseReason, &i.LastHeartbeat, &i.Ttl, &i.GracePeriod,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getActiveLeasesBySession = `-- name: GetActiveLeasesBySession :many
 SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 AND released_at IS NULL ORDER BY seat_role, seat_instance_index
 `

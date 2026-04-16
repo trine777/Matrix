@@ -28,6 +28,7 @@ type DiscussionStore interface {
 	JoinSeatAtomic(ctx context.Context, agentID string, runtimeP CreateAgentRuntimeParams, leaseP CreateSeatLeaseParams) (*AgentRuntimeInfo, *SeatLeaseInfo, error)
 	GetSeatLease(ctx context.Context, leaseID string) (*SeatLeaseInfo, error)
 	GetActiveLeasesForSession(ctx context.Context, sessionID string) ([]SeatLeaseInfo, error)
+	GetAllLeasesForSession(ctx context.Context, sessionID string) ([]SeatLeaseInfo, error) // includes released
 	ReleaseLease(ctx context.Context, leaseID, reason string) error
 	ReleaseAgentRuntime(ctx context.Context, runtimeID string) error
 

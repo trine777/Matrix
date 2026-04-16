@@ -12,7 +12,7 @@ type discussionHandler struct {
 	svc *service.DiscussionService
 }
 
-// RegisterDiscussionRoutes registers the 9 Discussion Room API endpoints.
+// RegisterDiscussionRoutes registers the Discussion Room API endpoints.
 func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService) {
 	h := &discussionHandler{svc: svc}
 	mux.HandleFunc("POST /api/discussion/create-topic", h.createTopic)
@@ -22,6 +22,7 @@ func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService
 	mux.HandleFunc("POST /api/discussion/advance-phase", h.advancePhase)
 	mux.HandleFunc("POST /api/discussion/submit-confirmation", h.submitConfirmation)
 	mux.HandleFunc("POST /api/discussion/owner-action", h.ownerAction)
+	mux.HandleFunc("POST /api/discussion/resolve", h.resolve)
 	mux.HandleFunc("GET /api/discussion/get-session", h.getSession)
 	mux.HandleFunc("GET /api/discussion/list-topics", h.listTopics)
 }
@@ -213,6 +214,32 @@ func (h *discussionHandler) listTopics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, topics)
+}
+
+func (h *discussionHandler) resolve(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing authentication")
+		return
+	}
+	var req struct {
+		SessionID string `json:"session_id"`
+		LeaseID   string `json:"lease_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if req.SessionID == "" || req.LeaseID == "" {
+		writeError(w, http.StatusBadRequest, "session_id and lease_id required")
+		return
+	}
+	resp, err := h.svc.Resolve(r.Context(), req.SessionID, req.LeaseID)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // writeDiscussionError maps service errors to HTTP status codes.
