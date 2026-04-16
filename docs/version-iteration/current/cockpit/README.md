@@ -92,17 +92,36 @@ Y 深度（看多深）
 
 ---
 
-## 2. 进化机制
+## 2. 进化机制（v0.1 预留栏位，v0.2 填充）
 
 进化不是第四轴，是贴在每个数据点上的时间标签。
 
+**v0.1 状态**：API schema 已预留 `evolution` 字段，当前返回 null。填充逻辑在 v0.2 实现。
+
 ### 三层
 
-| 层 | 问题 | 输出 | v1 实现 |
-|---|------|------|---------|
-| 快照 | 现在是什么 | 值 | ✅ |
-| 趋势 | 在变好还是变坏 | 方向(↗→↘) + 幅度(delta) | ◐ 需 cockpit_snapshots 表 |
-| 模式 | 有没有规律 | recurring / periodic / structural | v1 只做 recurring |
+| 层 | 问题 | 输出 | v0.1 | v0.2 |
+|---|------|------|------|------|
+| 快照 | 现在是什么 | 值 | ✅ | — |
+| 趋势 | 在变好还是变坏 | 方向(↗→↘) + 幅度(delta) | 🔲 栏位预留 | ✅ 填充 |
+| 模式 | 有没有规律 | recurring / periodic / structural | 🔲 栏位预留 | ✅ 填充 recurring，其余 v0.3 |
+
+### v0.1 预留的数据结构
+
+所有 `CellHealth`、`Issue`、`OkItem`、`Diagnosis` 都带可选 `evolution` 字段：
+
+```json
+{
+  "evolution": {
+    "direction": "improving",    // improving | stable | degrading
+    "vs_prev": -0.12,             // 对比上一次快照的变化
+    "window": "7d",               // 对比窗口
+    "pattern": "recurring"        // null | recurring | periodic | structural
+  }
+}
+```
+
+v0.1 永远返回 `null`。v0.2 实现后自动填充。前端可以今天就读 `evolution` 字段，拿不到就按无数据处理。
 
 ### 趋势
 

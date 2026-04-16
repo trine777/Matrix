@@ -26,34 +26,48 @@ type Coord struct {
 
 func coord(x, y, z string) Coord { return Coord{X: x, Y: y, Z: z} }
 
+// Evolution is the time-trajectory marker attached to any time-varying data point.
+// Reserved for v0.2 — requires cockpit_snapshots table and history comparison.
+// Currently always nil; populated when evolution engine is implemented.
+type Evolution struct {
+	Direction string  `json:"direction"`         // improving | stable | degrading
+	VsPrev    float64 `json:"vs_prev,omitempty"` // delta vs previous snapshot (normalized)
+	Window    string  `json:"window,omitempty"`  // e.g. "7d", "24h", "1h"
+	Pattern   string  `json:"pattern,omitempty"` // recurring | periodic | structural
+}
+
 // CellHealth is the per-cell color: green / yellow / red.
 type CellHealth struct {
-	Coord Coord  `json:"coord"`
-	Color string `json:"color"` // green | yellow | red
-	Label string `json:"label"` // one-line summary
+	Coord     Coord      `json:"coord"`
+	Color     string     `json:"color"` // green | yellow | red
+	Label     string     `json:"label"` // one-line summary
+	Evolution *Evolution `json:"evolution,omitempty"` // v0.2 reserved
 }
 
 // Issue is a diagnosed problem with coordinate, severity, and suggested action.
 type Issue struct {
-	Coord    Coord  `json:"coord"`
-	Severity string `json:"severity"` // high | medium | low
-	Type     string `json:"type"`
-	Message  string `json:"message"`
-	Action   string `json:"action"`
+	Coord     Coord      `json:"coord"`
+	Severity  string     `json:"severity"` // high | medium | low
+	Type      string     `json:"type"`
+	Message   string     `json:"message"`
+	Action    string     `json:"action"`
+	Evolution *Evolution `json:"evolution,omitempty"` // v0.2 reserved
 }
 
 // OkItem is something that's fine — gives the user confidence.
 type OkItem struct {
-	Coord   Coord  `json:"coord"`
-	Message string `json:"message"`
+	Coord     Coord      `json:"coord"`
+	Message   string     `json:"message"`
+	Evolution *Evolution `json:"evolution,omitempty"` // v0.2 reserved
 }
 
 // Diagnosis is the Z=1 layer of the cockpit.
 type Diagnosis struct {
-	Health string       `json:"health"` // green | yellow | red
-	Grid   []CellHealth `json:"grid"`   // 9 cells + mcp, each with color
-	Issues []Issue      `json:"issues"` // problems, severity-sorted
-	Ok     []OkItem     `json:"ok"`     // what's fine
+	Health    string       `json:"health"`             // green | yellow | red
+	Grid      []CellHealth `json:"grid"`               // 9 cells + mcp, each with color
+	Issues    []Issue      `json:"issues"`             // problems, severity-sorted
+	Ok        []OkItem     `json:"ok"`                 // what's fine
+	Evolution *Evolution   `json:"evolution,omitempty"` // v0.2 reserved — area-level overall trend
 }
 
 // diagnose runs all rules against the assembled dashboard and returns a Diagnosis.
