@@ -44,6 +44,7 @@ func main() {
 	var authSvc *service.AuthService
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
+	var cockpitSvc *service.CockpitService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -121,6 +122,10 @@ func main() {
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
 
+		cockpitStore := pgstore.NewCockpitStore(pool)
+		cockpitSvc = service.NewCockpitService(cockpitStore)
+		cockpitSvc.SetTokenService(tokenSvc)
+
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
 		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
@@ -183,6 +188,9 @@ func main() {
 		mux.Handle("PATCH /api/tokens/{token_id}", jwtMW(http.HandlerFunc(handler.TokenUpdateHandler(tokenSvc))))
 		mux.Handle("DELETE /api/tokens/{token_id}", jwtMW(http.HandlerFunc(handler.TokenRevokeHandler(tokenSvc))))
 		mux.Handle("GET /api/audit/events", jwtMW(http.HandlerFunc(handler.AuditQueryHandler(auditSvc, tokenSvc))))
+		if cockpitSvc != nil {
+			mux.Handle("GET /api/cockpit", jwtMW(http.HandlerFunc(handler.CockpitHandler(cockpitSvc))))
+		}
 
 		// AgentToken-protected (rate limit → agent auth → handler)
 		mux.Handle("GET /api/agent/token-info", rl.Limit(10, handler.ByToken, agentMW(http.HandlerFunc(handler.TokenIntrospectHandler(tokenSvc)))))
