@@ -529,6 +529,49 @@ func validateAuditMeta(am *AuditMeta) error {
 	return nil
 }
 
+// runDeployVerifyProbe executes the D29 Phase 2 HTTP probe. It does NOT
+// trigger a deploy — it only verifies that the caller-claimed URL returns
+// the expected status. The caller is responsible for ensuring their code
+// is live before calling finish-node with VerifyProbe set.
+//
+// Defaults: method=GET, expected_status=200, timeout=3000ms (max 10000).
+func runDeployVerifyProbe(ctx context.Context, p *DeployVerifyProbe) error {
+	if p == nil || p.URL == "" {
+		return fmt.Errorf("url required")
+	}
+	method := p.Method
+	if method == "" {
+		method = http.MethodGet
+	}
+	expected := p.ExpectedStatus
+	if expected == 0 {
+		expected = 200
+	}
+	timeout := time.Duration(p.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	if timeout > 10*time.Second {
+		timeout = 10 * time.Second
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	httpReq, err := http.NewRequestWithContext(probeCtx, method, p.URL, nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("probe %s %s: %w", method, p.URL, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != expected {
+		return fmt.Errorf("probe %s %s: status %d, expected %d", method, p.URL, resp.StatusCode, expected)
+	}
+	return nil
+}
+
 type SubmitArtifactResp struct {
 	ArtifactID       string `json:"artifact_id"`
 	ArtifactRevision int    `json:"artifact_revision"`
@@ -548,11 +591,26 @@ type ExecutionSummary struct {
 }
 
 type FinishNodeReq struct {
-	InstanceID       string            `json:"instance_id"`
-	FinishRequestID  string            `json:"finish_request_id"`
+	InstanceID       string             `json:"instance_id"`
+	FinishRequestID  string             `json:"finish_request_id"`
 	ExecutionSummary *ExecutionSummary  `json:"execution_summary,omitempty"`
-	SeatID           string            `json:"seat_id,omitempty"`          // D28
-	LeaseGeneration  int               `json:"lease_generation,omitempty"` // D28
+	SeatID           string             `json:"seat_id,omitempty"`          // D28
+	LeaseGeneration  int                `json:"lease_generation,omitempty"` // D28
+	VerifyProbe      *DeployVerifyProbe `json:"verify_probe,omitempty"`     // D29 Phase 2: deploy-verify gate
+}
+
+// DeployVerifyProbe is the D29 Phase 2 optional deploy-verify gate on
+// finish-node. When present, the server issues an HTTP GET (or HEAD if
+// Method="HEAD") against URL and requires the response status to equal
+// ExpectedStatus before advancing. Failure returns result="retry" with
+// a diagnostic reason. Intentionally minimal — the caller decides what URL
+// proves a deploy (e.g. their test environment's health check), the server
+// does not embed fly/kubectl/etc.
+type DeployVerifyProbe struct {
+	URL            string `json:"url"`                       // e.g. "https://test.example.com/api/plugin/new-endpoint"
+	Method         string `json:"method,omitempty"`          // GET (default) or HEAD
+	ExpectedStatus int    `json:"expected_status,omitempty"` // default 200
+	TimeoutMS      int    `json:"timeout_ms,omitempty"`      // default 3000, max 10000
 }
 
 type FinishNodeResp struct {
@@ -2220,6 +2278,16 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			if approval.ConfirmedCount < dg.Config.MinAgents {
 				return nil, validationErr("gate_id", fmt.Sprintf("discussion gate %s: confirmed_count %d < min_agents %d", dg.GateID, approval.ConfirmedCount, dg.Config.MinAgents))
 			}
+		}
+	}
+
+	// D29 Phase 2: optional deploy-verify probe. If configured, the server
+	// issues an HTTP probe against the caller-specified URL. Failure turns
+	// into a retry branch (caller can re-deploy and re-call finish-node).
+	if gatePassed && req.VerifyProbe != nil {
+		if probeErr := runDeployVerifyProbe(ctx, req.VerifyProbe); probeErr != nil {
+			gatePassed = false
+			gateReasons = append(gateReasons, "deploy_verify_probe: "+probeErr.Error())
 		}
 	}
 
