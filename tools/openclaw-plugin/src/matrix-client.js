@@ -80,6 +80,16 @@ export class MatrixClient {
     });
   }
 
+  // D21 G4: Explicitly block instance on server (needs_input / context_unavailable)
+  async blockInstance(instanceId, seatId, leaseGeneration, reason) {
+    return this._fetch("POST", "/api/plugin/block-instance", {
+      instance_id: instanceId,
+      seat_id: seatId,
+      lease_generation: leaseGeneration,
+      block_reason: reason,
+    });
+  }
+
   async reportEvent(eventType, payload = {}, instanceId = "", roomId = "") {
     try {
       await this._fetch("POST", "/api/agent/events", {

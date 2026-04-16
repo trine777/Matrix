@@ -526,6 +526,95 @@ func (s *PluginStore) EnterRoom(ctx context.Context, p service.EnterRoomParams) 
 	}, nil
 }
 
+// --- D21: Protocol v2 store methods ---
+
+// GetRunningInstanceByTask returns the running instance + occupied/heartbeat_lost seat for a task.
+// Returns ErrNotFound if no running instance exists.
+func (s *PluginStore) GetRunningInstanceByTask(ctx context.Context, taskID string) (*service.RunningInstanceInfo, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT ri.instance_id, ri.agent_id, ri.current_node, ri.room_definition_id,
+		       s.seat_id, s.lease_generation, s.status AS seat_status
+		FROM room_instances ri
+		JOIN seats s ON s.instance_id = ri.instance_id
+		WHERE ri.task_id = $1
+		  AND ri.status = 'running'
+		  AND s.status IN ('occupied', 'heartbeat_lost')
+		LIMIT 1`, taskID)
+
+	var info service.RunningInstanceInfo
+	var seatStatus string
+	err := row.Scan(&info.InstanceID, &info.AgentID, &info.CurrentNode, &info.RoomDefinitionID,
+		&info.SeatID, &info.LeaseGeneration, &seatStatus)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, service.ErrNotFound
+		}
+		return nil, err
+	}
+	info.SeatStatus = seatStatus
+	return &info, nil
+}
+
+// RenewSeatOnRecovery resets a seat to occupied and refreshes heartbeat on session recovery.
+// This prevents the "recover then immediate 409" loop (Codex MH-2).
+func (s *PluginStore) RenewSeatOnRecovery(ctx context.Context, seatID string, leaseGen int) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE seats SET
+			status = 'occupied',
+			last_heartbeat = now()
+		WHERE seat_id = $1 AND lease_generation = $2`,
+		seatID, leaseGen)
+	return err
+}
+
+// BlockInstance transitions a running instance to blocked/resumable and releases its seat.
+// Used for explicit needs_input / context_unavailable (D21 G4).
+func (s *PluginStore) BlockInstance(ctx context.Context, p service.BlockInstanceParams) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	// Block instance.
+	_, err = tx.Exec(ctx, `
+		UPDATE room_instances SET
+			status = 'blocked',
+			block_reason = $2
+		WHERE instance_id = $1 AND status = 'running'`, p.InstanceID, p.BlockReason)
+	if err != nil {
+		return err
+	}
+
+	// Release seat.
+	_, err = tx.Exec(ctx, `
+		UPDATE seats SET status = 'released'
+		WHERE seat_id = $1 AND lease_generation = $2`,
+		p.SeatID, p.LeaseGeneration)
+	if err != nil {
+		return err
+	}
+
+	// Reset task to accepted so it can be re-picked after resume.
+	_, err = tx.Exec(ctx, `
+		UPDATE tasks SET status = 'accepted'
+		WHERE task_id = $1 AND status = 'in_progress'`, p.TaskID)
+	if err != nil {
+		return err
+	}
+
+	return tx.Commit(ctx)
+}
+
+// TouchHeartbeat refreshes the seat's last_heartbeat. Called after submit-artifact / finish-node.
+// Reduces the reaper race window (D21 G7).
+func (s *PluginStore) TouchHeartbeat(ctx context.Context, seatID string) error {
+	_, err := s.pool.Exec(ctx, `
+		UPDATE seats SET last_heartbeat = now()
+		WHERE seat_id = $1 AND status = 'occupied'`, seatID)
+	return err
+}
+
 // --- Transactional: CreateArtifact ---
 
 func (s *PluginStore) CreateArtifact(ctx context.Context, p service.CreateArtifactParams) (*service.ArtifactResult, error) {

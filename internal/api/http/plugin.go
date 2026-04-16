@@ -22,6 +22,7 @@ func RegisterPluginRoutes(mux *http.ServeMux, svc *service.PluginService) {
 	mux.HandleFunc("POST /api/plugin/submit-artifact", h.submitArtifact)
 	mux.HandleFunc("POST /api/plugin/finish-node", h.finishNode)
 	mux.HandleFunc("POST /api/plugin/heartbeat", h.heartbeat)
+	mux.HandleFunc("POST /api/plugin/block-instance", h.blockInstance)
 	mux.HandleFunc("POST /api/plugin/resume-instance", h.resumeInstance)
 	mux.HandleFunc("POST /api/plugin/force-release-seat", h.forceReleaseSeat)
 }
@@ -132,6 +133,27 @@ func (h *pluginHandler) heartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *pluginHandler) blockInstance(w http.ResponseWriter, r *http.Request) {
+	if h.svc == nil {
+		notImplemented(w, r)
+		return
+	}
+	var req service.BlockInstanceReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	if err := h.svc.BlockInstance(r.Context(), req); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"instance_id": req.InstanceID,
+		"status":      "blocked",
+		"reason":      req.BlockReason,
+	})
 }
 
 func (h *pluginHandler) resumeInstance(w http.ResponseWriter, r *http.Request) {

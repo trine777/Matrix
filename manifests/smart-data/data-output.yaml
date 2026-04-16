@@ -1,0 +1,168 @@
+compiler_version: "1.0.0"
+
+room:
+  id: room-data-output-v2
+  room_key: data_output
+  owner_id: owner-smart-data
+  task_types:
+    - write_to_db
+    - sync_data
+    - generate_report
+  seat_policy:
+    max_seats: 3
+    allow_takeover: false
+    ttl: 1800
+    grace_period: 300
+  instance_policy:
+    max_retries: 2
+    max_revision_rounds: 1
+    max_blocked_duration: 1800
+    human_review_required: false
+
+skill_source: /Users/trine/windborneos/NailForge/warehouse/smart_data
+
+workflows:
+  # Path A: write to database
+  - id: wf-write-db-v1
+    path_id: write_to_db_path
+    nodes:
+      - id: node-write-data
+        cell_id: cell-data-writer
+        skill_family: data_writer
+        goal: delivery
+        output_fields: [write_confirmation, affected_rows, write_log]
+        is_final: true
+
+  # Path B: generate sync script
+  - id: wf-sync-data-v1
+    path_id: sync_data_path
+    nodes:
+      - id: node-sync
+        cell_id: cell-data-sync
+        skill_family: data_sync
+        goal: delivery
+        output_fields: [sync_script, validation_result, mapping_doc]
+        is_final: true
+
+  # Path C: generate HTML report (8-step NailForge family)
+  - id: wf-html-report-v1
+    path_id: generate_report_path
+    nodes:
+      - id: node-extract-metrics
+        cell_id: cell-kpi-extractor
+        skill_family: data_report_builder
+        skill_nail: extract_key_metrics
+        goal: trunk_organ
+        output_fields: [kpis, statistical_summary, data_shape]
+
+      - id: node-detect-trends
+        cell_id: cell-trend-detector
+        skill_family: data_report_builder
+        skill_nail: detect_trends_anomalies
+        goal: trunk_organ
+        output_fields: [trends, anomalies, pattern_summary]
+
+      - id: node-infer-insights
+        cell_id: cell-insight-engine
+        skill_family: data_report_builder
+        skill_nail: infer_insights
+        goal: trunk_organ
+        output_fields: [insights, causal_hypotheses, impact_assessment]
+
+      - id: node-generate-charts
+        cell_id: cell-chart-generator
+        skill_family: data_report_builder
+        skill_nail: generate_chart_specs
+        goal: trunk_organ
+        output_fields: [chart_specs, chart_count]
+
+      - id: node-compose-outline
+        cell_id: cell-outline-composer
+        skill_family: data_report_builder
+        skill_nail: compose_report_outline
+        goal: trunk_organ
+        output_fields: [outline, section_count]
+
+      - id: node-render-structure
+        cell_id: cell-html-structure
+        skill_family: data_report_builder
+        skill_nail: render_html_report
+        goal: trunk_organ
+        output_fields: [html_content, word_count, section_count]
+        constraints:
+          max_charts: 4
+          output_hint: "生成报告的HTML骨架+KPI卡片+执行摘要，图表用placeholder标记，不超过10000字符"
+
+      - id: node-render-charts
+        cell_id: cell-html-charts
+        skill_family: data_report_builder
+        skill_nail: render_html_report
+        goal: trunk_organ
+        output_fields: [html_content, word_count, section_count]
+        constraints:
+          output_hint: "在上一步HTML骨架基础上，填充Chart.js图表代码和数据分析章节正文"
+
+      - id: node-finalize-report
+        cell_id: cell-report-finalizer
+        skill_family: data_report_builder
+        skill_nail: finalize_report
+        goal: delivery
+        output_fields: [final_html, executive_summary, delivery_info]
+        is_final: true
+
+quality_profiles:
+  - profile: smart_data_output_v1
+    applies_to: [node-write-data, node-sync]
+  - profile: data_report_builder_v1
+    applies_to:
+      - node-extract-metrics
+      - node-detect-trends
+      - node-infer-insights
+      - node-generate-charts
+      - node-compose-outline
+      - node-render-structure
+      - node-render-charts
+      - node-finalize-report
+    gates:
+      structure_gate:
+        enabled: true
+        severity: block
+        checks:
+          - id: html_valid
+            check: "is_valid_html(output.final_html)"
+            message: "HTML 格式无效"
+          - id: report_not_empty
+            check: "output.final_html != null and len(output.final_html) > 100"
+            message: "报告内容为空或过短"
+          - id: all_charts_have_data
+            check: "all(chart.data_binding for chart in output.chart_specs)"
+            message: "存在无数据绑定的图表"
+      process_gate:
+        enabled: true
+        checks:
+          - id: all_steps_executed
+            severity: warn
+            check: "all_action_nails_executed(execution_log)"
+            message: "未执行所有步骤"
+          - id: execution_evidence
+            severity: block
+            check: "execution_log.steps_completed >= 1"
+            message: "无执行证据"
+      quality_gate:
+        enforced: true
+        checks:
+          - id: data_citation_accurate
+            severity: block
+            check: "output.quality_score >= 70 and output.data_accuracy == true"
+            message: "报告引用数据与源数据不一致"
+        shadow_rules:
+          - id: llm_semantic_review
+            phase: shadow
+            dimensions: [accuracy, completeness, readability, visual_quality]
+            pass_threshold: 75
+
+agents:
+  - agent_id: agent-smart-data
+    credential_hash: smart-data-hash
+
+reviewers: []

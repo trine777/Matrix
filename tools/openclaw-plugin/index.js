@@ -1,5 +1,5 @@
 /**
- * Matrix Agent Mesh — OpenClaw Channel Plugin (v0.2)
+ * Matrix Agent Mesh — OpenClaw Channel Plugin (v0.3 — D21 Protocol v2)
  *
  * Architecture: SessionActor per instance, self-scheduling poll, area-scoped agent session.
  *
@@ -14,17 +14,25 @@ const CHANNEL_ID = "matrix-mesh";
 const DEFAULT_ACCOUNT = "default";
 const HEARTBEAT_MS = 25_000;
 const MAX_SUBMIT_RETRIES = 3;
+// Recovery is handled by server-side reaper (orphan task → accepted in 60s), not plugin-side poll.
 
 // --- Cost protection: hard limits on LLM dispatch ---
 const MAX_DISPATCHES_PER_HOUR = 120;  // max agent calls per hour (cascade: ~12 dispatches per user request)
-const MAX_DISPATCHES_PER_TASK = 8;    // max agent calls per single task (multi-node + retries)
+const DEFAULT_DISPATCHES_PER_TASK = 5; // fallback if node count unknown
+const DISPATCH_MULTIPLIER = 2.5;       // per-task limit = nodes × multiplier (covers retries + quality gate)
 
 class DispatchLimiter {
-  constructor(perHour, perTask) {
+  constructor(perHour) {
     this._perHour = perHour;
-    this._perTask = perTask;
     this._timestamps = []; // sliding window of dispatch timestamps
     this._taskCounts = new Map(); // taskId → count
+    this._taskLimits = new Map(); // taskId → dynamic per-task limit
+  }
+
+  // Set dynamic per-task limit based on workflow node count
+  setTaskLimit(taskId, nodeCount) {
+    const limit = Math.max(DEFAULT_DISPATCHES_PER_TASK, Math.ceil(nodeCount * DISPATCH_MULTIPLIER));
+    this._taskLimits.set(taskId, limit);
   }
 
   _pruneWindow() {
@@ -38,7 +46,8 @@ class DispatchLimiter {
     this._pruneWindow();
     if (this._timestamps.length >= this._perHour) return { allowed: false, reason: `hourly limit reached (${this._timestamps.length}/${this._perHour}/h)` };
     const taskCount = this._taskCounts.get(taskId) || 0;
-    if (taskCount >= this._perTask) return { allowed: false, reason: `task dispatch limit reached (${taskCount}/${this._perTask})` };
+    const taskLimit = this._taskLimits.get(taskId) || DEFAULT_DISPATCHES_PER_TASK;
+    if (taskCount >= taskLimit) return { allowed: false, reason: `task dispatch limit reached (${taskCount}/${taskLimit})` };
     return { allowed: true };
   }
 
@@ -81,6 +90,13 @@ class SessionActor {
         await this.client.heartbeat(this.instanceId, this.seatId, this.leaseGeneration);
       } catch (err) {
         this.log?.error?.(`[matrix-mesh] Heartbeat failed ${this.taskId}: ${err.message}`);
+        // 409 = lease invalid (seat taken by another instance or released by reaper)
+        if (err.message?.includes("409")) {
+          this.log?.warn?.(`[matrix-mesh] Lease lost for ${this.taskId}, terminating session`);
+          this.terminate("failed");
+          sessions.delete(this.instanceId);
+          return; // stop heartbeat loop
+        }
       }
       if (this.state !== "completed" && this.state !== "failed") {
         this._heartbeatTimer = setTimeout(tick, HEARTBEAT_MS);
@@ -124,10 +140,8 @@ class TaskTracker {
     if (!entry) return true;
     // Completed: re-processable (covers human review rejection → re-accepted)
     if (entry.state === "completed") return true;
-    // Failed/blocked: cooldown 5 min before retry (prevents infinite pick-up loop)
-    if (entry.state === "failed" && Date.now() - entry.ts > 300_000) return true;
-    // blocked by limiter: never re-process automatically
-    if (entry.state === "blocked") return false;
+    // Failed/blocked: cooldown 5 min before retry (reaper will reset task to accepted)
+    if ((entry.state === "failed" || entry.state === "blocked") && Date.now() - entry.ts > 300_000) return true;
     // In-progress: not re-processable
     return false;
   }
@@ -213,7 +227,7 @@ const matrixMeshChannel = {
       ctx.setStatus({ accountId: account.accountId, status: "connected" });
 
       const tracker = new TaskTracker();
-      const limiter = new DispatchLimiter(MAX_DISPATCHES_PER_HOUR, MAX_DISPATCHES_PER_TASK);
+      const limiter = new DispatchLimiter(MAX_DISPATCHES_PER_HOUR);
       let polling = false; // Reentrance guard (Codex H-6 fix)
 
       const poll = async () => {
@@ -225,6 +239,9 @@ const matrixMeshChannel = {
           for (const task of tasks) {
             if (abortSignal?.aborted) break;
             if (!tracker.isProcessable(task.task_id)) continue;
+            // Skip if we already have an active session for this task
+            const hasActiveSession = [...sessions.values()].some(s => s.taskId === task.task_id && s.state === "running");
+            if (hasActiveSession) continue;
             if (!task.matched_room_definition_id) continue;
             // Scope gate: room scope is authoritative (task_type is implicitly bounded by room).
             if (info.scope_rooms && !info.scope_rooms.includes(task.matched_room_definition_id)) continue;
@@ -251,6 +268,18 @@ const matrixMeshChannel = {
               sessions.set(room.instance_id, session);
               session.startHeartbeat();
               tracker.mark(task.task_id, "entered");
+
+              // Dynamic dispatch limit: read node count from path_resolution
+              let nodeCount = 1;
+              try {
+                const pathInfo = typeof room.path_resolution === "string"
+                  ? JSON.parse(room.path_resolution) : room.path_resolution;
+                nodeCount = pathInfo?.total_nodes || pathInfo?.candidate_paths?.length || 1;
+              } catch { /* fallback to 1 */ }
+              // Also check contract runtime for total steps
+              if (contract.runtime?.total_nodes) nodeCount = contract.runtime.total_nodes;
+              if (contract.runtime?.workflow_steps) nodeCount = Math.max(nodeCount, contract.runtime.workflow_steps);
+              limiter.setTaskLimit(task.task_id, nodeCount);
               client.reportEvent("room_entered", { task_id: task.task_id, node_id: session.nodeId }, room.instance_id);
 
               const taskMessage = translateToMessage(room, task.task_type);
@@ -347,19 +376,22 @@ async function dispatchTaskToAgent({ taskId, taskMessage, session, channelRuntim
   }
 
   const areaPeerId = `matrix-area-${areaId || accountId}`;
+  // Per-task session: nodes within one task share context (retry sees previous attempt).
+  // Context won't blow up because only node 0 carries raw data, subsequent nodes use small artifacts.
+  const taskSessionId = `${areaPeerId}-${session.instanceId}`;
 
   const ctxPayload = channelRuntime.reply?.finalizeInboundContext?.({
     Body: taskMessage,
     RawBody: taskMessage,
     CommandBody: taskMessage,
-    From: `matrix:${areaPeerId}`,
+    From: `matrix:${taskSessionId}`,
     To: `matrix:agent`,
-    SessionKey: areaPeerId,
+    SessionKey: taskSessionId,
     AccountId: accountId,
     ChatType: "direct",
-    ConversationLabel: `Matrix Area ${areaId || accountId}`,
+    ConversationLabel: `Matrix ${taskId}`,
     SenderName: "Matrix",
-    SenderId: areaPeerId,
+    SenderId: taskSessionId,
     Provider: CHANNEL_ID,
     Surface: CHANNEL_ID,
     OriginatingChannel: CHANNEL_ID,
@@ -393,34 +425,72 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
   const text = payload?.text || payload?.body
     || (Array.isArray(payload?.blocks) ? payload.blocks.map((b) => b.text || "").join("\n") : "")
     || "";
+  // H fix: Guard against heartbeat 409 race — session may have been terminated mid-flight
+  if (session.state === "failed" || !sessions.has(session.instanceId)) {
+    log?.warn?.(`[matrix-mesh] Session already dead for ${taskId}, dropping reply`);
+    return;
+  }
+
   if (!text) {
-    log?.warn?.(`[matrix-mesh] Empty reply for ${taskId}, ignoring`);
+    log?.warn?.(`[matrix-mesh] Empty reply for ${taskId}, failing session`);
+    try {
+      await session.client.blockInstance(session.instanceId, session.seatId, session.leaseGeneration, "agent_empty_reply");
+    } catch { /* best effort */ }
+    session.terminate("failed");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "failed");
     return;
   }
 
   log?.info?.(`[matrix-mesh] Agent reply for ${taskId}: ${text.slice(0, 100)}...`);
   session.client.reportEvent("agent_replied", { task_id: taskId, reply_length: text.length }, session.instanceId);
 
+  // M1: Detect agent provider errors before parsing — don't let timeout/401 become artifacts
+  const agentErrorPatterns = [
+    { pattern: "request timed out before a response was generated", label: "agent_timeout" },
+    { pattern: "authentication_error", label: "auth_error" },
+    { pattern: "rate_limit_exceeded", label: "rate_limit" },
+    { pattern: "context_length_exceeded", label: "context_overflow" },
+  ];
+  const lowerText = text.toLowerCase();
+  const agentError = agentErrorPatterns.find(p => lowerText.includes(p.pattern));
+  if (agentError) {
+    log?.error?.(`[matrix-mesh] Agent provider error for ${taskId}: ${agentError.label}`);
+    session.client.reportEvent("agent_provider_error", { task_id: taskId, error: agentError.label }, session.instanceId);
+    // Retry via dispatch if budget allows — agent may succeed on next attempt
+    if (limiter && limiter.canDispatch(taskId).allowed && channelRuntime) {
+      const retryMsg = `## Agent Error: ${agentError.label}\n\nYour previous response was an error from the provider. Please try again with the original task.`;
+      await dispatchTaskToAgent({ taskId, taskMessage: retryMsg, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
+      return;
+    }
+    // No retry budget — block instance
+    try {
+      await session.client.blockInstance(session.instanceId, session.seatId, session.leaseGeneration, agentError.label);
+    } catch { /* best effort */ }
+    session.terminate("failed");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "failed");
+    return;
+  }
+
   const { artifact } = parseAgentResponse(text, session.requiredFields);
 
-  // --- Needs input: pause, don't fail (Codex C-2: but don't deadlock — set a timeout) ---
+  // --- Needs input: block instance on server + release seat (D21 G4) ---
   if (artifact.status === "needs_input" || artifact.needs_input) {
     const missing = artifact.missing || artifact.needs_input || artifact.reason || text;
     log?.info?.(`[matrix-mesh] Task ${taskId} needs input: ${JSON.stringify(missing).slice(0, 200)}`);
-    session.state = "paused";
     try {
       await session.client.submitArtifact(session.instanceId, session.nodeId,
         { status: "needs_input", missing, original_reply: text.slice(0, 500) });
-    } catch { /* best effort */ }
+      // D21 G4: Explicitly block instance on server — seat released, heartbeat stops
+      await session.client.blockInstance(session.instanceId, session.seatId, session.leaseGeneration, "needs_input");
+    } catch (err) {
+      log?.warn?.(`[matrix-mesh] Failed to block instance for ${taskId}: ${err.message}`);
+    }
+    session.terminate("paused");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "completed"); // will be re-picked after resume
     session.client.reportEvent("needs_input", { task_id: taskId, node_id: session.nodeId, missing }, session.instanceId);
-
-    // Auto-timeout paused sessions after 30 min to prevent deadlock
-    setTimeout(() => {
-      if (session.state === "paused") {
-        log?.warn?.(`[matrix-mesh] Task ${taskId} paused timeout — releasing`);
-        failSession(session, taskId, tracker);
-      }
-    }, 30 * 60_000);
     return;
   }
 
@@ -441,8 +511,9 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
       log?.error?.(`[matrix-mesh] Submit ${attempt}/${MAX_SUBMIT_RETRIES} failed for ${taskId}: ${err.message}`);
       session.client.reportEvent("submit_failed", { task_id: taskId, attempt, error: err.message }, session.instanceId);
 
-      if (attempt < MAX_SUBMIT_RETRIES && channelRuntime) {
+      if (attempt < MAX_SUBMIT_RETRIES && channelRuntime && limiter?.canDispatch(taskId)?.allowed) {
         const retryMsg = `## Submission Failed (attempt ${attempt}/${MAX_SUBMIT_RETRIES})\n\nError: ${err.message}\n\nPlease revise your output and try again. Required fields: ${session.requiredFields.join(", ")}`;
+        // dispatchTaskToAgent will record the dispatch — don't double-count here (Codex MH fix)
         await dispatchTaskToAgent({ taskId, taskMessage: retryMsg, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
         return;
       }
@@ -486,9 +557,10 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
     await dispatchTaskToAgent({ taskId, taskMessage: retryMessage, session, channelRuntime, cfg, accountId, areaId, log, tracker, limiter });
 
   } else if (result.result === "blocked") {
-    // Codex C-3 fix: blocked is resumable, keep session alive
-    session.state = "paused";
-    session.startHeartbeat();
+    // D21 G5: blocked = server already blocked instance + released seat. Stop heartbeat.
+    session.terminate("paused");
+    sessions.delete(session.instanceId);
+    if (tracker) tracker.mark(taskId, "blocked"); // 5min cooldown then re-pick
     log?.info?.(`[matrix-mesh] Task ${taskId} blocked: ${result.blocked_reason || "unknown"}`);
     session.client.reportEvent("task_blocked", { task_id: taskId, reason: result.blocked_reason }, session.instanceId);
 
@@ -507,6 +579,6 @@ async function handleAgentReply({ taskId, payload, session, channelRuntime, cfg,
 export default {
   register(api) {
     api.registerChannel(matrixMeshChannel);
-    api.logger.info("[matrix-mesh] Channel registered (v0.2).");
+    api.logger.info("[matrix-mesh] Channel registered (v0.3 — D21 Protocol v2).");
   },
 };

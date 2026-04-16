@@ -142,6 +142,9 @@ func (s *minimalStore) ListTasks(_ context.Context, _ string, _, _ int) ([]servi
 func (s *minimalStore) GetTaskDetail(_ context.Context, taskID string) (*service.TaskDetail, error) {
 	return nil, service.ErrNotFound
 }
+func (s *minimalStore) UpdateRoom(_ context.Context, _ service.UpdateRoomParams) error {
+	return nil
+}
 
 // --- Setup ---
 

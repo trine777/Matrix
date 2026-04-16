@@ -111,6 +111,8 @@ func (m *mockPublishEnv) RegisterRoom(_ context.Context, req RegisterRoomReq, _ 
 	return nil
 }
 
+func (m *mockPublishEnv) UpdateRoom(_ context.Context, _ UpdateRoomParams) error { return nil }
+
 // --- Task lifecycle stubs (AdminStore) ---
 
 func (m *mockPublishEnv) CreateTask(_ context.Context, _ CreateTaskReq) error            { return nil }

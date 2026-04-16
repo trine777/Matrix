@@ -29,6 +29,12 @@ type BlockedInstance struct {
 	BlockedAt  time.Time
 }
 
+// OrphanTask represents an in_progress task with no active seat.
+type OrphanTask struct {
+	TaskID      string
+	OrphanSince time.Time
+}
+
 // ExpiredLease represents a discussion seat_lease whose heartbeat has expired.
 type ExpiredLease struct {
 	LeaseID    string
@@ -63,7 +69,16 @@ type ReaperStore interface {
 	// exceeds max_node_duration. Detects agent stuck (LLM hang, plugin bug).
 	ListLongRunningSeats(ctx context.Context, maxDuration time.Duration) ([]StaleSeat, error)
 
-	// --- Discussion Room ---
+	// --- Orphan task recovery ---
+
+// ListOrphanInProgressTasks returns in_progress tasks with no occupied/heartbeat_lost seat
+// for longer than the grace period. These are orphaned after gateway restart.
+ListOrphanInProgressTasks(ctx context.Context, grace time.Duration) ([]OrphanTask, error)
+
+// ResetOrphanTask resets an orphaned in_progress task back to accepted.
+ResetOrphanTask(ctx context.Context, taskID string) error
+
+// --- Discussion Room ---
 
 	// ListExpiredDiscussionLeases returns active seat_leases past TTL+grace.
 	ListExpiredDiscussionLeases(ctx context.Context) ([]ExpiredLease, error)
@@ -114,13 +129,10 @@ func (r *Reaper) RunOnce(ctx context.Context) {
 	r.sweep(ctx)
 }
 
-const defaultMaxNodeDuration = 10 * time.Minute
-
 func (r *Reaper) sweep(ctx context.Context) {
-	r.sweepStaleSeats(ctx)
-	r.sweepGraceExpired(ctx)
-	r.sweepLongRunning(ctx)
-	r.sweepBlockedTimeout(ctx)
+	// Execution rooms: no interference. Matrix only dispatches and collects.
+	// Plugin/agent owns the execution lifecycle entirely.
+	// Only discussion room leases are managed (different lifecycle model).
 	r.sweepExpiredDiscussionLeases(ctx)
 }
 
@@ -159,23 +171,6 @@ func (r *Reaper) sweepGraceExpired(ctx context.Context) {
 // sweepLongRunning: detect agents that are alive (heartbeat OK) but stuck on a node too long.
 // Directly releases seat + blocks instance + resets task. Does not go through heartbeat_lost
 // because the agent's heartbeat would immediately restore the seat status.
-func (r *Reaper) sweepLongRunning(ctx context.Context) {
-	seats, err := r.store.ListLongRunningSeats(ctx, defaultMaxNodeDuration)
-	if err != nil {
-		r.logger.Error("list long-running seats", "error", err)
-		return
-	}
-	for _, s := range seats {
-		if err := r.store.ReleaseSeatAndBlockInstance(ctx, s.SeatID, s.InstanceID); err != nil {
-			r.logger.Error("long-running → release+block", "seat_id", s.SeatID, "error", err)
-			continue
-		}
-		r.logger.Warn("long-running node → released+blocked+task_reset",
-			"seat_id", s.SeatID, "instance_id", s.InstanceID,
-			"max_duration", defaultMaxNodeDuration)
-	}
-}
-
 // sweepExpiredDiscussionLeases: release expired discussion leases.
 // If the expired lease is the chair, pause the session (integrity_pause).
 func (r *Reaper) sweepExpiredDiscussionLeases(ctx context.Context) {

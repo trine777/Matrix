@@ -50,6 +50,7 @@ type AdminStore interface {
 
 	// RegisterRoom creates room + auth entries + review ACL atomically.
 	RegisterRoom(ctx context.Context, req RegisterRoomReq, auth []AuthEntry, acl []ReviewACLEntry) error
+	UpdateRoom(ctx context.Context, p UpdateRoomParams) error
 
 	// Task lifecycle.
 	CreateTask(ctx context.Context, req CreateTaskReq) error
@@ -179,6 +180,14 @@ type RegisterRoomReq struct {
 	DispatchRules      json.RawMessage    `json:"dispatch_rules"`
 	XingjiSpecs        json.RawMessage    `json:"xingji_specs"`
 	AuthorizedAgents   []AuthorizedAgentReq `json:"authorized_agents,omitempty"`
+}
+
+type UpdateRoomParams struct {
+	RoomDefinitionID   string          `json:"room_definition_id"`
+	WorkflowPaths      json.RawMessage `json:"workflow_paths,omitempty"`
+	QualityGates       json.RawMessage `json:"quality_gates,omitempty"`
+	CapabilityBindings json.RawMessage `json:"capability_bindings,omitempty"`
+	AcceptedTaskTypes  []string        `json:"accepted_task_types,omitempty"`
 }
 
 // AuthEntry is passed to the store for auth_registry insertion.
@@ -504,6 +513,32 @@ func (s *AdminService) RegisterRoom(ctx context.Context, req RegisterRoomReq) er
 	}
 
 	return s.store.RegisterRoom(ctx, req, auth, acl)
+}
+
+// UpdateRoom updates mutable fields of an existing room definition.
+func (s *AdminService) UpdateRoom(ctx context.Context, req UpdateRoomParams) error {
+	if req.RoomDefinitionID == "" {
+		return validationErr("room_definition_id", "required")
+	}
+	if err := s.store.RoomExists(ctx, req.RoomDefinitionID); err != nil {
+		return err
+	}
+	// Validate workflow references if workflow_paths is being updated.
+	if len(req.WorkflowPaths) > 0 {
+		var pathRefs []WorkflowPathRef
+		if err := json.Unmarshal(req.WorkflowPaths, &pathRefs); err != nil {
+			return validationErr("workflow_paths", "invalid format")
+		}
+		for _, ref := range pathRefs {
+			if err := s.store.WorkflowExists(ctx, ref.WorkflowTemplateID); err != nil {
+				if errors.Is(err, ErrNotFound) {
+					return validationErr("workflow_paths", fmt.Sprintf("workflow %q not found", ref.WorkflowTemplateID))
+				}
+				return err
+			}
+		}
+	}
+	return s.store.UpdateRoom(ctx, req)
 }
 
 // --- Task lifecycle ---

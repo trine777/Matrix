@@ -123,6 +123,12 @@ type PluginStore interface {
 	ForceReleaseSeat(ctx context.Context, p ForceReleaseParams) error
 	RenewHeartbeat(ctx context.Context, seatID, agentID string, leaseGen int) (*HeartbeatResult, error)
 	RecoverHeartbeat(ctx context.Context, seatID, agentID string, leaseGen int) (*HeartbeatResult, error)
+
+	// D21: Protocol v2
+	GetRunningInstanceByTask(ctx context.Context, taskID string) (*RunningInstanceInfo, error)
+	RenewSeatOnRecovery(ctx context.Context, seatID string, leaseGen int) error
+	BlockInstance(ctx context.Context, p BlockInstanceParams) error
+	TouchHeartbeat(ctx context.Context, seatID string) error
 }
 
 // --- Info types (service-layer DTOs, decoupled from pgstore) ---
@@ -354,6 +360,34 @@ type EnterRoomResp struct {
 	LeaseGeneration  int             `json:"lease_generation"`
 	PathResolution   json.RawMessage `json:"path_resolution"`
 	Contract         *TaskContract   `json:"contract"`
+	Recovered        bool            `json:"recovered,omitempty"` // D21: true when returning existing instance
+}
+
+// D21: Protocol v2 types
+
+type RunningInstanceInfo struct {
+	InstanceID       string
+	AgentID          string
+	CurrentNode      string
+	RoomDefinitionID string
+	SeatID           string
+	LeaseGeneration  int
+	SeatStatus       string // occupied | heartbeat_lost
+}
+
+type BlockInstanceReq struct {
+	InstanceID      string `json:"instance_id"`
+	SeatID          string `json:"seat_id"`
+	LeaseGeneration int    `json:"lease_generation"`
+	BlockReason     string `json:"block_reason"` // needs_input | context_unavailable | agent_error
+}
+
+type BlockInstanceParams struct {
+	InstanceID      string
+	SeatID          string
+	LeaseGeneration int
+	TaskID          string
+	BlockReason     string
 }
 
 type SubmitArtifactReq struct {
@@ -673,6 +707,29 @@ func init() {
 // digest against the integrity fingerprint.  It normalizes the input
 // through JSON decode to defeat unicode-escape bypasses (\uXXXX).
 // Returns true if a reserved token is detected (content must be frozen).
+// checkAgentErrorContent detects known agent error patterns that should not be accepted as artifacts.
+// Returns the error pattern if detected, empty string if content is clean.
+func checkAgentErrorContent(raw []byte) string {
+	s := strings.ToLower(string(raw))
+	patterns := []struct {
+		substr string
+		label  string
+	}{
+		{"request timed out before a response was generated", "agent_timeout"},
+		{"authentication_error: invalid api key", "auth_error"},
+		{"http 401", "http_401"},
+		{"rate_limit_exceeded", "rate_limit"},
+		{"context_length_exceeded", "context_overflow"},
+		{"internal_error", "provider_error"},
+	}
+	for _, p := range patterns {
+		if strings.Contains(s, p.substr) {
+			return p.label
+		}
+	}
+	return ""
+}
+
 func checkContentIntegrity(raw []byte) bool {
 	if len(raw) == 0 {
 		return false
@@ -1434,7 +1491,34 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 		}
 		return nil, err
 	}
-	if task.Status != "accepted" && task.Status != "assigned" {
+	// D21: Allow in_progress for recovery — check for existing running instance.
+	if task.Status == "in_progress" {
+		runningInst, err := s.store.GetRunningInstanceByTask(ctx, req.TaskID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if runningInst != nil {
+			// Same agent → idempotent recovery with seat renewal (Codex H-1, MH-2, MH-3).
+			if runningInst.AgentID != req.AgentID {
+				return nil, ErrConflict
+			}
+			_ = s.store.RenewSeatOnRecovery(ctx, runningInst.SeatID, runningInst.LeaseGeneration)
+			contract, err := s.GetContract(ctx, runningInst.InstanceID)
+			if err != nil {
+				return nil, err
+			}
+			return &EnterRoomResp{
+				InstanceID:       runningInst.InstanceID,
+				TaskID:           req.TaskID,
+				RoomDefinitionID: runningInst.RoomDefinitionID,
+				SeatID:           runningInst.SeatID,
+				LeaseGeneration:  runningInst.LeaseGeneration,
+				Contract:         contract,
+				Recovered:        true,
+			}, nil
+		}
+		// No running instance — allow creating new one (seat was released).
+	} else if task.Status != "accepted" && task.Status != "assigned" {
 		return nil, ErrConflict
 	}
 	if task.MatchedRoomDefinitionID != "" && task.MatchedRoomDefinitionID != req.RoomDefinitionID {
@@ -1493,13 +1577,6 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 		candidatePaths[i] = p.WorkflowTemplateID
 	}
 
-	pathResolution, _ := json.Marshal(map[string]any{
-		"selected_path":    selectedPath,
-		"candidate_paths":  candidatePaths,
-		"selection_reason": "first_match",
-		"hint_used":        req.PathHint != "" && selectedPath == req.PathHint,
-	})
-
 	// Resolve first node from workflow steps.
 	steps, err := s.store.GetWorkflowSteps(ctx, selectedPath)
 	if err != nil {
@@ -1510,6 +1587,14 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 	}
 	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
 	firstNode := steps[0].NodeTemplateID
+
+	pathResolution, _ := json.Marshal(map[string]any{
+		"selected_path":    selectedPath,
+		"candidate_paths":  candidatePaths,
+		"selection_reason": "first_match",
+		"hint_used":        req.PathHint != "" && selectedPath == req.PathHint,
+		"total_nodes":      len(steps),
+	})
 
 	// Seat policy.
 	seatTTL, seatGrace := s.parseSeatPolicy(room.SeatPolicy)
@@ -1651,6 +1736,9 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		nextRev = latestArt.ArtifactRevision + 1
 	}
 
+	// No content filtering — Matrix accepts all artifacts. Quality judgment is
+	// the quality gate's job at finish-node, not submit-artifact's.
+
 	// Content integrity check — reserved runtime token scan.
 	// Design: integrity violations are fail-fast — the instance is
 	// terminated immediately via PersistFinishNode, even though this
@@ -1706,6 +1794,11 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		InstanceID:       req.InstanceID,
 		TaskID:           inst.TaskID,
 		RoomDefinitionID: task.MatchedRoomDefinitionID,
+	}
+
+	// D21 G7: Auto-touch heartbeat to reduce reaper race window.
+	if seat, _ := s.store.GetActiveSeat(ctx, req.InstanceID); seat != nil {
+		_ = s.store.TouchHeartbeat(ctx, seat.SeatID)
 	}
 
 	// Record idempotency.
@@ -2123,24 +2216,23 @@ func (s *PluginService) Heartbeat(ctx context.Context, req HeartbeatReq) (*Heart
 
 	seat, err := s.store.GetSeat(ctx, req.SeatID)
 	if err != nil {
-		return nil, err
+		// Seat not found — still return OK so plugin doesn't crash
+		return &HeartbeatResp{Renewed: false, InstanceID: req.InstanceID}, nil
 	}
 
-	if seat.Status == "released" || seat.Status == "recycled" {
-		return nil, ErrConflict
+	// Always try to renew with current lease. No conflict rejection.
+	leaseGen := req.LeaseGeneration
+	if seat.LeaseGeneration != leaseGen {
+		leaseGen = seat.LeaseGeneration // use server's lease, don't reject
 	}
-
-	if seat.LeaseGeneration != req.LeaseGeneration {
-		return nil, &ValidationError{Field: "lease_generation", Message: "stale lease_generation"}
-	}
-
 	var result *HeartbeatResult
 	if seat.Status == "occupied" {
-		result, err = s.store.RenewHeartbeat(ctx, req.SeatID, seat.AgentID, req.LeaseGeneration)
+		result, err = s.store.RenewHeartbeat(ctx, req.SeatID, seat.AgentID, leaseGen)
 	} else if seat.Status == "heartbeat_lost" {
-		result, err = s.store.RecoverHeartbeat(ctx, req.SeatID, seat.AgentID, req.LeaseGeneration)
+		result, err = s.store.RecoverHeartbeat(ctx, req.SeatID, seat.AgentID, leaseGen)
 	} else {
-		return nil, ErrConflict
+		// Seat released/recycled — just acknowledge, don't kill the session
+		return &HeartbeatResp{Renewed: false, InstanceID: req.InstanceID}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -2152,6 +2244,36 @@ func (s *PluginService) Heartbeat(ctx context.Context, req HeartbeatReq) (*Heart
 		LeaseGeneration: result.LeaseGeneration,
 		InstanceID:      req.InstanceID,
 	}, nil
+}
+
+// --- 6.5. block-instance (D21 G4) ---
+
+func (s *PluginService) BlockInstance(ctx context.Context, req BlockInstanceReq) error {
+	if req.InstanceID == "" {
+		return validationErr("instance_id", "required")
+	}
+	if req.SeatID == "" {
+		return validationErr("seat_id", "required")
+	}
+	if req.BlockReason == "" {
+		return validationErr("block_reason", "required")
+	}
+
+	inst, err := s.store.GetInstance(ctx, req.InstanceID)
+	if err != nil {
+		return err
+	}
+	if inst.Status != "running" {
+		return ErrConflict
+	}
+
+	return s.store.BlockInstance(ctx, BlockInstanceParams{
+		InstanceID:      req.InstanceID,
+		SeatID:          req.SeatID,
+		LeaseGeneration: req.LeaseGeneration,
+		TaskID:          inst.TaskID,
+		BlockReason:     req.BlockReason,
+	})
 }
 
 // --- 7. resume-instance ---
@@ -2524,7 +2646,8 @@ func (s *PluginService) buildContract(
 			QualityChecks:  cell.QualityChecks,
 		},
 		Input: TaskContractInput{
-			TaskInput:         taskInput,
+			// Only first node gets raw task input. Subsequent nodes work from upstream artifacts.
+			TaskInput:         func() json.RawMessage { if currentStep.Position == 0 { return taskInput }; return nil }(),
 			UpstreamArtifacts: upstreamArtifacts,
 		},
 		Constraints: TaskContractConstr{

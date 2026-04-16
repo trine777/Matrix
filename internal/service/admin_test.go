@@ -232,6 +232,7 @@ func (m *mockStore) GetTaskDetail(_ context.Context, taskID string) (*TaskDetail
 	}
 	return nil, ErrNotFound
 }
+func (m *mockStore) UpdateRoom(_ context.Context, _ UpdateRoomParams) error { return nil }
 
 // --- Helpers ---
 
