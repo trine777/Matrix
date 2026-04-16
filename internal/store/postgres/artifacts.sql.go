@@ -16,10 +16,10 @@ const createArtifact = `-- name: CreateArtifact :one
 INSERT INTO artifacts (
     artifact_id, instance_id, node_id, artifact_type,
     artifact_revision, content, content_hash, created_by_agent_id,
-    created_at
+    audit_meta, created_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, now()
-) RETURNING artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, now()
+) RETURNING artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type, audit_meta
 `
 
 type CreateArtifactParams struct {
@@ -31,6 +31,7 @@ type CreateArtifactParams struct {
 	Content          json.RawMessage `json:"content"`
 	ContentHash      string          `json:"content_hash"`
 	CreatedByAgentID pgtype.Text     `json:"created_by_agent_id"`
+	AuditMeta        json.RawMessage `json:"audit_meta"`
 }
 
 func (q *Queries) CreateArtifact(ctx context.Context, arg CreateArtifactParams) (Artifact, error) {
@@ -43,6 +44,7 @@ func (q *Queries) CreateArtifact(ctx context.Context, arg CreateArtifactParams) 
 		arg.Content,
 		arg.ContentHash,
 		arg.CreatedByAgentID,
+		arg.AuditMeta,
 	)
 	var i Artifact
 	err := row.Scan(
@@ -56,12 +58,13 @@ func (q *Queries) CreateArtifact(ctx context.Context, arg CreateArtifactParams) 
 		&i.CreatedByAgentID,
 		&i.CreatedAt,
 		&i.OutputType,
+		&i.AuditMeta,
 	)
 	return i, err
 }
 
 const getArtifact = `-- name: GetArtifact :one
-SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type FROM artifacts WHERE artifact_id = $1
+SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type, audit_meta FROM artifacts WHERE artifact_id = $1
 `
 
 func (q *Queries) GetArtifact(ctx context.Context, artifactID string) (Artifact, error) {
@@ -78,12 +81,13 @@ func (q *Queries) GetArtifact(ctx context.Context, artifactID string) (Artifact,
 		&i.CreatedByAgentID,
 		&i.CreatedAt,
 		&i.OutputType,
+		&i.AuditMeta,
 	)
 	return i, err
 }
 
 const getLatestArtifact = `-- name: GetLatestArtifact :one
-SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type FROM artifacts
+SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type, audit_meta FROM artifacts
 WHERE instance_id = $1 AND node_id = $2
 ORDER BY artifact_revision DESC
 LIMIT 1
@@ -108,12 +112,13 @@ func (q *Queries) GetLatestArtifact(ctx context.Context, arg GetLatestArtifactPa
 		&i.CreatedByAgentID,
 		&i.CreatedAt,
 		&i.OutputType,
+		&i.AuditMeta,
 	)
 	return i, err
 }
 
 const listArtifactsByInstance = `-- name: ListArtifactsByInstance :many
-SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type FROM artifacts
+SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type, audit_meta FROM artifacts
 WHERE instance_id = $1
 ORDER BY node_id, artifact_revision ASC
 `
@@ -138,6 +143,7 @@ func (q *Queries) ListArtifactsByInstance(ctx context.Context, instanceID string
 			&i.CreatedByAgentID,
 			&i.CreatedAt,
 			&i.OutputType,
+			&i.AuditMeta,
 		); err != nil {
 			return nil, err
 		}
@@ -150,7 +156,7 @@ func (q *Queries) ListArtifactsByInstance(ctx context.Context, instanceID string
 }
 
 const listArtifactsByInstanceNode = `-- name: ListArtifactsByInstanceNode :many
-SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type FROM artifacts
+SELECT artifact_id, instance_id, node_id, artifact_type, artifact_revision, content, content_hash, created_by_agent_id, created_at, output_type, audit_meta FROM artifacts
 WHERE instance_id = $1 AND node_id = $2
 ORDER BY artifact_revision ASC
 `
@@ -180,6 +186,7 @@ func (q *Queries) ListArtifactsByInstanceNode(ctx context.Context, arg ListArtif
 			&i.CreatedByAgentID,
 			&i.CreatedAt,
 			&i.OutputType,
+			&i.AuditMeta,
 		); err != nil {
 			return nil, err
 		}

@@ -2,9 +2,9 @@
 INSERT INTO artifacts (
     artifact_id, instance_id, node_id, artifact_type,
     artifact_revision, content, content_hash, created_by_agent_id,
-    created_at
+    audit_meta, created_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, now()
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, now()
 ) RETURNING *;
 
 -- name: GetArtifact :one
