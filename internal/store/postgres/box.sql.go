@@ -72,9 +72,9 @@ func (q *Queries) CreateBox(ctx context.Context, arg CreateBoxParams) (Box, erro
 }
 
 const createBoxItem = `-- name: CreateBoxItem :one
-INSERT INTO box_items (item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), 'available')
-RETURNING item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status
+INSERT INTO box_items (item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_by, stored_at, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), 'available')
+RETURNING item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status, stored_by
 `
 
 type CreateBoxItemParams struct {
@@ -87,6 +87,7 @@ type CreateBoxItemParams struct {
 	ContentHash string          `json:"content_hash"`
 	BlobRef     pgtype.Text     `json:"blob_ref"`
 	Metadata    json.RawMessage `json:"metadata"`
+	StoredBy    string          `json:"stored_by"`
 }
 
 func (q *Queries) CreateBoxItem(ctx context.Context, arg CreateBoxItemParams) (BoxItem, error) {
@@ -100,6 +101,7 @@ func (q *Queries) CreateBoxItem(ctx context.Context, arg CreateBoxItemParams) (B
 		arg.ContentHash,
 		arg.BlobRef,
 		arg.Metadata,
+		arg.StoredBy,
 	)
 	var i BoxItem
 	err := row.Scan(
@@ -114,6 +116,7 @@ func (q *Queries) CreateBoxItem(ctx context.Context, arg CreateBoxItemParams) (B
 		&i.Metadata,
 		&i.StoredAt,
 		&i.Status,
+		&i.StoredBy,
 	)
 	return i, err
 }
@@ -184,7 +187,7 @@ func (q *Queries) GetBoxByOwner(ctx context.Context, arg GetBoxByOwnerParams) (B
 }
 
 const getBoxItem = `-- name: GetBoxItem :one
-SELECT item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status FROM box_items WHERE item_id = $1
+SELECT item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status, stored_by FROM box_items WHERE item_id = $1
 `
 
 func (q *Queries) GetBoxItem(ctx context.Context, itemID string) (BoxItem, error) {
@@ -202,12 +205,13 @@ func (q *Queries) GetBoxItem(ctx context.Context, itemID string) (BoxItem, error
 		&i.Metadata,
 		&i.StoredAt,
 		&i.Status,
+		&i.StoredBy,
 	)
 	return i, err
 }
 
 const listBoxItems = `-- name: ListBoxItems :many
-SELECT item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status FROM box_items
+SELECT item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status, stored_by FROM box_items
 WHERE box_id = $1 AND status != 'deleted'
 ORDER BY stored_at DESC
 `
@@ -233,6 +237,7 @@ func (q *Queries) ListBoxItems(ctx context.Context, boxID string) ([]BoxItem, er
 			&i.Metadata,
 			&i.StoredAt,
 			&i.Status,
+			&i.StoredBy,
 		); err != nil {
 			return nil, err
 		}

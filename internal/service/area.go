@@ -124,6 +124,10 @@ type AreaArtifactInfo struct {
 	InstanceID string
 	OutputType string
 	Content    json.RawMessage
+	NodeID     string
+	Revision   int
+	TaskID     string
+	TaskType   string
 }
 
 type CreateFlowTaskParams struct {

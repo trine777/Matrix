@@ -730,6 +730,7 @@ type BoxItem struct {
 	Metadata    json.RawMessage `json:"metadata"`
 	StoredAt    time.Time       `json:"stored_at"`
 	Status      string          `json:"status"`
+	StoredBy    string          `json:"stored_by"`
 }
 
 type CellSpec struct {
@@ -921,6 +922,7 @@ type RoomDefinition struct {
 	SeatVersionMajor   int32              `json:"seat_version_major"`
 	SeatActiveMinor    string             `json:"seat_active_minor"`
 	OwnerID            pgtype.Text        `json:"owner_id"`
+	RoomType           string             `json:"room_type"`
 }
 
 type RoomInstance struct {

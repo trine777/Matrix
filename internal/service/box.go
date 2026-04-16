@@ -6,8 +6,32 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"time"
 )
+
+// ListItemsFilter controls filtering and pagination for ListItems.
+type ListItemsFilter struct {
+	RoomKey        string
+	TaskType       string
+	NodeID         string
+	Since          *time.Time
+	Until          *time.Time
+	Latest         bool // if true, return only the latest revision per dedup key
+	Offset         int
+	Limit          int // default 50
+	RefFilters     map[string]string // ref.* generic source_ref filtering
+	IncludeContent bool              // if true, include content in list response
+}
+
+// BoxSummary is the aggregated view returned by GET /api/box/{box_id}/summary.
+type BoxSummary struct {
+	BoxID          string            `json:"box_id"`
+	TotalItems     int               `json:"total_items"`
+	ByRoom         map[string]int    `json:"by_room"`
+	ByNode         map[string]int    `json:"by_node"`
+	LatestStoredAt *time.Time        `json:"latest_stored_at,omitempty"`
+}
 
 // BoxStore abstracts persistence for Box's own 3 tables.
 type BoxStore interface {
@@ -17,9 +41,11 @@ type BoxStore interface {
 	SealBox(ctx context.Context, boxID string) error
 
 	CreateItem(ctx context.Context, p CreateItemParams) (*BoxItemInfo, error)
-	ListItems(ctx context.Context, boxID string) ([]BoxItemSummary, error)
+	ListItems(ctx context.Context, boxID string, filter ListItemsFilter) ([]BoxItemSummary, error)
 	GetItem(ctx context.Context, itemID string) (*BoxItemInfo, error)
 	CountItems(ctx context.Context, boxID string) (int, error)
+
+	Summary(ctx context.Context, boxID string) (*BoxSummary, error)
 
 	RecordConsume(ctx context.Context, p ConsumeParams) error
 	MarkItemConsumed(ctx context.Context, itemID string) error
@@ -60,6 +86,7 @@ type CreateItemParams struct {
 	ContentHash string
 	BlobRef     string
 	Metadata    json.RawMessage
+	StoredBy    string
 }
 
 type BoxItemInfo struct {
@@ -74,15 +101,18 @@ type BoxItemInfo struct {
 	Metadata    json.RawMessage `json:"metadata"`
 	StoredAt    time.Time       `json:"stored_at"`
 	Status      string          `json:"status"`
+	StoredBy    string          `json:"stored_by,omitempty"`
 }
 
 type BoxItemSummary struct {
 	ItemID     string          `json:"item_id"`
 	Format     string          `json:"format"`
 	SourceType string          `json:"source_type"`
+	SourceRef  json.RawMessage `json:"source_ref"`
 	Metadata   json.RawMessage `json:"metadata"`
 	StoredAt   time.Time       `json:"stored_at"`
 	Status     string          `json:"status"`
+	Content    json.RawMessage `json:"content,omitempty"`
 }
 
 type ConsumeParams struct {
@@ -98,12 +128,22 @@ type StoreItemReq struct {
 	MetadataOverride json.RawMessage `json:"metadata,omitempty"`
 }
 
+// StoreExternalReq stores content directly (not from an artifact).
+type StoreExternalReq struct {
+	SourceRef json.RawMessage `json:"source_ref"` // free-form provenance
+	Format    string          `json:"format"`
+	Content   json.RawMessage `json:"content"`
+	Metadata  json.RawMessage `json:"metadata,omitempty"`
+}
+
 type ListBoxItemsResp struct {
 	BoxID  string           `json:"box_id"`
 	BoxKey string           `json:"box_key"`
 	Status string           `json:"status"`
 	Items  []BoxItemSummary `json:"items"`
 	Total  int              `json:"total"`
+	Offset int              `json:"offset"`
+	Limit  int              `json:"limit"`
 }
 
 // StoragePolicy parsed from JSONB.
@@ -157,6 +197,9 @@ func (s *BoxService) SealBox(ctx context.Context, callerID, boxID string) error 
 
 // --- Box operations ---
 
+// refFieldNameRe validates ref filter field names (whitelist: alphanumeric + underscore only).
+var refFieldNameRe = regexp.MustCompile(`^[a-zA-Z0-9_]+$`)
+
 func (s *BoxService) StoreItem(ctx context.Context, callerID, boxID string, req StoreItemReq) (*BoxItemInfo, error) {
 	// 1. Box exists + active
 	box, err := s.store.GetBox(ctx, boxID)
@@ -205,10 +248,20 @@ func (s *BoxService) StoreItem(ctx context.Context, callerID, boxID string, req 
 	roomKey, _ := s.matrix.ResolveArtifactRoomKey(ctx, req.ArtifactID) // best-effort
 	metadata := buildMetadata(artifact.Content, roomKey, req.MetadataOverride)
 
-	// 8. Build source_ref
-	sourceRef, _ := json.Marshal(map[string]string{
+	// 8. Build source_ref (full coordinate for rotary attention)
+	sourceRef, _ := json.Marshal(map[string]interface{}{
 		"artifact_id": req.ArtifactID,
+		"room_key":    roomKey,
+		"task_id":     artifact.TaskID,
+		"task_type":   artifact.TaskType,
+		"node_id":     artifact.NodeID,
+		"revision":    artifact.Revision,
 	})
+
+	// 8.5 Validate source_ref completeness for artifact source_type.
+	if err := validateArtifactSourceRef(req.ArtifactID, roomKey, artifact); err != nil {
+		return nil, err
+	}
 
 	// 9. Create item (DB unique index handles dedup)
 	item, err := s.store.CreateItem(ctx, CreateItemParams{
@@ -219,6 +272,7 @@ func (s *BoxService) StoreItem(ctx context.Context, callerID, boxID string, req 
 		Content:     content,
 		ContentHash: hash,
 		Metadata:    metadata,
+		StoredBy:    callerID,
 	})
 	if err != nil {
 		return nil, err
@@ -226,15 +280,81 @@ func (s *BoxService) StoreItem(ctx context.Context, callerID, boxID string, req 
 	return item, nil
 }
 
-func (s *BoxService) ListItems(ctx context.Context, callerID, boxID string) (*ListBoxItemsResp, error) {
+// StoreExternal stores content directly without going through the artifact system.
+// source_type = "external", source_ref is free-form provenance (e.g. file path, URL).
+func (s *BoxService) StoreExternal(ctx context.Context, callerID, boxID string, req StoreExternalReq) (*BoxItemInfo, error) {
 	box, err := s.store.GetBox(ctx, boxID)
 	if err != nil {
 		return nil, err
 	}
+	if box.Status != "active" {
+		return nil, fmt.Errorf("box is %s: %w", box.Status, ErrAreaConflict)
+	}
 	if box.OwnerID != callerID {
 		return nil, ErrAreaForbidden
 	}
-	items, err := s.store.ListItems(ctx, boxID)
+	if len(req.Content) == 0 {
+		return nil, areaValidationErr("content", "required")
+	}
+
+	format := req.Format
+	if format == "" {
+		format = "json"
+	}
+	policy := parseStoragePolicy(box.StoragePolicy)
+	if !isFormatAllowed(policy, format) {
+		return nil, areaValidationErr("format", fmt.Sprintf("%q not in allowed_formats", format))
+	}
+
+	count, err := s.store.CountItems(ctx, boxID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= policy.MaxItems {
+		return nil, fmt.Errorf("box is full (%d/%d): %w", count, policy.MaxItems, ErrAreaConflict)
+	}
+
+	content := req.Content
+	hash := computeHash(content)
+
+	sourceRef := req.SourceRef
+	if len(sourceRef) == 0 {
+		sourceRef = json.RawMessage(`{}`)
+	}
+
+	metadata := req.Metadata
+	if len(metadata) == 0 {
+		metadata = json.RawMessage(`{}`)
+	}
+
+	return s.store.CreateItem(ctx, CreateItemParams{
+		BoxID:       boxID,
+		SourceType:  "external",
+		SourceRef:   sourceRef,
+		Format:      format,
+		Content:     content,
+		ContentHash: hash,
+		Metadata:    metadata,
+		StoredBy:    callerID,
+	})
+}
+
+func (s *BoxService) ListItems(ctx context.Context, callerID, boxID string, filter ListItemsFilter) (*ListBoxItemsResp, error) {
+	box, err := s.store.GetBox(ctx, boxID)
+	if err != nil {
+		return nil, err
+	}
+	// Open read: no owner check for listing items.
+	if filter.Limit <= 0 {
+		filter.Limit = 50
+	}
+	// Validate ref filter field names (whitelist: alphanumeric + underscore only).
+	for k := range filter.RefFilters {
+		if !refFieldNameRe.MatchString(k) {
+			return nil, areaValidationErr("ref."+k, "invalid field name, must match [a-zA-Z0-9_]+")
+		}
+	}
+	items, err := s.store.ListItems(ctx, boxID, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +364,18 @@ func (s *BoxService) ListItems(ctx context.Context, callerID, boxID string) (*Li
 		Status: box.Status,
 		Items:  items,
 		Total:  len(items),
+		Offset: filter.Offset,
+		Limit:  filter.Limit,
 	}, nil
+}
+
+func (s *BoxService) Summary(ctx context.Context, callerID, boxID string) (*BoxSummary, error) {
+	// Open read: no owner check for summary.
+	_, err := s.store.GetBox(ctx, boxID)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.Summary(ctx, boxID)
 }
 
 func (s *BoxService) GetItem(ctx context.Context, callerID, itemID string) (*BoxItemInfo, error) {
@@ -320,6 +451,25 @@ func packageContent(artifactContent json.RawMessage, format string) json.RawMess
 func computeHash(content json.RawMessage) string {
 	h := sha256.Sum256(content)
 	return "sha256:" + hex.EncodeToString(h[:])
+}
+
+func validateArtifactSourceRef(artifactID, roomKey string, artifact *AreaArtifactInfo) error {
+	if artifactID == "" {
+		return areaValidationErr("source_ref", "artifact_id is required")
+	}
+	if roomKey == "" {
+		return areaValidationErr("source_ref", "room_key could not be resolved")
+	}
+	if artifact.TaskID == "" {
+		return areaValidationErr("source_ref", "task_id could not be resolved")
+	}
+	if artifact.NodeID == "" {
+		return areaValidationErr("source_ref", "node_id is missing from artifact")
+	}
+	if artifact.Revision <= 0 {
+		return areaValidationErr("source_ref", "revision must be positive")
+	}
+	return nil
 }
 
 func buildMetadata(artifactContent json.RawMessage, sourceRoom string, override json.RawMessage) json.RawMessage {

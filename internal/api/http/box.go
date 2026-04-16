@@ -3,6 +3,9 @@ package http
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
+	"strings"
+	"time"
 
 	"github.com/windborneos/matrix/internal/service"
 )
@@ -18,12 +21,14 @@ func RegisterBoxAdminRoutes(mux *http.ServeMux, svc *service.BoxService) {
 	mux.HandleFunc("POST /api/admin/seal-box", h.sealBox)
 }
 
-// RegisterBoxRoutes registers the 3 Box operation endpoints.
+// RegisterBoxRoutes registers the Box operation endpoints.
 func RegisterBoxRoutes(mux *http.ServeMux, svc *service.BoxService) {
 	h := &boxHandler{svc: svc}
 	mux.HandleFunc("POST /api/box/{box_id}/store", h.storeItem)
+	mux.HandleFunc("POST /api/box/{box_id}/store-external", h.storeExternal)
 	mux.HandleFunc("GET /api/box/{box_id}/items", h.listItems)
 	mux.HandleFunc("GET /api/box/{box_id}/items/{item_id}", h.getItem)
+	mux.HandleFunc("GET /api/box/{box_id}/summary", h.summary)
 }
 
 func (h *boxHandler) createBox(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +107,31 @@ func (h *boxHandler) storeItem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (h *boxHandler) storeExternal(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusBadRequest, "missing X-Caller-ID")
+		return
+	}
+	boxID := r.PathValue("box_id")
+	var req service.StoreExternalReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	item, err := h.svc.StoreExternal(r.Context(), caller, boxID, req)
+	if err != nil {
+		writeAreaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"item_id":   item.ItemID,
+		"box_id":    item.BoxID,
+		"format":    item.Format,
+		"stored_at": item.StoredAt,
+	})
+}
+
 func (h *boxHandler) listItems(w http.ResponseWriter, r *http.Request) {
 	caller := callerID(r)
 	if caller == "" {
@@ -109,7 +139,64 @@ func (h *boxHandler) listItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	boxID := r.PathValue("box_id")
-	resp, err := h.svc.ListItems(r.Context(), caller, boxID)
+	q := r.URL.Query()
+
+	filter := service.ListItemsFilter{
+		RoomKey:        q.Get("room_key"),
+		TaskType:       q.Get("task_type"),
+		NodeID:         q.Get("node_id"),
+		Latest:         q.Get("latest") == "true",
+		IncludeContent: q.Get("include_content") == "true",
+	}
+	// Parse ref.* query params for generic source_ref filtering.
+	for key, vals := range q {
+		if strings.HasPrefix(key, "ref.") && len(vals) > 0 {
+			fieldName := key[4:] // strip "ref." prefix
+			if fieldName != "" {
+				if filter.RefFilters == nil {
+					filter.RefFilters = make(map[string]string)
+				}
+				filter.RefFilters[fieldName] = vals[0]
+			}
+		}
+	}
+	if v := q.Get("since"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			filter.Since = &t
+		}
+	}
+	if v := q.Get("until"); v != "" {
+		if t, err := time.Parse(time.RFC3339, v); err == nil {
+			filter.Until = &t
+		}
+	}
+	if v := q.Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			filter.Offset = n
+		}
+	}
+	if v := q.Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			filter.Limit = n
+		}
+	}
+
+	resp, err := h.svc.ListItems(r.Context(), caller, boxID, filter)
+	if err != nil {
+		writeAreaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *boxHandler) summary(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusBadRequest, "missing X-Caller-ID")
+		return
+	}
+	boxID := r.PathValue("box_id")
+	resp, err := h.svc.Summary(r.Context(), caller, boxID)
 	if err != nil {
 		writeAreaError(w, err)
 		return

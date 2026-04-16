@@ -51,12 +51,24 @@ func (c *LocalMatrixClient) GetArtifact(ctx context.Context, artifactID string) 
 		}
 		return nil, err
 	}
-	return &service.AreaArtifactInfo{
+	info := &service.AreaArtifactInfo{
 		ArtifactID: row.ArtifactID,
 		InstanceID: row.InstanceID,
 		OutputType: row.OutputType,
 		Content:    row.Content,
-	}, nil
+		NodeID:     row.NodeID,
+		Revision:   int(row.ArtifactRevision),
+	}
+	// Best-effort: resolve task_id and task_type from instance.
+	if row.InstanceID != "" {
+		var taskID, taskType string
+		_ = c.pool.QueryRow(ctx,
+			`SELECT t.task_id, t.task_type FROM room_instances ri JOIN tasks t ON t.task_id = ri.task_id WHERE ri.instance_id = $1`,
+			row.InstanceID).Scan(&taskID, &taskType)
+		info.TaskID = taskID
+		info.TaskType = taskType
+	}
+	return info, nil
 }
 
 func (c *LocalMatrixClient) GetTaskTypeByInstance(ctx context.Context, instanceID string) (string, error) {

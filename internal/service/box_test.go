@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -78,7 +79,7 @@ func (m *mockBoxStore) SealBox(_ context.Context, boxID string) error {
 }
 
 func (m *mockBoxStore) CreateItem(_ context.Context, p CreateItemParams) (*BoxItemInfo, error) {
-	id := "item-" + p.ContentHash[:8]
+	id := fmt.Sprintf("item-%d-%s", len(m.items), p.ContentHash[7:15])
 	item := &BoxItemInfo{
 		ItemID:      id,
 		BoxID:       p.BoxID,
@@ -91,27 +92,166 @@ func (m *mockBoxStore) CreateItem(_ context.Context, p CreateItemParams) (*BoxIt
 		Metadata:    p.Metadata,
 		StoredAt:    time.Now(),
 		Status:      "active",
+		StoredBy:    p.StoredBy,
 	}
 	m.items[id] = item
 	m.counts[p.BoxID]++
 	return item, nil
 }
 
-func (m *mockBoxStore) ListItems(_ context.Context, boxID string) ([]BoxItemSummary, error) {
-	var result []BoxItemSummary
+func (m *mockBoxStore) ListItems(_ context.Context, boxID string, filter ListItemsFilter) ([]BoxItemSummary, error) {
+	var all []BoxItemSummary
 	for _, item := range m.items {
-		if item.BoxID == boxID {
-			result = append(result, BoxItemSummary{
-				ItemID:     item.ItemID,
-				Format:     item.Format,
-				SourceType: item.SourceType,
-				Metadata:   item.Metadata,
-				StoredAt:   item.StoredAt,
-				Status:     item.Status,
-			})
+		if item.BoxID != boxID || item.Status == "deleted" {
+			continue
+		}
+		// Parse source_ref for filtering.
+		var ref map[string]interface{}
+		_ = json.Unmarshal(item.SourceRef, &ref)
+
+		if filter.RoomKey != "" {
+			if rk, _ := ref["room_key"].(string); rk != filter.RoomKey {
+				continue
+			}
+		}
+		if filter.TaskType != "" {
+			if tt, _ := ref["task_type"].(string); tt != filter.TaskType {
+				continue
+			}
+		}
+		if filter.NodeID != "" {
+			if nid, _ := ref["node_id"].(string); nid != filter.NodeID {
+				continue
+			}
+		}
+		// Generic ref.* filters.
+		if len(filter.RefFilters) > 0 {
+			skip := false
+			for k, v := range filter.RefFilters {
+				if rv, _ := ref[k].(string); rv != v {
+					skip = true
+					break
+				}
+			}
+			if skip {
+				continue
+			}
+		}
+		if filter.Since != nil && item.StoredAt.Before(*filter.Since) {
+			continue
+		}
+		if filter.Until != nil && item.StoredAt.After(*filter.Until) {
+			continue
+		}
+		summary := BoxItemSummary{
+			ItemID:     item.ItemID,
+			Format:     item.Format,
+			SourceType: item.SourceType,
+			SourceRef:  item.SourceRef,
+			Metadata:   item.Metadata,
+			StoredAt:   item.StoredAt,
+			Status:     item.Status,
+		}
+		if filter.IncludeContent {
+			summary.Content = item.Content
+		}
+		all = append(all, summary)
+	}
+
+	// Latest dedup: two strategies based on doc_key presence.
+	if filter.Latest && len(all) > 0 {
+		// Items with doc_key: dedup by doc_key.
+		type docCoord struct{ docKey string }
+		bestDoc := map[docCoord]BoxItemSummary{}
+		bestDocRev := map[docCoord]float64{}
+		bestDocTime := map[docCoord]time.Time{}
+
+		// Items without doc_key: dedup by (room_key, task_id, node_id).
+		type taskCoord struct{ roomKey, taskID, nodeID string }
+		bestTask := map[taskCoord]BoxItemSummary{}
+		bestTaskRev := map[taskCoord]float64{}
+		bestTaskTime := map[taskCoord]time.Time{}
+
+		for _, s := range all {
+			var ref map[string]interface{}
+			_ = json.Unmarshal(s.SourceRef, &ref)
+			dk, _ := ref["doc_key"].(string)
+			rev, _ := ref["revision"].(float64)
+
+			if dk != "" {
+				c := docCoord{dk}
+				if rev > bestDocRev[c] || (rev == bestDocRev[c] && s.StoredAt.After(bestDocTime[c])) {
+					bestDoc[c] = s
+					bestDocRev[c] = rev
+					bestDocTime[c] = s.StoredAt
+				}
+			} else {
+				rk, _ := ref["room_key"].(string)
+				tid, _ := ref["task_id"].(string)
+				nid, _ := ref["node_id"].(string)
+				c := taskCoord{rk, tid, nid}
+				if rev > bestTaskRev[c] || (rev == bestTaskRev[c] && s.StoredAt.After(bestTaskTime[c])) {
+					bestTask[c] = s
+					bestTaskRev[c] = rev
+					bestTaskTime[c] = s.StoredAt
+				}
+			}
+		}
+		all = all[:0]
+		for _, s := range bestDoc {
+			all = append(all, s)
+		}
+		for _, s := range bestTask {
+			all = append(all, s)
 		}
 	}
-	return result, nil
+
+	// Pagination.
+	offset := filter.Offset
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if offset >= len(all) {
+		return []BoxItemSummary{}, nil
+	}
+	end := offset + limit
+	if end > len(all) {
+		end = len(all)
+	}
+	return all[offset:end], nil
+}
+
+func (m *mockBoxStore) Summary(_ context.Context, boxID string) (*BoxSummary, error) {
+	byRoom := map[string]int{}
+	byNode := map[string]int{}
+	total := 0
+	var latest *time.Time
+	for _, item := range m.items {
+		if item.BoxID != boxID || item.Status == "deleted" {
+			continue
+		}
+		total++
+		var ref map[string]interface{}
+		_ = json.Unmarshal(item.SourceRef, &ref)
+		if rk, _ := ref["room_key"].(string); rk != "" {
+			byRoom[rk]++
+		}
+		if nid, _ := ref["node_id"].(string); nid != "" {
+			byNode[nid]++
+		}
+		t := item.StoredAt
+		if latest == nil || t.After(*latest) {
+			latest = &t
+		}
+	}
+	return &BoxSummary{
+		BoxID:          boxID,
+		TotalItems:     total,
+		ByRoom:         byRoom,
+		ByNode:         byNode,
+		LatestStoredAt: latest,
+	}, nil
 }
 
 func (m *mockBoxStore) GetItem(_ context.Context, itemID string) (*BoxItemInfo, error) {
@@ -192,6 +332,10 @@ func setupBoxTest() (*mockBoxStore, *mockBoxMatrixClient, *BoxService) {
 		ArtifactID: "art-1",
 		OutputType: "artifact",
 		Content:    json.RawMessage(`{"title":"Test Article","text":"Hello world"}`),
+		NodeID:     "implement",
+		Revision:   1,
+		TaskID:     "task-001",
+		TaskType:   "seo_report",
 	}
 	matrix.roomKeys["art-1"] = "seo-room"
 
@@ -453,7 +597,7 @@ func TestListItems_OwnerCanList(t *testing.T) {
 	// Store an item.
 	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-1"})
 
-	resp, err := svc.ListItems(context.Background(), "user-1", "box-1")
+	resp, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{})
 	if err != nil {
 		t.Fatalf("list: %v", err)
 	}
@@ -469,21 +613,31 @@ func TestListItems_OwnerCanList(t *testing.T) {
 	if resp.Status != "active" {
 		t.Fatalf("expected active status, got %s", resp.Status)
 	}
+	if resp.Limit != 50 {
+		t.Fatalf("expected default limit 50, got %d", resp.Limit)
+	}
 }
 
-func TestListItems_NonOwner_Forbidden(t *testing.T) {
+func TestListItems_NonOwner_CanRead(t *testing.T) {
 	_, _, svc := setupBoxTest()
 
-	_, err := svc.ListItems(context.Background(), "user-2", "box-1")
-	if !errors.Is(err, ErrAreaForbidden) {
-		t.Fatalf("expected ErrAreaForbidden, got: %v", err)
+	// Store an item as owner.
+	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-1"})
+
+	// Non-owner can read (open read permissions).
+	resp, err := svc.ListItems(context.Background(), "user-2", "box-1", ListItemsFilter{})
+	if err != nil {
+		t.Fatalf("expected non-owner to read, got error: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item, got %d", resp.Total)
 	}
 }
 
 func TestListItems_BoxNotFound(t *testing.T) {
 	_, _, svc := setupBoxTest()
 
-	_, err := svc.ListItems(context.Background(), "user-1", "nonexistent-box")
+	_, err := svc.ListItems(context.Background(), "user-1", "nonexistent-box", ListItemsFilter{})
 	if !errors.Is(err, ErrAreaNotFound) {
 		t.Fatalf("expected ErrAreaNotFound, got: %v", err)
 	}
@@ -632,6 +786,10 @@ func TestStoreItem_MarkdownFormat(t *testing.T) {
 		ArtifactID: "art-md",
 		OutputType: "artifact",
 		Content:    json.RawMessage(`{"final_output":"# Hello\n\nWorld","title":"MD Test"}`),
+		NodeID:     "write",
+		Revision:   1,
+		TaskID:     "task-002",
+		TaskType:   "seo_report",
 	}
 	matrix.roomKeys["art-md"] = "seo-room"
 
@@ -653,5 +811,560 @@ func TestStoreItem_MarkdownFormat(t *testing.T) {
 	}
 	if _, ok := content["text"]; !ok {
 		t.Fatal("expected 'text' key in markdown content")
+	}
+}
+
+// ============================================================
+// D24: Source-ref enrichment test
+// ============================================================
+
+func TestStoreItem_SourceRefEnrichment(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	item, err := svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-1"})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+
+	var ref map[string]interface{}
+	if err := json.Unmarshal(item.SourceRef, &ref); err != nil {
+		t.Fatalf("unmarshal source_ref: %v", err)
+	}
+	if ref["artifact_id"] != "art-1" {
+		t.Fatalf("expected artifact_id art-1, got %v", ref["artifact_id"])
+	}
+	if ref["room_key"] != "seo-room" {
+		t.Fatalf("expected room_key seo-room, got %v", ref["room_key"])
+	}
+	if ref["task_id"] != "task-001" {
+		t.Fatalf("expected task_id task-001, got %v", ref["task_id"])
+	}
+	if ref["task_type"] != "seo_report" {
+		t.Fatalf("expected task_type seo_report, got %v", ref["task_type"])
+	}
+	if ref["node_id"] != "implement" {
+		t.Fatalf("expected node_id implement, got %v", ref["node_id"])
+	}
+	rev, ok := ref["revision"].(float64)
+	if !ok || rev != 1 {
+		t.Fatalf("expected revision 1, got %v", ref["revision"])
+	}
+}
+
+// ============================================================
+// D24: ListItems with room_key filter
+// ============================================================
+
+func TestListItems_FilterByRoomKey(t *testing.T) {
+	store, matrix, svc := setupBoxTest()
+
+	// Create two artifacts in different rooms.
+	matrix.artifacts["art-room-a"] = &AreaArtifactInfo{
+		ArtifactID: "art-room-a",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"Room A Item"}`),
+		NodeID:     "implement",
+		Revision:   1,
+		TaskID:     "task-a1",
+		TaskType:   "report",
+	}
+	matrix.roomKeys["art-room-a"] = "room-alpha"
+
+	matrix.artifacts["art-room-b"] = &AreaArtifactInfo{
+		ArtifactID: "art-room-b",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"Room B Item"}`),
+		NodeID:     "test",
+		Revision:   1,
+		TaskID:     "task-b1",
+		TaskType:   "qa",
+	}
+	matrix.roomKeys["art-room-b"] = "room-beta"
+
+	// Increase capacity.
+	store.boxes["box-1"].StoragePolicy = json.RawMessage(`{"allowed_formats":["json","markdown"],"max_items":100}`)
+
+	_, err := svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-room-a"})
+	if err != nil {
+		t.Fatalf("store art-room-a: %v", err)
+	}
+	_, err = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-room-b"})
+	if err != nil {
+		t.Fatalf("store art-room-b: %v", err)
+	}
+
+	// Filter by room_key "room-alpha".
+	resp, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{RoomKey: "room-alpha"})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item for room-alpha, got %d", resp.Total)
+	}
+}
+
+// ============================================================
+// D24: ListItems with latest=true
+// ============================================================
+
+func TestListItems_Latest(t *testing.T) {
+	store, matrix, svc := setupBoxTest()
+	store.boxes["box-1"].StoragePolicy = json.RawMessage(`{"allowed_formats":["json","markdown"],"max_items":100}`)
+
+	// Two revisions of the same (room_key, task_id, node_id).
+	matrix.artifacts["art-rev1"] = &AreaArtifactInfo{
+		ArtifactID: "art-rev1",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"Rev 1"}`),
+		NodeID:     "implement",
+		Revision:   1,
+		TaskID:     "task-r1",
+		TaskType:   "report",
+	}
+	matrix.roomKeys["art-rev1"] = "room-alpha"
+
+	matrix.artifacts["art-rev2"] = &AreaArtifactInfo{
+		ArtifactID: "art-rev2",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"Rev 2"}`),
+		NodeID:     "implement",
+		Revision:   2,
+		TaskID:     "task-r1", // same task_id as rev1
+		TaskType:   "report",
+	}
+	matrix.roomKeys["art-rev2"] = "room-alpha"
+
+	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-rev1"})
+	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-rev2"})
+
+	// Without latest flag.
+	all, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{})
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if all.Total != 2 {
+		t.Fatalf("expected 2 items total, got %d", all.Total)
+	}
+
+	// With latest=true, should return only the rev 2 (dedup by room_key+task_id+node_id).
+	latest, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{Latest: true})
+	if err != nil {
+		t.Fatalf("list latest: %v", err)
+	}
+	if latest.Total != 1 {
+		t.Fatalf("expected 1 latest item, got %d", latest.Total)
+	}
+}
+
+// ============================================================
+// D24: ListItems pagination
+// ============================================================
+
+func TestListItems_Pagination(t *testing.T) {
+	store, matrix, svc := setupBoxTest()
+	store.boxes["box-1"].StoragePolicy = json.RawMessage(`{"allowed_formats":["json","markdown"],"max_items":100}`)
+
+	// Create 5 artifacts.
+	for i := 0; i < 5; i++ {
+		id := fmt.Sprintf("art-page-%d", i)
+		matrix.artifacts[id] = &AreaArtifactInfo{
+			ArtifactID: id,
+			OutputType: "artifact",
+			Content:    json.RawMessage(fmt.Sprintf(`{"title":"Item %d"}`, i)),
+			NodeID:     fmt.Sprintf("node-%d", i),
+			Revision:   1,
+			TaskID:     fmt.Sprintf("task-p%d", i),
+			TaskType:   "report",
+		}
+		matrix.roomKeys[id] = "room-alpha"
+		_, err := svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: id})
+		if err != nil {
+			t.Fatalf("store %s: %v", id, err)
+		}
+	}
+
+	// Page 1: offset=0, limit=2
+	p1, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{Offset: 0, Limit: 2})
+	if err != nil {
+		t.Fatalf("page1: %v", err)
+	}
+	if p1.Total != 2 {
+		t.Fatalf("expected 2 items in page 1, got %d", p1.Total)
+	}
+	if p1.Offset != 0 || p1.Limit != 2 {
+		t.Fatalf("expected offset=0 limit=2, got offset=%d limit=%d", p1.Offset, p1.Limit)
+	}
+
+	// Page 2: offset=2, limit=2
+	p2, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{Offset: 2, Limit: 2})
+	if err != nil {
+		t.Fatalf("page2: %v", err)
+	}
+	if p2.Total != 2 {
+		t.Fatalf("expected 2 items in page 2, got %d", p2.Total)
+	}
+
+	// Page 3: offset=4, limit=2 (only 1 left)
+	p3, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{Offset: 4, Limit: 2})
+	if err != nil {
+		t.Fatalf("page3: %v", err)
+	}
+	if p3.Total != 1 {
+		t.Fatalf("expected 1 item in page 3, got %d", p3.Total)
+	}
+
+	// Page beyond: offset=10
+	p4, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{Offset: 10, Limit: 2})
+	if err != nil {
+		t.Fatalf("page4: %v", err)
+	}
+	if p4.Total != 0 {
+		t.Fatalf("expected 0 items beyond range, got %d", p4.Total)
+	}
+}
+
+// ============================================================
+// D24: Summary endpoint
+// ============================================================
+
+func TestSummary_Success(t *testing.T) {
+	store, matrix, svc := setupBoxTest()
+	store.boxes["box-1"].StoragePolicy = json.RawMessage(`{"allowed_formats":["json","markdown"],"max_items":100}`)
+
+	matrix.artifacts["art-s1"] = &AreaArtifactInfo{
+		ArtifactID: "art-s1",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"S1"}`),
+		NodeID:     "implement",
+		Revision:   1,
+		TaskID:     "task-s1",
+		TaskType:   "report",
+	}
+	matrix.roomKeys["art-s1"] = "room-alpha"
+
+	matrix.artifacts["art-s2"] = &AreaArtifactInfo{
+		ArtifactID: "art-s2",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"S2"}`),
+		NodeID:     "test",
+		Revision:   1,
+		TaskID:     "task-s2",
+		TaskType:   "qa",
+	}
+	matrix.roomKeys["art-s2"] = "room-beta"
+
+	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-s1"})
+	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-s2"})
+
+	summary, err := svc.Summary(context.Background(), "user-1", "box-1")
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if summary.BoxID != "box-1" {
+		t.Fatalf("expected box-1, got %s", summary.BoxID)
+	}
+	if summary.TotalItems != 2 {
+		t.Fatalf("expected 2 total items, got %d", summary.TotalItems)
+	}
+	if summary.ByRoom["room-alpha"] != 1 || summary.ByRoom["room-beta"] != 1 {
+		t.Fatalf("unexpected by_room: %v", summary.ByRoom)
+	}
+	if summary.ByNode["implement"] != 1 || summary.ByNode["test"] != 1 {
+		t.Fatalf("unexpected by_node: %v", summary.ByNode)
+	}
+	if summary.LatestStoredAt == nil {
+		t.Fatal("expected non-nil latest_stored_at")
+	}
+}
+
+func TestSummary_NonOwner_CanRead(t *testing.T) {
+	store, matrix, svc := setupBoxTest()
+	store.boxes["box-1"].StoragePolicy = json.RawMessage(`{"allowed_formats":["json","markdown"],"max_items":100}`)
+
+	matrix.artifacts["art-sum"] = &AreaArtifactInfo{
+		ArtifactID: "art-sum",
+		OutputType: "artifact",
+		Content:    json.RawMessage(`{"title":"Sum"}`),
+		NodeID:     "implement",
+		Revision:   1,
+		TaskID:     "task-sum",
+		TaskType:   "report",
+	}
+	matrix.roomKeys["art-sum"] = "room-alpha"
+	_, _ = svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-sum"})
+
+	// Non-owner can read summary (open read permissions).
+	summary, err := svc.Summary(context.Background(), "user-2", "box-1")
+	if err != nil {
+		t.Fatalf("expected non-owner to read summary, got error: %v", err)
+	}
+	if summary.TotalItems != 1 {
+		t.Fatalf("expected 1 total item, got %d", summary.TotalItems)
+	}
+}
+
+func TestSummary_BoxNotFound(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	_, err := svc.Summary(context.Background(), "user-1", "nonexistent")
+	if !errors.Is(err, ErrAreaNotFound) {
+		t.Fatalf("expected ErrAreaNotFound, got: %v", err)
+	}
+}
+
+// ============================================================
+// D25: ref.* generic source_ref filtering
+// ============================================================
+
+func TestListItems_RefFilter_ExternalItems(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	// Store two external items with different source_ref fields.
+	_, err := svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"category":"engineering","team":"backend"}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"item1"}`),
+	})
+	if err != nil {
+		t.Fatalf("store external 1: %v", err)
+	}
+	_, err = svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"category":"design","team":"frontend"}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"item2"}`),
+	})
+	if err != nil {
+		t.Fatalf("store external 2: %v", err)
+	}
+
+	// Filter by ref.category=engineering.
+	resp, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"category": "engineering"},
+	})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item for category=engineering, got %d", resp.Total)
+	}
+
+	// Filter by ref.team=frontend.
+	resp, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"team": "frontend"},
+	})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item for team=frontend, got %d", resp.Total)
+	}
+
+	// Filter by both: ref.category=design AND ref.team=frontend.
+	resp, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"category": "design", "team": "frontend"},
+	})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item for category=design+team=frontend, got %d", resp.Total)
+	}
+
+	// No match.
+	resp, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"category": "marketing"},
+	})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if resp.Total != 0 {
+		t.Fatalf("expected 0 items for category=marketing, got %d", resp.Total)
+	}
+}
+
+func TestListItems_RefFilter_WhitelistRejectsBadNames(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	// Attempt SQL injection via field name.
+	_, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"'; DROP TABLE": "injection"},
+	})
+	if err == nil {
+		t.Fatal("expected validation error for bad field name")
+	}
+
+	// Dots not allowed.
+	_, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"field.nested": "value"},
+	})
+	if err == nil {
+		t.Fatal("expected validation error for dotted field name")
+	}
+
+	// Dashes not allowed.
+	_, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"field-name": "value"},
+	})
+	if err == nil {
+		t.Fatal("expected validation error for dashed field name")
+	}
+
+	// Valid field names should work.
+	_, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{
+		RefFilters: map[string]string{"valid_field_123": "value"},
+	})
+	if err != nil {
+		t.Fatalf("expected valid field name to work, got: %v", err)
+	}
+}
+
+// ============================================================
+// D25: doc_key + revision latest dedup
+// ============================================================
+
+func TestListItems_Latest_DocKeyDedup(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	// Store two revisions of the same doc_key.
+	_, err := svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"doc_key":"report-alpha","revision":1}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"v1"}`),
+	})
+	if err != nil {
+		t.Fatalf("store v1: %v", err)
+	}
+	_, err = svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"doc_key":"report-alpha","revision":2}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"v2"}`),
+	})
+	if err != nil {
+		t.Fatalf("store v2: %v", err)
+	}
+
+	// A different doc_key.
+	_, err = svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"doc_key":"report-beta","revision":1}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"beta-v1"}`),
+	})
+	if err != nil {
+		t.Fatalf("store beta: %v", err)
+	}
+
+	// Without latest: 3 items.
+	all, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{})
+	if err != nil {
+		t.Fatalf("list all: %v", err)
+	}
+	if all.Total != 3 {
+		t.Fatalf("expected 3 items total, got %d", all.Total)
+	}
+
+	// With latest=true: should return 2 items (latest per doc_key).
+	latest, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{Latest: true})
+	if err != nil {
+		t.Fatalf("list latest: %v", err)
+	}
+	if latest.Total != 2 {
+		t.Fatalf("expected 2 latest items (one per doc_key), got %d", latest.Total)
+	}
+}
+
+// ============================================================
+// D25: stored_by audit trail
+// ============================================================
+
+func TestStoreItem_StoredBy_Populated(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	item, err := svc.StoreItem(context.Background(), "user-1", "box-1", StoreItemReq{ArtifactID: "art-1"})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+	if item.StoredBy != "user-1" {
+		t.Fatalf("expected stored_by=user-1, got %q", item.StoredBy)
+	}
+}
+
+func TestStoreExternal_StoredBy_Populated(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	item, err := svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"origin":"test"}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"hello"}`),
+	})
+	if err != nil {
+		t.Fatalf("store external: %v", err)
+	}
+	if item.StoredBy != "user-1" {
+		t.Fatalf("expected stored_by=user-1, got %q", item.StoredBy)
+	}
+}
+
+// ============================================================
+// D25: include_content=true export mode
+// ============================================================
+
+func TestListItems_IncludeContent(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	_, err := svc.StoreExternal(context.Background(), "user-1", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"origin":"test"}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"hello world"}`),
+	})
+	if err != nil {
+		t.Fatalf("store: %v", err)
+	}
+
+	// Without include_content: Content should be nil/empty.
+	resp, err := svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item, got %d", resp.Total)
+	}
+	if resp.Items[0].Content != nil {
+		t.Fatalf("expected nil content without include_content, got %s", string(resp.Items[0].Content))
+	}
+
+	// With include_content=true: Content should be populated.
+	resp, err = svc.ListItems(context.Background(), "user-1", "box-1", ListItemsFilter{IncludeContent: true})
+	if err != nil {
+		t.Fatalf("list with content: %v", err)
+	}
+	if resp.Total != 1 {
+		t.Fatalf("expected 1 item, got %d", resp.Total)
+	}
+	if resp.Items[0].Content == nil {
+		t.Fatal("expected content with include_content=true, got nil")
+	}
+	var content map[string]interface{}
+	if err := json.Unmarshal(resp.Items[0].Content, &content); err != nil {
+		t.Fatalf("unmarshal content: %v", err)
+	}
+	if content["data"] != "hello world" {
+		t.Fatalf("expected data=hello world, got %v", content["data"])
+	}
+}
+
+// ============================================================
+// D25: StoreItem/StoreExternal owner check still enforced
+// ============================================================
+
+func TestStoreExternal_NonOwner_Forbidden(t *testing.T) {
+	_, _, svc := setupBoxTest()
+
+	_, err := svc.StoreExternal(context.Background(), "user-2", "box-1", StoreExternalReq{
+		SourceRef: json.RawMessage(`{"origin":"test"}`),
+		Format:    "json",
+		Content:   json.RawMessage(`{"data":"hello"}`),
+	})
+	if !errors.Is(err, ErrAreaForbidden) {
+		t.Fatalf("expected ErrAreaForbidden for non-owner store, got: %v", err)
 	}
 }
