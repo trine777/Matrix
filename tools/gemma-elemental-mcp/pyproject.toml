@@ -1,0 +1,18 @@
+[project]
+name = "gemma-elemental-mcp"
+version = "0.1.0"
+description = "Four Elements Cognitive MCP Server — Wind + Earth (Gemma via Ollama)"
+requires-python = ">=3.11"
+dependencies = [
+    "mcp[cli]>=1.0.0",
+    "ollama>=0.4.0",
+    "pydantic>=2.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+jinja = ["jinja2>=3.1"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
