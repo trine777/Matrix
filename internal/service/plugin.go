@@ -396,6 +396,9 @@ type SubmitArtifactReq struct {
 	ArtifactType    string          `json:"artifact_type"`
 	Content         json.RawMessage `json:"content"`
 	SubmitRequestID string          `json:"submit_request_id"`
+	SeatID          string          `json:"seat_id,omitempty"`          // D28: optional in v0.1
+	LeaseGeneration int             `json:"lease_generation,omitempty"` // D28: optional in v0.1
+	AgentIdentity   string          `json:"agent_identity,omitempty"`   // D28: caller/framework/model
 }
 
 type SubmitArtifactResp struct {
@@ -420,6 +423,8 @@ type FinishNodeReq struct {
 	InstanceID       string            `json:"instance_id"`
 	FinishRequestID  string            `json:"finish_request_id"`
 	ExecutionSummary *ExecutionSummary  `json:"execution_summary,omitempty"`
+	SeatID           string            `json:"seat_id,omitempty"`          // D28
+	LeaseGeneration  int               `json:"lease_generation,omitempty"` // D28
 }
 
 type FinishNodeResp struct {
@@ -1726,6 +1731,21 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		return nil, &ValidationError{Field: "node_id", Message: fmt.Sprintf("expected %s, got %s", inst.CurrentNode, req.NodeID)}
 	}
 
+	// D28: Seat verification (optional in v0.1 for backward compat).
+	agentID := req.AgentIdentity
+	if req.SeatID != "" {
+		seat, seatErr := s.store.GetActiveSeat(ctx, req.InstanceID)
+		if seatErr != nil || seat == nil {
+			return nil, &ValidationError{Field: "seat_id", Message: "no active seat for instance"}
+		}
+		if seat.SeatID != req.SeatID {
+			return nil, ErrForbidden
+		}
+		if req.LeaseGeneration > 0 && seat.LeaseGeneration != req.LeaseGeneration {
+			return nil, ErrConflict
+		}
+	}
+
 	// Compute content hash and artifact revision.
 	contentHash := hashBody(req.Content)
 
@@ -1780,7 +1800,7 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 		ArtifactRevision: nextRev,
 		Content:          req.Content,
 		ContentHash:      contentHash,
-		AgentID:          "", // TODO: from auth context
+		AgentID:          agentID, // D28: caller/framework/model or empty for compat
 		TaskID:           inst.TaskID,
 	})
 	if err != nil {
@@ -1839,6 +1859,20 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	}
 	if inst.Status != "running" {
 		return nil, ErrConflict
+	}
+
+	// D28: Seat verification (optional in v0.1).
+	if req.SeatID != "" {
+		seat, seatErr := s.store.GetActiveSeat(ctx, req.InstanceID)
+		if seatErr != nil || seat == nil {
+			return nil, &ValidationError{Field: "seat_id", Message: "no active seat for instance"}
+		}
+		if seat.SeatID != req.SeatID {
+			return nil, ErrForbidden
+		}
+		if req.LeaseGeneration > 0 && seat.LeaseGeneration != req.LeaseGeneration {
+			return nil, ErrConflict
+		}
 	}
 
 	// Must have an artifact.
