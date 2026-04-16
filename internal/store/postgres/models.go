@@ -626,6 +626,24 @@ type AgentRuntime struct {
 	ReleasedAt    pgtype.Timestamptz `json:"released_at"`
 }
 
+type AgentToken struct {
+	TokenID           string             `json:"token_id"`
+	AreaID            string             `json:"area_id"`
+	CreatedBy         string             `json:"created_by"`
+	DisplayName       string             `json:"display_name"`
+	TokenHash         string             `json:"token_hash"`
+	ScopeRooms        []string           `json:"scope_rooms"`
+	ScopeTaskTypes    []string           `json:"scope_task_types"`
+	PermissionLevel   string             `json:"permission_level"`
+	MaxConcurrency    int32              `json:"max_concurrency"`
+	MonthlyBudgetUsd  pgtype.Numeric     `json:"monthly_budget_usd"`
+	PerTaskMaxCostUsd pgtype.Numeric     `json:"per_task_max_cost_usd"`
+	Status            string             `json:"status"`
+	ExpiresAt         pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt         time.Time          `json:"created_at"`
+	RevokedAt         pgtype.Timestamptz `json:"revoked_at"`
+}
+
 type Area struct {
 	AreaID    string    `json:"area_id"`
 	AreaKey   string    `json:"area_key"`
@@ -658,6 +676,18 @@ type AreaFlowEvent struct {
 	CreatedAt        time.Time `json:"created_at"`
 }
 
+type AreaFlowRouting struct {
+	RoutingID         string      `json:"routing_id"`
+	AreaID            string      `json:"area_id"`
+	TaskType          string      `json:"task_type"`
+	FlowIds           []string    `json:"flow_ids"`
+	Strategy          string      `json:"strategy"`
+	Fallback          pgtype.Text `json:"fallback"`
+	QualityContractID pgtype.Text `json:"quality_contract_id"`
+	CreatedAt         time.Time   `json:"created_at"`
+	UpdatedAt         time.Time   `json:"updated_at"`
+}
+
 type AreaMcp struct {
 	AreaID    string    `json:"area_id"`
 	McpKey    string    `json:"mcp_key"`
@@ -687,6 +717,20 @@ type Artifact struct {
 	CreatedByAgentID pgtype.Text     `json:"created_by_agent_id"`
 	CreatedAt        time.Time       `json:"created_at"`
 	OutputType       string          `json:"output_type"`
+	AuditMeta        json.RawMessage `json:"audit_meta"`
+}
+
+type AuditEvent struct {
+	EventID    string      `json:"event_id"`
+	TokenID    pgtype.Text `json:"token_id"`
+	UserID     pgtype.Text `json:"user_id"`
+	AgentID    pgtype.Text `json:"agent_id"`
+	AreaID     string      `json:"area_id"`
+	RoomID     pgtype.Text `json:"room_id"`
+	InstanceID pgtype.Text `json:"instance_id"`
+	EventType  string      `json:"event_type"`
+	Payload    []byte      `json:"payload"`
+	CreatedAt  time.Time   `json:"created_at"`
 }
 
 type AuthRegistry struct {
@@ -763,6 +807,20 @@ type DiscussionConfirmation struct {
 	Stance            string    `json:"stance"`
 	Reason            string    `json:"reason"`
 	CreatedAt         time.Time `json:"created_at"`
+}
+
+type DiscussionGateApproval struct {
+	ApprovalID          string    `json:"approval_id"`
+	InstanceID          string    `json:"instance_id"`
+	NodeID              string    `json:"node_id"`
+	GateID              string    `json:"gate_id"`
+	ArtifactID          string    `json:"artifact_id"`
+	DiscussionSessionID string    `json:"discussion_session_id"`
+	ConfirmedCount      int32     `json:"confirmed_count"`
+	ResolutionType      string    `json:"resolution_type"`
+	Status              string    `json:"status"`
+	Superseded          bool      `json:"superseded"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 type DiscussionSpeech struct {
@@ -922,7 +980,6 @@ type RoomDefinition struct {
 	SeatVersionMajor   int32              `json:"seat_version_major"`
 	SeatActiveMinor    string             `json:"seat_active_minor"`
 	OwnerID            pgtype.Text        `json:"owner_id"`
-	RoomType           string             `json:"room_type"`
 }
 
 type RoomInstance struct {
@@ -957,6 +1014,9 @@ type RoomInstance struct {
 	ExtendedRounds          int32              `json:"extended_rounds"`
 	SessionType             string             `json:"session_type"`
 	TopicID                 pgtype.Text        `json:"topic_id"`
+	// Intent-driven flow steering: extracted from first node artifact, read by OnArtifactProduced to filter flows
+	FlowHints   json.RawMessage `json:"flow_hints"`
+	BlockReason pgtype.Text     `json:"block_reason"`
 }
 
 type Seat struct {
@@ -1036,6 +1096,23 @@ type Topic struct {
 	Confirmed          bool            `json:"confirmed"`
 	DiscussionTaskID   pgtype.Text     `json:"discussion_task_id"`
 	CreatedAt          time.Time       `json:"created_at"`
+}
+
+type User struct {
+	UserID       string    `json:"user_id"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"password_hash"`
+	DisplayName  string    `json:"display_name"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type UserAreaRole struct {
+	UserID          string      `json:"user_id"`
+	AreaID          string      `json:"area_id"`
+	Role            string      `json:"role"`
+	AccessibleRooms []string    `json:"accessible_rooms"`
+	GrantedBy       pgtype.Text `json:"granted_by"`
+	GrantedAt       time.Time   `json:"granted_at"`
 }
 
 type WorkflowTemplate struct {

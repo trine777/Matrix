@@ -45,13 +45,14 @@ jobs:
           PGPASSWORD: matrix
           PGDATABASE: matrix_test
         run: |
-          psql -f db/migrations/001_initial_schema.up.sql
-          psql -f db/migrations/002_release_ledger.up.sql
-          psql -f db/migrations/003_discussion_room.up.sql
-          psql -f db/migrations/004_area.up.sql
-          psql -f db/migrations/005_box.up.sql
-          psql -f db/migrations/006_flow_box_target.up.sql
-          psql -f db/migrations/007_area_mcps.up.sql
+          # Apply all up migrations in ascending order. No hard-coded list
+          # so new migrations are picked up automatically (same behavior as
+          # scripts/migrate.sh used in fly deploy).
+          set -e
+          for f in $(ls db/migrations/*.up.sql | sort); do
+            echo "applying $f"
+            psql -v ON_ERROR_STOP=1 -f "$f"
+          done
 
       - name: Build
         run: go build ./...
