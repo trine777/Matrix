@@ -324,6 +324,23 @@ func (s *PluginStore) GetArtifactContent(ctx context.Context, artifactID string)
 	}, nil
 }
 
+func (s *PluginStore) UpdateFlowHints(ctx context.Context, instanceID string, flowHints json.RawMessage) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE room_instances SET flow_hints = $1 WHERE instance_id = $2`,
+		flowHints, instanceID)
+	return err
+}
+
+func (s *PluginStore) GetFlowHints(ctx context.Context, instanceID string) (json.RawMessage, error) {
+	var hints json.RawMessage
+	err := s.pool.QueryRow(ctx,
+		`SELECT flow_hints FROM room_instances WHERE instance_id = $1`, instanceID).Scan(&hints)
+	if err != nil {
+		return nil, err
+	}
+	return hints, nil
+}
+
 func (s *PluginStore) HasArtifact(ctx context.Context, instanceID, nodeID string) (bool, error) {
 	_, err := s.GetLatestArtifact(ctx, instanceID, nodeID)
 	if errors.Is(err, service.ErrNotFound) {

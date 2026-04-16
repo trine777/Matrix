@@ -32,7 +32,9 @@ export class MatrixClient {
   }
 
   async pollTasks(status = "accepted") {
-    const resp = await this._fetch("GET", `/api/admin/tasks?status=${status}`);
+    const resp = await this._fetch("GET", `/api/admin/tasks?status=${status}`, null, {
+      Authorization: `AgentToken ${this.rawToken}`,
+    });
     return resp.tasks || [];
   }
 

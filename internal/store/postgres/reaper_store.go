@@ -54,6 +54,35 @@ func (s *ReaperStore) ListStaleSeats(ctx context.Context) ([]worker.StaleSeat, e
 	return result, nil
 }
 
+func (s *ReaperStore) ListLongRunningSeats(ctx context.Context, maxDuration time.Duration) ([]worker.StaleSeat, error) {
+	// Find occupied seats with active heartbeat but instance running longer than maxDuration.
+	// These are agents that are alive (heartbeat OK) but stuck on a node.
+	cutoff := time.Now().Add(-maxDuration)
+	rows, err := s.pool.Query(ctx,
+		`SELECT s.seat_id, s.instance_id, s.last_heartbeat, s.ttl, s.grace_period
+		 FROM seats s
+		 JOIN room_instances i ON i.instance_id = s.instance_id
+		 WHERE s.status = 'occupied'
+		   AND i.status = 'running'
+		   AND i.created_at < $1`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []worker.StaleSeat
+	for rows.Next() {
+		var s worker.StaleSeat
+		var ttl, grace int32
+		if err := rows.Scan(&s.SeatID, &s.InstanceID, &s.LastHeartbeat, &ttl, &grace); err != nil {
+			return nil, err
+		}
+		s.TTL = int(ttl)
+		s.GracePeriod = int(grace)
+		result = append(result, s)
+	}
+	return result, nil
+}
+
 func (s *ReaperStore) MarkHeartbeatLost(ctx context.Context, seatID string) error {
 	q := New(s.pool)
 	_, err := q.UpdateSeatStatus(ctx, UpdateSeatStatusParams{

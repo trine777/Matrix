@@ -47,6 +47,12 @@ type AreaStore interface {
 	ListActiveMCPs(ctx context.Context, areaID string) ([]MCPInfo, error)
 
 	WriteFlowEvent(ctx context.Context, p FlowEventParams) (string, error)
+
+	// Flow routing (D19)
+	DefineFlowRouting(ctx context.Context, p DefineFlowRoutingParams) (*FlowRoutingInfo, error)
+	GetFlowRouting(ctx context.Context, areaID, taskType string) (*FlowRoutingInfo, error)
+	ListFlowRoutings(ctx context.Context, areaID string) ([]FlowRoutingInfo, error)
+	DeleteFlowRouting(ctx context.Context, areaID, taskType string) error
 }
 
 // MatrixClient abstracts all Area dependencies on Matrix.
@@ -57,6 +63,7 @@ type MatrixClient interface {
 	ResolveArtifactRoomKey(ctx context.Context, artifactID string) (string, error)
 	CreateAndAcceptTask(ctx context.Context, p CreateFlowTaskParams) (string, error)
 	GetRoomAcceptedTaskTypes(ctx context.Context, roomDefID string) ([]string, error)
+	GetTaskTypeByInstance(ctx context.Context, instanceID string) (string, error)
 }
 
 // --- DTOs ---
@@ -114,6 +121,7 @@ type FlowInfo struct {
 
 type AreaArtifactInfo struct {
 	ArtifactID string
+	InstanceID string
 	OutputType string
 	Content    json.RawMessage
 }
@@ -132,6 +140,26 @@ type FlowEventParams struct {
 	FlowID           string
 	SourceArtifactID string
 	TargetTaskID     string
+}
+
+// D19: Flow routing DTOs
+type DefineFlowRoutingParams struct {
+	AreaID   string
+	TaskType string
+	FlowIDs  []string
+	Strategy string // "fixed" (v0.1)
+	Fallback string // optional
+}
+
+type FlowRoutingInfo struct {
+	RoutingID         string    `json:"routing_id"`
+	AreaID            string    `json:"area_id"`
+	TaskType          string    `json:"task_type"`
+	FlowIDs           []string  `json:"flow_ids"`
+	Strategy          string    `json:"strategy"`
+	Fallback          string    `json:"fallback,omitempty"`
+	QualityContractID string    `json:"quality_contract_id,omitempty"`
+	CreatedAt         time.Time `json:"created_at"`
 }
 
 type RoomDefBrief struct {
@@ -220,11 +248,17 @@ var validOutputTypes = map[string]bool{
 	"resolution": true,
 }
 
+// FlowHintsReader reads flow hints from instance metadata.
+type FlowHintsReader interface {
+	GetFlowHints(ctx context.Context, instanceID string) (json.RawMessage, error)
+}
+
 // AreaService implements Area business logic.
 type AreaService struct {
-	store  AreaStore
-	matrix MatrixClient
-	box    BoxStorer // optional, nil = box flows unsupported
+	store       AreaStore
+	matrix      MatrixClient
+	box         BoxStorer        // optional, nil = box flows unsupported
+	pluginStore FlowHintsReader  // optional, nil = no flow hints (trigger all)
 }
 
 // NewAreaService creates an AreaService with separated dependencies.
@@ -235,6 +269,12 @@ func NewAreaService(store AreaStore, matrix MatrixClient) *AreaService {
 // SetBoxStorer injects optional box dependency (called after construction).
 func (s *AreaService) SetBoxStorer(box BoxStorer) {
 	s.box = box
+
+}
+
+// SetFlowHintsReader injects plugin store for reading flow hints from instance metadata.
+func (s *AreaService) SetFlowHintsReader(reader FlowHintsReader) {
+	s.pluginStore = reader
 }
 
 // --- Admin ---
@@ -681,6 +721,59 @@ func (s *AreaService) GetMCPsForRoom(ctx context.Context, roomDefID string) ([]M
 	return s.GetAreaMCPBriefs(ctx, areaRooms[0].AreaID)
 }
 
+// --- D19: Flow Routing ---
+
+func (s *AreaService) DefineFlowRouting(ctx context.Context, callerID string, p DefineFlowRoutingParams) (*FlowRoutingInfo, error) {
+	area, err := s.store.GetArea(ctx, p.AreaID)
+	if err != nil {
+		return nil, err
+	}
+	if area.OwnerID != callerID {
+		return nil, ErrAreaForbidden
+	}
+	if p.TaskType == "" {
+		return nil, areaValidationErr("task_type", "required")
+	}
+	if len(p.FlowIDs) == 0 {
+		return nil, areaValidationErr("flow_ids", "must contain at least one flow")
+	}
+	if p.Strategy == "" {
+		p.Strategy = "fixed"
+	}
+	if p.Strategy != "fixed" {
+		return nil, areaValidationErr("strategy", "only 'fixed' supported in v0.1")
+	}
+	// Warn if flow_ids reference nonexistent flows
+	flows, err := s.store.ListFlows(ctx, p.AreaID)
+	if err == nil {
+		flowMap := make(map[string]bool)
+		for _, f := range flows {
+			flowMap[f.FlowID] = true
+		}
+		for _, fid := range p.FlowIDs {
+			if !flowMap[fid] {
+				slog.Warn("define-flow-routing: flow_id not found in area", "flow_id", fid, "area_id", p.AreaID)
+			}
+		}
+	}
+	return s.store.DefineFlowRouting(ctx, p)
+}
+
+func (s *AreaService) ListFlowRoutings(ctx context.Context, areaID string) ([]FlowRoutingInfo, error) {
+	return s.store.ListFlowRoutings(ctx, areaID)
+}
+
+func (s *AreaService) DeleteFlowRouting(ctx context.Context, callerID, areaID, taskType string) error {
+	area, err := s.store.GetArea(ctx, areaID)
+	if err != nil {
+		return err
+	}
+	if area.OwnerID != callerID {
+		return ErrAreaForbidden
+	}
+	return s.store.DeleteFlowRouting(ctx, areaID, taskType)
+}
+
 // OnArtifactProduced implements AreaFlowTrigger — the conveyor belt.
 // Called async after a room's final node completes. Finds matching flows and auto-triggers them.
 func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifactID string) {
@@ -725,6 +818,14 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 		slog.Info("area flow trigger: agent recommended flows", "recommended", recommendedFlows)
 	}
 
+	// D19: Get task_type for flow routing lookup.
+	var taskType string
+	if artifact.InstanceID != "" {
+		if tt, err := s.matrix.GetTaskTypeByInstance(ctx, artifact.InstanceID); err == nil {
+			taskType = tt
+		}
+	}
+
 	for _, ar := range areaRooms {
 		// 3. Find enabled flows where source matches.
 		flows, err := s.store.ListEnabledFlowsBySource(ctx, ar.AreaID, ar.RoomKey, artifact.OutputType)
@@ -732,21 +833,28 @@ func (s *AreaService) OnArtifactProduced(ctx context.Context, roomDefID, artifac
 			slog.Warn("area flow trigger: list flows failed", "area_id", ar.AreaID, "error", err)
 			continue
 		}
-		slog.Info("area flow trigger: matched flows", "area_id", ar.AreaID, "room_key", ar.RoomKey, "output_type", artifact.OutputType, "flow_count", len(flows))
+
+		// D19: Flow routing — look up routing table for this task_type
+		var routing *FlowRoutingInfo
+		if taskType != "" {
+			routing, _ = s.store.GetFlowRouting(ctx, ar.AreaID, taskType)
+			if routing != nil {
+				slog.Info("area flow trigger: routing active", "area_id", ar.AreaID, "task_type", taskType, "strategy", routing.Strategy, "allowed_flows", len(routing.FlowIDs))
+			}
+		}
 
 		for _, flow := range flows {
-			// 3.5. Agent flow steering: if agent specified recommended_flows,
-			// only trigger matching room flows. Box flows always pass.
-			if len(recommendedFlows) > 0 && flow.TargetType == "room" {
-				matched := false
-				for _, rec := range recommendedFlows {
-					if rec == flow.TargetTaskType || rec == flow.TargetRoomKey {
-						matched = true
+			// D19: Apply routing filter — box flows always pass
+			if routing != nil && routing.Strategy == "fixed" && flow.TargetType == "room" {
+				allowed := false
+				for _, fid := range routing.FlowIDs {
+					if fid == flow.FlowID {
+						allowed = true
 						break
 					}
 				}
-				if !matched {
-					slog.Info("area flow trigger: skipped (not recommended by agent)", "flow_id", flow.FlowID, "target_task_type", flow.TargetTaskType)
+				if !allowed {
+					slog.Info("area flow trigger: skipped by routing", "flow_id", flow.FlowID, "task_type", taskType, "target", flow.TargetTaskType)
 					continue
 				}
 			}

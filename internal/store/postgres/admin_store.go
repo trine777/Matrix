@@ -422,7 +422,7 @@ func (s *AdminStore) ResetTask(ctx context.Context, params service.ResetTaskPara
 			FromState:    pgtype.Text{String: prevStatus, Valid: true},
 			ToState:      pgtype.Text{String: "accepted", Valid: true},
 			TransitionID: pgtype.Text{String: "T_RESET", Valid: true},
-			EmittedBy:    EventEmitter("admin:" + params.OperatorID),
+			EmittedBy:    EventEmitterSystem,
 			Payload:      payload,
 		}); err != nil {
 			return nil, err

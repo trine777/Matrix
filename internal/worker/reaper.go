@@ -59,6 +59,10 @@ type ReaperStore interface {
 	// FailBlockedInstance atomically: R19 (instance→failed) + T6 (task→failed) + S9 (seat→released).
 	FailBlockedInstance(ctx context.Context, instanceID, taskID string) error
 
+	// ListLongRunningSeats returns occupied seats where heartbeat is alive but node execution
+	// exceeds max_node_duration. Detects agent stuck (LLM hang, plugin bug).
+	ListLongRunningSeats(ctx context.Context, maxDuration time.Duration) ([]StaleSeat, error)
+
 	// --- Discussion Room ---
 
 	// ListExpiredDiscussionLeases returns active seat_leases past TTL+grace.
@@ -110,9 +114,12 @@ func (r *Reaper) RunOnce(ctx context.Context) {
 	r.sweep(ctx)
 }
 
+const defaultMaxNodeDuration = 10 * time.Minute
+
 func (r *Reaper) sweep(ctx context.Context) {
 	r.sweepStaleSeats(ctx)
 	r.sweepGraceExpired(ctx)
+	r.sweepLongRunning(ctx)
 	r.sweepBlockedTimeout(ctx)
 	r.sweepExpiredDiscussionLeases(ctx)
 }
@@ -146,6 +153,26 @@ func (r *Reaper) sweepGraceExpired(ctx context.Context) {
 			continue
 		}
 		r.logger.Info("S7+R18 released+blocked", "seat_id", s.SeatID, "instance_id", s.InstanceID)
+	}
+}
+
+// sweepLongRunning: detect agents that are alive (heartbeat OK) but stuck on a node too long.
+// Directly releases seat + blocks instance + resets task. Does not go through heartbeat_lost
+// because the agent's heartbeat would immediately restore the seat status.
+func (r *Reaper) sweepLongRunning(ctx context.Context) {
+	seats, err := r.store.ListLongRunningSeats(ctx, defaultMaxNodeDuration)
+	if err != nil {
+		r.logger.Error("list long-running seats", "error", err)
+		return
+	}
+	for _, s := range seats {
+		if err := r.store.ReleaseSeatAndBlockInstance(ctx, s.SeatID, s.InstanceID); err != nil {
+			r.logger.Error("long-running → release+block", "seat_id", s.SeatID, "error", err)
+			continue
+		}
+		r.logger.Warn("long-running node → released+blocked+task_reset",
+			"seat_id", s.SeatID, "instance_id", s.InstanceID,
+			"max_duration", defaultMaxNodeDuration)
 	}
 }
 

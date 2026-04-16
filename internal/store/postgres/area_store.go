@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/windborneos/matrix/internal/service"
 )
@@ -414,6 +415,94 @@ func flowToInfo(r AreaFlow) *service.FlowInfo {
 		Enabled:            r.Enabled,
 		CreatedAt:          r.CreatedAt,
 	}
+}
+
+// --- D19: Flow Routing ---
+
+func (s *AreaStore) DefineFlowRouting(ctx context.Context, p service.DefineFlowRoutingParams) (*service.FlowRoutingInfo, error) {
+	id := genID("routing-")
+	fallback := pgtype.Text{}
+	if p.Fallback != "" {
+		fallback = pgtype.Text{String: p.Fallback, Valid: true}
+	}
+	var createdAt, updatedAt pgtype.Timestamptz
+	err := s.pool.QueryRow(ctx,
+		`INSERT INTO area_flow_routing (routing_id, area_id, task_type, flow_ids, strategy, fallback)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (area_id, task_type) DO UPDATE SET
+		   flow_ids = EXCLUDED.flow_ids, strategy = EXCLUDED.strategy,
+		   fallback = EXCLUDED.fallback, updated_at = now()
+		 RETURNING routing_id, created_at, updated_at`,
+		id, p.AreaID, p.TaskType, p.FlowIDs, p.Strategy, fallback,
+	).Scan(&id, &createdAt, &updatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return &service.FlowRoutingInfo{
+		RoutingID: id,
+		AreaID:    p.AreaID,
+		TaskType:  p.TaskType,
+		FlowIDs:   p.FlowIDs,
+		Strategy:  p.Strategy,
+		Fallback:  p.Fallback,
+		CreatedAt: createdAt.Time,
+	}, nil
+}
+
+func (s *AreaStore) GetFlowRouting(ctx context.Context, areaID, taskType string) (*service.FlowRoutingInfo, error) {
+	var info service.FlowRoutingInfo
+	var fallback, qualityContract pgtype.Text
+	err := s.pool.QueryRow(ctx,
+		`SELECT routing_id, area_id, task_type, flow_ids, strategy, fallback, quality_contract_id, created_at
+		 FROM area_flow_routing WHERE area_id = $1 AND task_type = $2`,
+		areaID, taskType,
+	).Scan(&info.RoutingID, &info.AreaID, &info.TaskType, &info.FlowIDs, &info.Strategy, &fallback, &qualityContract, &info.CreatedAt)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, nil // No routing = backward compat (trigger all)
+		}
+		return nil, err
+	}
+	if fallback.Valid {
+		info.Fallback = fallback.String
+	}
+	if qualityContract.Valid {
+		info.QualityContractID = qualityContract.String
+	}
+	return &info, nil
+}
+
+func (s *AreaStore) ListFlowRoutings(ctx context.Context, areaID string) ([]service.FlowRoutingInfo, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT routing_id, area_id, task_type, flow_ids, strategy, fallback, quality_contract_id, created_at
+		 FROM area_flow_routing WHERE area_id = $1 ORDER BY created_at`, areaID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var result []service.FlowRoutingInfo
+	for rows.Next() {
+		var info service.FlowRoutingInfo
+		var fallback, qualityContract pgtype.Text
+		if err := rows.Scan(&info.RoutingID, &info.AreaID, &info.TaskType, &info.FlowIDs, &info.Strategy, &fallback, &qualityContract, &info.CreatedAt); err != nil {
+			return nil, err
+		}
+		if fallback.Valid {
+			info.Fallback = fallback.String
+		}
+		if qualityContract.Valid {
+			info.QualityContractID = qualityContract.String
+		}
+		result = append(result, info)
+	}
+	return result, nil
+}
+
+func (s *AreaStore) DeleteFlowRouting(ctx context.Context, areaID, taskType string) error {
+	_, err := s.pool.Exec(ctx,
+		`DELETE FROM area_flow_routing WHERE area_id = $1 AND task_type = $2`,
+		areaID, taskType)
+	return err
 }
 
 // NewQueriesFromTx creates a Queries handle from a transaction.

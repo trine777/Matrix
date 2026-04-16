@@ -21,6 +21,9 @@ func RegisterAreaRoutes(mux *http.ServeMux, svc *service.AreaService) {
 	mux.HandleFunc("POST /api/area/define-flow", h.defineFlow)
 	mux.HandleFunc("GET /api/area/list-flows", h.listFlows)
 	mux.HandleFunc("POST /api/area/trigger-flow", h.triggerFlow)
+	mux.HandleFunc("POST /api/area/define-flow-routing", h.defineFlowRouting)
+	mux.HandleFunc("GET /api/area/{area_id}/flow-routing", h.listFlowRoutings)
+	mux.HandleFunc("DELETE /api/area/{area_id}/flow-routing/{task_type}", h.deleteFlowRouting)
 }
 
 // RegisterAreaAdminRoutes registers the Area admin endpoints.
@@ -291,4 +294,70 @@ func writeAreaError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusUnprocessableEntity, err.Error())
 	}
+}
+
+// --- D19: Flow Routing ---
+
+func (h *areaHandler) defineFlowRouting(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusBadRequest, "missing X-Caller-ID")
+		return
+	}
+	var req struct {
+		AreaID   string   `json:"area_id"`
+		TaskType string   `json:"task_type"`
+		FlowIDs  []string `json:"flow_ids"`
+		Strategy string   `json:"strategy"`
+		Fallback string   `json:"fallback,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	routing, err := h.svc.DefineFlowRouting(r.Context(), caller, service.DefineFlowRoutingParams{
+		AreaID:   req.AreaID,
+		TaskType: req.TaskType,
+		FlowIDs:  req.FlowIDs,
+		Strategy: req.Strategy,
+		Fallback: req.Fallback,
+	})
+	if err != nil {
+		writeAreaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, routing)
+}
+
+func (h *areaHandler) listFlowRoutings(w http.ResponseWriter, r *http.Request) {
+	areaID := r.PathValue("area_id")
+	if areaID == "" {
+		writeError(w, http.StatusBadRequest, "missing area_id")
+		return
+	}
+	routings, err := h.svc.ListFlowRoutings(r.Context(), areaID)
+	if err != nil {
+		writeAreaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"area_id": areaID, "routings": routings})
+}
+
+func (h *areaHandler) deleteFlowRouting(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusBadRequest, "missing X-Caller-ID")
+		return
+	}
+	areaID := r.PathValue("area_id")
+	taskType := r.PathValue("task_type")
+	if areaID == "" || taskType == "" {
+		writeError(w, http.StatusBadRequest, "missing area_id or task_type")
+		return
+	}
+	if err := h.svc.DeleteFlowRouting(r.Context(), caller, areaID, taskType); err != nil {
+		writeAreaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "task_type": taskType})
 }

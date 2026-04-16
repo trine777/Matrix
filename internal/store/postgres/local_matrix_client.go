@@ -53,9 +53,24 @@ func (c *LocalMatrixClient) GetArtifact(ctx context.Context, artifactID string) 
 	}
 	return &service.AreaArtifactInfo{
 		ArtifactID: row.ArtifactID,
+		InstanceID: row.InstanceID,
 		OutputType: row.OutputType,
 		Content:    row.Content,
 	}, nil
+}
+
+func (c *LocalMatrixClient) GetTaskTypeByInstance(ctx context.Context, instanceID string) (string, error) {
+	var taskType string
+	err := c.pool.QueryRow(ctx,
+		`SELECT t.task_type FROM room_instances ri JOIN tasks t ON t.task_id = ri.task_id WHERE ri.instance_id = $1`,
+		instanceID).Scan(&taskType)
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return "", service.ErrAreaNotFound
+		}
+		return "", err
+	}
+	return taskType, nil
 }
 
 func (c *LocalMatrixClient) ResolveArtifactRoomKey(ctx context.Context, artifactID string) (string, error) {
