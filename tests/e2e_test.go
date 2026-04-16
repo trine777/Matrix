@@ -431,6 +431,58 @@ func (s *e2eStore) ListCompletedInstances(_ context.Context, taskID string) ([]s
 	return []service.InstanceInfo{}, nil
 }
 
+func (s *e2eStore) GetRunningInstanceByTask(_ context.Context, taskID string) (*service.RunningInstanceInfo, error) {
+	for _, inst := range s.instances {
+		if inst.TaskID == taskID && inst.Status == "running" {
+			for _, seat := range s.seats {
+				if seat.InstanceID == inst.InstanceID && (seat.Status == "occupied" || seat.Status == "heartbeat_lost") {
+					return &service.RunningInstanceInfo{
+						InstanceID:       inst.InstanceID,
+						AgentID:          seat.AgentID,
+						CurrentNode:      inst.CurrentNode,
+						RoomDefinitionID: inst.RoomDefinitionID,
+						SeatID:           seat.SeatID,
+						LeaseGeneration:  seat.LeaseGeneration,
+						SeatStatus:       seat.Status,
+					}, nil
+				}
+			}
+			return nil, service.ErrNotFound
+		}
+	}
+	return nil, service.ErrNotFound
+}
+
+func (s *e2eStore) RenewSeatOnRecovery(_ context.Context, seatID string, leaseGen int) error {
+	for _, seat := range s.seats {
+		if seat.SeatID == seatID && seat.LeaseGeneration == leaseGen {
+			seat.Status = "occupied"
+			return nil
+		}
+	}
+	return nil
+}
+
+func (s *e2eStore) BlockInstance(_ context.Context, p service.BlockInstanceParams) error {
+	inst := s.instances[p.InstanceID]
+	if inst == nil {
+		return service.ErrNotFound
+	}
+	inst.Status = "blocked"
+	inst.Resumable = true
+	if seat, ok := s.seats[p.SeatID]; ok {
+		seat.Status = "released"
+	}
+	if t, ok := s.tasks[p.TaskID]; ok && t.Status == "in_progress" {
+		t.Status = "accepted"
+	}
+	return nil
+}
+
+func (s *e2eStore) TouchHeartbeat(_ context.Context, seatID string) error {
+	return nil
+}
+
 // ─── Fixtures ─────────────────────────────────────────────────────────────────
 
 func setupE2ERoom(s *e2eStore) {
@@ -742,23 +794,16 @@ func TestE2E_DisconnectRecoveryChain(t *testing.T) {
 	}
 }
 
-// ─── Reaper integration: blocked timeout → R19 + T6 ──────────────────────────
+// ─── Reaper integration: discussion lease cleanup ───────────────────────────
+// D21: reaper only manages discussion room leases, not execution rooms.
 
-func TestE2E_ReaperBlockedTimeout(t *testing.T) {
+func TestE2E_ReaperDiscussionLease(t *testing.T) {
 	store := newMockReaperStoreE2E()
-	store.timedOut = []worker.BlockedInstance{
-		{InstanceID: "inst-x", TaskID: "task-x", BlockedAt: time.Now().Add(-1 * time.Hour)},
-	}
-
 	reaper := worker.NewReaper(store, time.Minute)
 	reaper.RunOnce(context.Background())
 
-	if len(store.failCalls) != 1 {
-		t.Fatalf("expected 1 fail call, got %d", len(store.failCalls))
-	}
-	if store.failCalls[0] != "inst-x:task-x" {
-		t.Fatalf("unexpected fail: %s", store.failCalls[0])
-	}
+	// With no expired leases, reaper completes without error (smoke test).
+	// The sweep only touches discussion leases per D21 protocol.
 }
 
 // ─── Idempotency: repeat = cached, conflict = 422 ────────────────────────────
@@ -852,6 +897,110 @@ func TestE2E_Idempotency_Conflict(t *testing.T) {
 	}
 }
 
+// ─── Chain: Block → Resume ──────────────────────────────────────────────────
+// enter-room → submit → block-instance → (verify states) → resume → submit → finish → complete
+
+func TestE2E_BlockResumeChain(t *testing.T) {
+	ctx := context.Background()
+	store := newE2EStore()
+	setupE2ERoom(store)
+	pluginSvc := service.NewPluginService(store)
+
+	// 1. request-plugin (verify agent)
+	_, err := pluginSvc.RequestPlugin(ctx, service.RequestPluginReq{
+		RoomDefinitionID: "room-1", AgentID: "agent-1", Credentials: "test",
+	})
+	assertNoErr(t, "request-plugin", err)
+
+	// 2. enter-room
+	er, err := pluginSvc.EnterRoom(ctx, service.EnterRoomReq{
+		RoomDefinitionID: "room-1", TaskID: "task-1", AgentID: "agent-1",
+		EnterRoomRequestID: "er-block-1",
+	})
+	assertNoErr(t, "enter-room", err)
+	instID := er.InstanceID
+
+	// 3. submit first artifact
+	_, err = pluginSvc.SubmitArtifact(ctx, service.SubmitArtifactReq{
+		InstanceID: instID, NodeID: "node-prod", ArtifactType: "content",
+		Content: json.RawMessage(`{"title":"partial"}`), SubmitRequestID: "sa-block-1",
+	})
+	assertNoErr(t, "submit-before-block", err)
+
+	// 4. block-instance (needs_input)
+	seatID := er.SeatID
+	seat := store.seats[seatID]
+	if seat == nil {
+		t.Fatal("seat should exist")
+	}
+	err = pluginSvc.BlockInstance(ctx, service.BlockInstanceReq{
+		InstanceID: instID, SeatID: seatID,
+		LeaseGeneration: seat.LeaseGeneration, BlockReason: "needs_input",
+	})
+	assertNoErr(t, "block-instance", err)
+
+	// Verify: instance blocked, task back to accepted, seat released
+	if store.instances[instID].Status != "blocked" {
+		t.Fatalf("instance should be blocked, got %s", store.instances[instID].Status)
+	}
+	if store.tasks["task-1"].Status != "accepted" {
+		t.Fatalf("task should be accepted after block, got %s", store.tasks["task-1"].Status)
+	}
+	if store.seats[seatID].Status != "released" {
+		t.Fatalf("seat should be released after block, got %s", store.seats[seatID].Status)
+	}
+
+	// 5. block on non-running instance → conflict
+	err = pluginSvc.BlockInstance(ctx, service.BlockInstanceReq{
+		InstanceID: instID, SeatID: seatID,
+		LeaseGeneration: seat.LeaseGeneration, BlockReason: "needs_input",
+	})
+	if !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("block on non-running should return ErrConflict, got %v", err)
+	}
+
+	// 6. resume-instance
+	rr, err := pluginSvc.ResumeInstance(ctx, service.ResumeInstanceReq{
+		InstanceID: instID, AgentID: "agent-1", ResumeRequestID: "res-1",
+	})
+	assertNoErr(t, "resume-instance", err)
+	if rr.Contract == nil {
+		t.Fatal("resume should return contract")
+	}
+	if store.instances[instID].Status != "running" {
+		t.Fatalf("instance should be running after resume, got %s", store.instances[instID].Status)
+	}
+
+	// 6. submit + finish remaining nodes to complete
+	_, err = pluginSvc.SubmitArtifact(ctx, service.SubmitArtifactReq{
+		InstanceID: instID, NodeID: "node-prod", ArtifactType: "content",
+		Content: json.RawMessage(`{"title":"complete"}`), SubmitRequestID: "sa-block-2",
+	})
+	assertNoErr(t, "submit-after-resume", err)
+
+	fn1, err := pluginSvc.FinishNode(ctx, service.FinishNodeReq{
+		InstanceID: instID, FinishRequestID: "fn-block-1",
+	})
+	assertNoErr(t, "finish-node-1-after-resume", err)
+	if fn1.Result != "next_node" {
+		t.Fatalf("expected next_node, got %s", fn1.Result)
+	}
+
+	_, err = pluginSvc.SubmitArtifact(ctx, service.SubmitArtifactReq{
+		InstanceID: instID, NodeID: "node-val", ArtifactType: "content",
+		Content: json.RawMessage(`{"result":"pass"}`), SubmitRequestID: "sa-block-3",
+	})
+	assertNoErr(t, "submit-final-after-resume", err)
+
+	fn2, err := pluginSvc.FinishNode(ctx, service.FinishNodeReq{
+		InstanceID: instID, FinishRequestID: "fn-block-2",
+	})
+	assertNoErr(t, "finish-node-2-after-resume", err)
+	if fn2.Result != "pending_review" {
+		t.Fatalf("expected pending_review, got %s", fn2.Result)
+	}
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 func assertNoErr(t *testing.T, step string, err error) {
@@ -888,6 +1037,12 @@ func (m *mockReaperStoreE2E) FailBlockedInstance(_ context.Context, instID, task
 }
 func (m *mockReaperStoreE2E) ListLongRunningSeats(_ context.Context, _ time.Duration) ([]worker.StaleSeat, error) {
 	return nil, nil
+}
+func (m *mockReaperStoreE2E) ListOrphanInProgressTasks(_ context.Context, _ time.Duration) ([]worker.OrphanTask, error) {
+	return nil, nil
+}
+func (m *mockReaperStoreE2E) ResetOrphanTask(_ context.Context, _ string) error {
+	return nil
 }
 func (m *mockReaperStoreE2E) ListExpiredDiscussionLeases(_ context.Context) ([]worker.ExpiredLease, error) {
 	return nil, nil
