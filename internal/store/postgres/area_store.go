@@ -175,6 +175,53 @@ func (s *AreaStore) SetRoomInbound(ctx context.Context, areaID, roomDefID string
 	})
 }
 
+func (s *AreaStore) GetAreaRoomByAreaAndDef(ctx context.Context, areaID, roomDefID string) (*service.AreaRoomInfo, error) {
+	q := s.repo.Queries()
+	row, err := q.GetAreaRoomByAreaAndDef(ctx, GetAreaRoomByAreaAndDefParams{
+		AreaID:           areaID,
+		RoomDefinitionID: roomDefID,
+	})
+	if err != nil {
+		if err == pgx.ErrNoRows {
+			return nil, service.ErrAreaNotFound
+		}
+		return nil, err
+	}
+	info := areaRoomToInfo(row)
+	return &info, nil
+}
+
+func (s *AreaStore) RoomDefinitionExists(ctx context.Context, roomDefID string) (bool, error) {
+	q := s.repo.Queries()
+	if _, err := q.GetRoomDefinition(ctx, roomDefID); err != nil {
+		if err == pgx.ErrNoRows {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *AreaStore) GrantPluginAuth(ctx context.Context, p service.GrantPluginAuthParams) (*service.GrantPluginAuthResult, error) {
+	q := s.repo.Queries()
+	row, err := q.GrantAuthEntry(ctx, GrantAuthEntryParams{
+		AgentID:          p.AgentID,
+		RoomDefinitionID: p.RoomDefinitionID,
+		CredentialHash:   p.CredentialHash,
+	})
+	if err != nil {
+		return nil, err
+	}
+	r := &service.GrantPluginAuthResult{NewStatus: string(row.Status)}
+	if row.OldStatus.Valid {
+		r.OldStatus = string(row.OldStatus.AuthStatus)
+	}
+	if row.OldHash.Valid {
+		r.OldHash = row.OldHash.String
+	}
+	return r, nil
+}
+
 func (s *AreaStore) FindAreasByRoomDef(ctx context.Context, roomDefID string) ([]service.AreaRoomInfo, error) {
 	q := s.repo.Queries()
 	rows, err := q.GetAreaRoomByDefID(ctx, roomDefID)

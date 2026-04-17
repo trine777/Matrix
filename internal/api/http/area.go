@@ -31,8 +31,31 @@ func RegisterAreaAdminRoutes(mux *http.ServeMux, svc *service.AreaService) {
 	h := &areaHandler{svc: svc}
 	mux.HandleFunc("POST /api/admin/create-area", h.createArea)
 	mux.HandleFunc("POST /api/admin/set-room-inbound", h.setRoomInbound)
+	mux.HandleFunc("POST /api/admin/grant-plugin-auth", h.grantPluginAuth)
 	mux.HandleFunc("POST /api/area/{area_id}/mount-mcp", h.mountMCP)
 	mux.HandleFunc("POST /api/area/{area_id}/unmount-mcp", h.unmountMCP)
+}
+
+// grantPluginAuth adds (or rotates) an agent's auth_registry row for a room
+// already registered in the caller's area. Unblocks plugin flow for new agents
+// without requiring room re-registration.
+func (h *areaHandler) grantPluginAuth(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusBadRequest, "missing X-Caller-ID")
+		return
+	}
+	var req service.GrantPluginAuthReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.GrantPluginAuth(r.Context(), caller, req)
+	if err != nil {
+		writeAreaError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *areaHandler) mountMCP(w http.ResponseWriter, r *http.Request) {
