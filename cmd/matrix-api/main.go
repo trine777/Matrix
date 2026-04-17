@@ -45,6 +45,7 @@ func main() {
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
+	var webhookSvc *service.WebhookService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -124,7 +125,18 @@ func main() {
 
 		cockpitStore := pgstore.NewCockpitStore(pool)
 		cockpitSvc = service.NewCockpitService(cockpitStore)
-		cockpitSvc.SetTokenService(tokenSvc)
+		// COCKPIT_PUBLIC=true bypasses area-admin check (test env).
+		if os.Getenv("COCKPIT_PUBLIC") != "true" {
+			cockpitSvc.SetTokenService(tokenSvc)
+		}
+
+		// P1.2: inbound CI/deploy webhook receivers (GitHub → Matrix).
+		webhookStore := pgstore.NewWebhookStore(pool, repo)
+		webhookSvc = service.NewWebhookService(
+			webhookStore,
+			os.Getenv("GITHUB_WEBHOOK_SECRET"),
+			nil,
+		)
 
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
@@ -153,6 +165,14 @@ func main() {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
+	// Cockpit static UI — served from ./build/ (COPYied in Dockerfile to /app/build/)
+	// Hits /cockpit → serves build/cockpit-sphere-mockup.html
+	// The page itself calls GET /api/cockpit on same origin for live data.
+	mux.HandleFunc("GET /cockpit", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "./build/cockpit-sphere-mockup.html")
+	})
+	mux.Handle("GET /build/", http.StripPrefix("/build/", http.FileServer(http.Dir("./build"))))
+
 	handler.RegisterPixelRoutes(mux)
 	handler.RegisterAdminRoutes(mux, adminSvc)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
@@ -169,6 +189,9 @@ func main() {
 	if boxSvc != nil {
 		handler.RegisterBoxRoutes(mux, boxSvc)
 		handler.RegisterBoxAdminRoutes(mux, boxSvc)
+	}
+	if webhookSvc != nil {
+		handler.RegisterWebhookRoutes(mux, webhookSvc)
 	}
 
 	// v0.1a: Agent Mesh routes (with middleware)
@@ -189,7 +212,12 @@ func main() {
 		mux.Handle("DELETE /api/tokens/{token_id}", jwtMW(http.HandlerFunc(handler.TokenRevokeHandler(tokenSvc))))
 		mux.Handle("GET /api/audit/events", jwtMW(http.HandlerFunc(handler.AuditQueryHandler(auditSvc, tokenSvc))))
 		if cockpitSvc != nil {
-			mux.Handle("GET /api/cockpit", jwtMW(http.HandlerFunc(handler.CockpitHandler(cockpitSvc))))
+			if os.Getenv("COCKPIT_PUBLIC") == "true" {
+				// Test env: no JWT required, matches SetTokenService skip above
+				mux.Handle("GET /api/cockpit", http.HandlerFunc(handler.CockpitHandler(cockpitSvc)))
+			} else {
+				mux.Handle("GET /api/cockpit", jwtMW(http.HandlerFunc(handler.CockpitHandler(cockpitSvc))))
+			}
 		}
 
 		// AgentToken-protected (rate limit → agent auth → handler)

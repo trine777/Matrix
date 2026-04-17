@@ -8,6 +8,7 @@ package pgstore
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -187,6 +188,60 @@ func (q *Queries) ListArtifactsByInstanceNode(ctx context.Context, arg ListArtif
 			&i.CreatedAt,
 			&i.OutputType,
 			&i.AuditMeta,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listArtifactsByTaskID = `-- name: ListArtifactsByTaskID :many
+SELECT a.artifact_id, a.instance_id, a.node_id, a.artifact_type,
+       a.artifact_revision, a.content_hash, a.created_by_agent_id,
+       a.audit_meta, a.created_at
+FROM artifacts a
+JOIN room_instances i ON a.instance_id = i.instance_id
+WHERE i.task_id = $1
+ORDER BY a.created_at ASC, a.artifact_revision ASC
+`
+
+type ListArtifactsByTaskIDRow struct {
+	ArtifactID       string          `json:"artifact_id"`
+	InstanceID       string          `json:"instance_id"`
+	NodeID           string          `json:"node_id"`
+	ArtifactType     string          `json:"artifact_type"`
+	ArtifactRevision int32           `json:"artifact_revision"`
+	ContentHash      string          `json:"content_hash"`
+	CreatedByAgentID pgtype.Text     `json:"created_by_agent_id"`
+	AuditMeta        json.RawMessage `json:"audit_meta"`
+	CreatedAt        time.Time       `json:"created_at"`
+}
+
+// D29 P4 read side: return every artifact emitted for a task (across its instances),
+// so /api/admin/tasks/{id} can expose the full audit trail in one response.
+func (q *Queries) ListArtifactsByTaskID(ctx context.Context, taskID string) ([]ListArtifactsByTaskIDRow, error) {
+	rows, err := q.db.Query(ctx, listArtifactsByTaskID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListArtifactsByTaskIDRow{}
+	for rows.Next() {
+		var i ListArtifactsByTaskIDRow
+		if err := rows.Scan(
+			&i.ArtifactID,
+			&i.InstanceID,
+			&i.NodeID,
+			&i.ArtifactType,
+			&i.ArtifactRevision,
+			&i.ContentHash,
+			&i.CreatedByAgentID,
+			&i.AuditMeta,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

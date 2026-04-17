@@ -1,0 +1,2040 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>MATRIX // VOID</title>
+<style>
+/* Void Genome design tokens */
+@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Geist+Mono:wght@300;400;500;600;700&family=Geist:wght@300;400;500;600;700&display=swap');
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  /* Gemma editorial palette v2 — warm paper + crimson event + ochre luxury */
+  --bg:        #F9F8F5;  /* Paper White — warm archival */
+  --bg-cool:   #EBEAE6;  /* Stone Wash — Tadao Ando concrete, for zoning */
+  --bg-ice:    #F1EFE8;
+
+  --ink:       #1C1C1E;  /* Deep Ink — printing ink, not screen black */
+  --ink2:      #545454;  /* Graphite — sophisticated hierarchy */
+  --dim:       #8A8A84;
+  --line:      #C7C7C2;  /* Steel Line — warm grey, anchors layout */
+  --line-mid:  #9A9A94;
+  --line-strong: #12141D;
+
+  /* Editorial crimson — mature Void Genome */
+  --accent:        #B2003B;  /* Crimson Event — editorial blood red */
+  --accent-bright: #FF006E;  /* Electric Rose — micro highlight only */
+  --accent-soft:   #F5D9E1;
+
+  /* Quiet counter-balance */
+  --accent-2:        #3D7A75;  /* Oxidized Teal — grounded, not SaaS */
+  --accent-2-bright: #6FA19C;
+
+  /* Luxury annotation */
+  --gold:       #B89B5E;  /* Ochre Gold — Japanese gold leaf */
+  --gold-soft:  #DCC89B;
+
+  /* Anchor */
+  --navy:      #12141D;  /* Night Navy — infinite weight */
+
+  --warn: #B89B5E;  /* use Ochre instead of bright yellow */
+  --red:  #8B0020;  /* deeper blood red */
+
+  --mono: 'Geist Mono', 'JetBrains Mono', 'SF Mono', Monaco, monospace;
+  --sans: 'Geist', 'Space Grotesk', -apple-system, system-ui, sans-serif;
+  --display: 'Space Grotesk', 'Geist', sans-serif;
+
+  --glow-soft: 0 0 14px rgba(178, 0, 59, 0.35);
+  --glow-red:  0 0 12px rgba(139, 0, 32, 0.45);
+  --glow-gold: 0 0 10px rgba(184, 155, 94, 0.4);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-shatter: cubic-bezier(0.16, 1.2, 0.3, 1);
+}
+html, body {
+  background: var(--bg); color: var(--ink);
+  height: 100vh; overflow: hidden;
+  font-family: var(--sans); font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Paper White canvas — warm archival, not clinical */
+body { background: var(--bg); }
+body::before, body::after { display: none; }
+
+@keyframes ambient-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.7; }
+}
+@keyframes grid-drift {
+  from { background-position: 0 0, 0 0; }
+  to   { background-position: 32px 32px, 32px 32px; }
+}
+@keyframes float-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes shimmer {
+  from { background-position: -200% 0; }
+  to   { background-position: 200% 0; }
+}
+@keyframes pulse-ring {
+  0%   { box-shadow: 0 0 0 0 rgba(224,69,69,0.5); }
+  70%  { box-shadow: 0 0 0 10px rgba(224,69,69,0); }
+  100% { box-shadow: 0 0 0 0 rgba(224,69,69,0); }
+}
+@keyframes scan-horizontal {
+  0%   { transform: translateX(-100%); opacity: 0; }
+  20%  { opacity: 1; }
+  80%  { opacity: 1; }
+  100% { transform: translateX(100%); opacity: 0; }
+}
+@keyframes blink-soft {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.3; }
+}
+@keyframes ripple {
+  from { transform: scale(0); opacity: 0.6; }
+  to   { transform: scale(2.5); opacity: 0; }
+}
+@keyframes digit-roll {
+  from { transform: translateY(0); }
+  to   { transform: translateY(-100%); }
+}
+@keyframes packet-flow {
+  0%   { opacity: 0; transform: translateX(0) scaleX(1); }
+  10%  { opacity: 1; }
+  90%  { opacity: 1; transform: translateX(calc(480px + 40px)) scaleX(1); }
+  100% { opacity: 0; transform: translateX(calc(480px + 60px)) scaleX(0.2); }
+}
+@keyframes data-thread {
+  0%   { stroke-dashoffset: 100; opacity: 0.3; }
+  50%  { opacity: 1; }
+  100% { stroke-dashoffset: 0; opacity: 0.3; }
+}
+@keyframes orbit-drift {
+  from { transform: translate(-50%, -50%) rotate(0deg) translateX(120px) rotate(0deg); }
+  to   { transform: translate(-50%, -50%) rotate(360deg) translateX(120px) rotate(-360deg); }
+}
+
+/* ========== Guilty Crown signature animations (Gemma-identified) ========== */
+
+/* Shatter-in: fragments fly in from offscreen, snap into place */
+@keyframes shatter-in {
+  0%   { opacity: 0; transform: translate(-20px, -10px) skew(-6deg, 2deg) scale(0.9); filter: blur(2px); }
+  60%  { opacity: 1; filter: blur(0); }
+  75%  { transform: translate(2px, 1px) skew(1deg, 0) scale(1.02); }
+  100% { opacity: 1; transform: translate(0, 0) skew(0, 0) scale(1); filter: blur(0); }
+}
+
+/* Chromatic aberration pulse on state change */
+@keyframes chroma-pulse {
+  0%   { text-shadow: 0 0 0 transparent; }
+  30%  { text-shadow: -1.5px 0 0 rgba(255,0,76,0.85), 1.5px 0 0 rgba(0,194,178,0.85); }
+  60%  { text-shadow: 1px 0 0 rgba(255,0,76,0.6), -1px 0 0 rgba(0,194,178,0.6); }
+  100% { text-shadow: 0 0 0 transparent; }
+}
+
+/* Void bloom — signature Guilty Crown expansion */
+@keyframes void-bloom {
+  0%   { opacity: 0; transform: translate(-50%, -50%) scale(0) rotate(0deg); }
+  30%  { opacity: 0.9; }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(3) rotate(180deg); }
+}
+
+/* Recursive expansion — panels unfold in layers */
+@keyframes recursive-expand {
+  from { opacity: 0; transform: scale(0.96); clip-path: inset(50% 0 50% 0); }
+  to   { opacity: 1; transform: scale(1);   clip-path: inset(0 0 0 0); }
+}
+
+/* Void event: panel momentarily inverts to black/white — breaks the glass */
+@keyframes void-invert {
+  0%   { filter: none; }
+  15%  { filter: invert(1) contrast(1.2); }
+  30%  { filter: none; }
+  45%  { filter: invert(1) hue-rotate(320deg); }
+  60%  { filter: none; }
+  100% { filter: none; }
+}
+.panel.void-pulse { animation: void-invert 0.42s steps(5) 1; }
+
+/* ========== Modal / Dialog — Void Genome style ========== */
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 1000;
+  background: rgba(10, 12, 16, 0.4);
+  backdrop-filter: blur(6px);
+  display: flex; align-items: center; justify-content: center;
+  animation: backdrop-in 0.35s var(--ease) forwards;
+  /* hex grid on backdrop */
+  background-image:
+    radial-gradient(circle at 50% 50%, rgba(255,0,76,0.08) 0%, transparent 60%),
+    linear-gradient(rgba(255,0,76,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,0,76,0.03) 1px, transparent 1px);
+  background-size: auto, 32px 32px, 32px 32px;
+}
+@keyframes backdrop-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.modal-backdrop.closing { animation: backdrop-out 0.25s var(--ease) forwards; }
+@keyframes backdrop-out {
+  to { opacity: 0; }
+}
+
+.modal {
+  position: relative;
+  width: 640px; max-width: 90vw;
+  background: var(--bg);
+  /* angular cuts top-right + bottom-left */
+  clip-path: polygon(
+    0 0,
+    calc(100% - 24px) 0,
+    100% 24px,
+    100% 100%,
+    24px 100%,
+    0 calc(100% - 24px)
+  );
+  padding: 32px 36px;
+  animation: modal-shatter 0.6s var(--ease-shatter) forwards;
+  position: relative;
+}
+@keyframes modal-shatter {
+  0%   { opacity: 0; transform: translateY(-20px) scale(0.92) skew(-3deg, 1deg); filter: blur(4px); }
+  50%  { opacity: 1; filter: blur(0); }
+  70%  { transform: translateY(4px) scale(1.015); }
+  100% { opacity: 1; transform: translateY(0) scale(1) skew(0, 0); filter: blur(0); }
+}
+.modal-backdrop.closing .modal {
+  animation: modal-out 0.3s var(--ease) forwards;
+}
+@keyframes modal-out {
+  to { opacity: 0; transform: scale(0.95) translateY(8px); filter: blur(3px); }
+}
+
+/* Magenta inner frame outline (offset 2px inside) */
+.modal::before {
+  content: ''; position: absolute;
+  inset: 2px;
+  border: 1px solid var(--accent);
+  clip-path: polygon(
+    0 0,
+    calc(100% - 22px) 0,
+    100% 22px,
+    100% 100%,
+    22px 100%,
+    0 calc(100% - 22px)
+  );
+  pointer-events: none;
+  opacity: 0.4;
+}
+
+/* Corner accent slashes */
+.modal::after {
+  content: ''; position: absolute;
+  top: 0; right: 0; width: 40px; height: 40px;
+  background:
+    linear-gradient(225deg, transparent 0%, transparent 48%, var(--accent) 48%, var(--accent) 52%, transparent 52%);
+  pointer-events: none;
+}
+
+.modal-header {
+  display: flex; justify-content: space-between; align-items: flex-start;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+  position: relative;
+}
+.modal-header::after {
+  content: ''; position: absolute;
+  bottom: -1px; left: 0; width: 60px; height: 1px;
+  background: var(--accent);
+  box-shadow: var(--glow-soft);
+}
+.modal-eyebrow {
+  font-family: var(--mono); font-size: 9px;
+  letter-spacing: 4px; color: var(--accent);
+  font-weight: 700;
+  display: flex; align-items: center; gap: 8px;
+  margin-bottom: 10px;
+}
+.modal-eyebrow::before {
+  content: ''; display: inline-block;
+  width: 10px; height: 10px;
+  background: var(--accent);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.modal-title {
+  font-family: var(--display); font-size: 28px;
+  font-weight: 500; letter-spacing: -0.5px;
+  color: var(--ink);
+  animation: chroma-pulse 0.3s steps(4);
+}
+.modal-close {
+  font-family: var(--mono); font-size: 11px;
+  letter-spacing: 2px;
+  width: 32px; height: 32px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink2);
+  cursor: pointer;
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+  transition: all 0.15s;
+}
+.modal-close:hover {
+  background: var(--accent); color: var(--bg); border-color: var(--accent);
+  box-shadow: var(--glow-soft);
+}
+
+.modal-coord {
+  font-family: var(--mono); font-size: 11px;
+  color: var(--accent); letter-spacing: 1px;
+  padding: 4px 10px;
+  background: rgba(255,0,76,0.08);
+  border: 1px solid rgba(255,0,76,0.3);
+  display: inline-block;
+  margin-bottom: 16px;
+}
+
+.modal-body {
+  font-size: 14px; color: var(--ink);
+  line-height: 1.65;
+  margin-bottom: 24px;
+}
+
+.modal-section {
+  margin-bottom: 18px;
+  animation: shatter-in 0.5s var(--ease-shatter) both;
+}
+.modal-section:nth-child(1) { animation-delay: 0.1s; }
+.modal-section:nth-child(2) { animation-delay: 0.18s; }
+.modal-section:nth-child(3) { animation-delay: 0.26s; }
+.modal-section-title {
+  font-family: var(--mono); font-size: 10px;
+  letter-spacing: 2.5px; color: var(--ink2);
+  font-weight: 700;
+  margin-bottom: 8px;
+  padding-left: 10px;
+  border-left: 2px solid var(--accent);
+}
+.modal-section-body {
+  font-family: var(--mono); font-size: 12px;
+  color: var(--ink2); line-height: 1.7;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+.modal-section-body .highlight { color: var(--accent); font-weight: 600; }
+.modal-section-body .num { color: var(--ink); font-weight: 700; font-size: 14px; }
+
+.modal-xyz {
+  display: grid; grid-template-columns: 1fr 1fr 1fr;
+  gap: 12px; margin-bottom: 24px;
+}
+.modal-xyz .axis {
+  padding: 12px 14px;
+  background: var(--bg-cool);
+  border: 1px solid var(--line);
+  clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+}
+.modal-xyz .axis .k {
+  font-family: var(--mono); font-size: 9px;
+  color: var(--accent); letter-spacing: 2px;
+  font-weight: 700;
+}
+.modal-xyz .axis .v {
+  font-family: var(--display); font-size: 15px;
+  color: var(--ink); margin-top: 4px;
+  font-weight: 500;
+}
+
+.modal-actions {
+  display: flex; gap: 1px;
+  background: var(--line);
+  margin-top: 8px;
+}
+.modal-btn {
+  flex: 1;
+  padding: 14px 20px;
+  font-family: var(--mono); font-size: 11px;
+  font-weight: 700; letter-spacing: 2.5px;
+  background: var(--bg); color: var(--ink);
+  border: none; cursor: pointer;
+  transition: all 0.2s var(--ease);
+  position: relative; overflow: hidden;
+}
+.modal-btn:hover { background: var(--ink); color: var(--bg); }
+.modal-btn.primary {
+  background: var(--accent); color: var(--bg);
+}
+.modal-btn.primary:hover {
+  background: var(--accent-bright);
+  box-shadow: var(--glow-soft);
+}
+.modal-btn.danger { color: var(--red); }
+.modal-btn.danger:hover { background: var(--red); color: var(--bg); }
+
+/* Crystalline shards around modal */
+.modal-shard {
+  position: absolute;
+  width: 2px; background: var(--accent);
+  opacity: 0.6;
+  pointer-events: none;
+  animation: shard-drift 4s ease-in-out infinite;
+}
+@keyframes shard-drift {
+  0%, 100% { transform: translateY(0) rotate(0); opacity: 0.3; }
+  50%      { transform: translateY(-6px) rotate(2deg); opacity: 0.7; }
+}
+
+.app {
+  position: relative; z-index: 1;
+  display: grid; grid-template-rows: 52px 1fr 32px;
+  height: 100vh;
+}
+
+/* ========== Gemma-suggested additions ========== */
+
+/* Feng-Yin ghost layer: decorations invisible by default, appear only on activation */
+.coord-grid {
+  position: fixed; inset: 0;
+  pointer-events: none; z-index: 1;
+  background-image:
+    linear-gradient(rgba(255,0,76,0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,0,76,0.05) 1px, transparent 1px);
+  background-size: 100px 100px;
+  opacity: 0;
+  transition: opacity 0.6s var(--ease);
+  clip-path: inset(0 0 0 calc(100% - 480px));
+}
+.coord-grid.active { opacity: 0.4; }
+.coord-grid .axis-mark { display: none; }
+
+.data-sliver { display: none; }
+
+/* Ghost ornaments — only visible during chroma pulse (transient) */
+.void-corner {
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+body.pulsing .void-corner {
+  opacity: 0.35;
+}
+
+/* Feng-Yin: accent-block retired (too decorative). Keep class to avoid layout shift */
+.accent-block { display: none; }
+
+/* Nested circular gauge cluster */
+/* Feng-Yin: gauge cluster hidden by default, only appears on chroma pulse */
+.gauge-cluster {
+  position: absolute;
+  width: 40px; height: 40px;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+body.pulsing .gauge-cluster { opacity: 0.5; }
+.gauge-ring {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  border: 0.6px solid var(--line-strong);
+  opacity: 0.4;
+}
+.gauge-ring.r1 {
+  inset: 0;
+  border-style: dashed;
+  animation: rotate-cw 14s linear infinite;
+}
+.gauge-ring.r2 {
+  inset: 6px;
+  border: 0.3px solid var(--accent);
+  border-right-color: transparent;
+  border-bottom-color: transparent;
+  animation: rotate-ccw 6s linear infinite;
+}
+.gauge-ring.r3 {
+  inset: 14px;
+  border: 0.9px dotted var(--line-strong);
+  animation: rotate-cw 3s steps(12) infinite;
+}
+
+@keyframes rotate-cw { to { transform: rotate(360deg); } }
+@keyframes rotate-ccw { to { transform: rotate(-360deg); } }
+
+/* Gemma-generated Void corner ornaments */
+.void-corner {
+  position: fixed;
+  width: 80px; height: 80px;
+  z-index: 50; pointer-events: none;
+  opacity: 0.55;
+}
+.void-corner.tl { top: 0; left: 0; }
+.void-corner.tr { top: 0; right: 0; transform: scaleX(-1); }
+.void-corner.bl { bottom: 0; left: 0; transform: scaleY(-1); }
+.void-corner.br { bottom: 0; right: 0; transform: scale(-1, -1); }
+
+/* Topbar — hollow editorial, no glass */
+.topbar {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 32px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  position: relative;
+  z-index: 10;
+}
+.topbar::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent) 30%, var(--accent) 70%, transparent);
+  opacity: 0.3;
+}
+.brand {
+  display: flex; align-items: baseline; gap: 14px;
+}
+.brand .main {
+  font-family: var(--mono); font-size: 13px; letter-spacing: 4px;
+  font-weight: 700; color: var(--ink);
+}
+.brand .jp {
+  font-family: var(--jp); font-size: 9px; color: var(--dim);
+  letter-spacing: 2px;
+}
+.brand .div {
+  display: inline-block; width: 1px; height: 14px;
+  background: var(--line-mid); margin: 0 8px;
+  transform: skewX(-15deg);
+}
+.crumb {
+  font-family: var(--mono); font-size: 10px;
+  color: var(--dim); letter-spacing: 2px;
+}
+.crumb .sep { margin: 0 6px; color: var(--line-mid); }
+.crumb .here { color: var(--ink); font-weight: 600; }
+.status {
+  display: flex; align-items: center; gap: 18px;
+  font-family: var(--mono); font-size: 10px; letter-spacing: 2px; color: var(--dim);
+}
+.status .live {
+  color: var(--red);
+  animation: blink-soft 1.2s ease-in-out infinite;
+  text-shadow: var(--glow-red);
+}
+.status .pill {
+  padding: 3px 10px;
+  border: 1px solid var(--red); color: var(--red);
+  font-weight: 700; font-size: 9px; letter-spacing: 2px;
+  /* angular cut */
+  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
+}
+
+/* ===== Main split ===== */
+.main {
+  display: grid;
+  grid-template-columns: 1fr 480px;
+  overflow: hidden;
+  gap: 0;
+  background: transparent;
+  position: relative;
+  z-index: 1;
+}
+
+/* Panel — paper editorial */
+.panel {
+  overflow-y: auto;
+  padding: 64px 80px;
+  background: var(--bg);
+  position: relative;
+  z-index: 2;
+  border-right: 1px solid var(--line);
+}
+
+.panel-head {
+  margin-bottom: 48px;
+  padding-bottom: 24px;
+  border-bottom: 0.5px solid #E0E0E0;
+  position: relative;
+}
+.panel-head::after {
+  content: ''; position: absolute;
+  bottom: -1px; left: 0; width: 48px; height: 1px;
+  background: var(--gold);
+  box-shadow: var(--glow-gold);
+}
+.panel-head h1 {
+  animation: float-in 0.6s var(--ease) both;
+}
+.panel-head .meta-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 14px;
+  font-family: var(--mono); font-size: 9px; letter-spacing: 3px;
+  color: var(--dim);
+}
+.panel-head .meta-row .jp {
+  font-family: var(--jp); font-size: 8px; letter-spacing: 1px;
+}
+.panel-head .meta-row .coord {
+  color: var(--accent); letter-spacing: 1px;
+}
+.panel-head h1 {
+  font-family: var(--display);
+  font-size: 64px; font-weight: 300; letter-spacing: -2px;
+  color: #000000;
+  margin-bottom: 12px;
+  line-height: 1;
+}
+.panel-head .sub {
+  font-size: 12px; color: var(--ink2);
+  letter-spacing: 1.5px; text-transform: uppercase;
+  font-family: var(--mono);
+}
+
+/* Summary tiles — Feng-Yin: huge numbers, micro-labels, zero decoration */
+.summary {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 32px; margin-bottom: 64px;
+  padding: 40px 36px;
+  background: var(--bg-cool);
+  border-left: 2px solid var(--gold);
+  position: relative;
+}
+.summary::before {
+  content: 'ΣΤΑΤΕ / RATE'; position: absolute;
+  top: 12px; right: 16px;
+  font-family: var(--mono); font-size: 9px; letter-spacing: 3px;
+  color: var(--gold); font-weight: 600;
+}
+.tile {
+  background: transparent;
+  padding: 0 0 0 20px;
+  border: none;
+  border-left: 1px solid rgba(26,26,26,0.08);
+  position: relative;
+  clip-path: none;
+  animation: shatter-in 0.55s var(--ease-shatter) both;
+  transition: border-left-color 0.25s var(--ease);
+}
+.tile:hover { border-left-color: var(--accent); }
+.tile:hover .val { color: var(--accent); }
+.tile:nth-child(1) { animation-delay: 0.05s; }
+.tile:nth-child(2) { animation-delay: 0.10s; }
+.tile:nth-child(3) { animation-delay: 0.15s; }
+.tile:nth-child(4) { animation-delay: 0.20s; }
+.tile:hover .val { color: var(--accent); transition: color 0.25s var(--ease); }
+.tile.warn { animation: shatter-in 0.55s var(--ease-shatter) both; }
+.tile::before { display: none; }
+.tile .lab {
+  font-family: var(--mono); font-size: 9px; letter-spacing: 3px;
+  color: var(--gold); font-weight: 600;
+  margin-bottom: 16px;
+  text-transform: uppercase;
+}
+.tile .val {
+  font-family: var(--display); font-size: 72px; font-weight: 300;
+  letter-spacing: -3px; color: var(--ink);
+  line-height: 1;
+}
+.tile.warn .val { color: var(--accent); }
+.tile .sub {
+  font-family: var(--mono); font-size: 9px;
+  color: var(--ink2); margin-top: 12px; letter-spacing: 1.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+}
+
+.tile { border-left: 1px solid var(--line); padding-left: 24px; }
+.tile:hover { border-left-color: var(--accent); }
+.tile:hover .val { color: var(--accent); }
+.tile:first-child { border-left-color: var(--gold); }
+.tile:first-child:hover .val { color: var(--gold); }
+.tile:nth-child(2) .val { color: var(--accent-2); }
+.tile:nth-child(3) .val { color: var(--navy); }
+
+.section { margin-bottom: 32px; }
+.section-head {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line-mid);
+}
+.section-head .title-group {
+  display: flex; align-items: baseline; gap: 12px;
+}
+.section-head .num {
+  font-family: var(--mono); font-size: 10px; color: var(--accent);
+  letter-spacing: 2px;
+}
+.section-head .title {
+  font-family: var(--mono); font-size: 13px; font-weight: 400;
+  letter-spacing: 3px; color: var(--ink);
+}
+.section-head .jp {
+  font-family: var(--jp); font-size: 9px; letter-spacing: 1px;
+  color: var(--dim);
+}
+.section-head .count {
+  font-family: var(--mono); font-size: 10px;
+  color: var(--dim); letter-spacing: 1px;
+}
+.section-head .hint {
+  font-family: var(--mono); font-size: 9px; color: var(--dim);
+  letter-spacing: 1px;
+}
+.kbd {
+  padding: 2px 6px;
+  border: 1px solid var(--line-mid);
+  background: var(--bg-cool);
+  font-family: var(--mono); font-size: 9px;
+  color: var(--ink2);
+  margin: 0 1px;
+}
+
+/* Issues — Feng-Yin: spacious, hairline dividers, restrained accent */
+.issues { display: flex; flex-direction: column; gap: 0; }
+.issue {
+  background: var(--bg);
+  display: grid; grid-template-columns: 80px 1fr auto;
+  gap: 28px; align-items: center;
+  padding: 28px 0;
+  cursor: pointer;
+  position: relative;
+  border-top: 0.5px solid #E0E0E0;
+  animation: shatter-in 0.55s var(--ease-shatter) both;
+  transition: background 0.25s var(--ease);
+}
+.issue:last-child { border-bottom: 0.5px solid #E0E0E0; }
+.issue::before { display: none; }
+.issue:nth-child(1) { animation-delay: 0.25s; }
+.issue:nth-child(2) { animation-delay: 0.32s; }
+.issue:nth-child(3) { animation-delay: 0.39s; }
+.issue {
+  transition: background 0.25s var(--ease);
+}
+.issue:hover { background: rgba(26,26,26,0.015); }
+.issue::after {
+  content: ''; position: absolute;
+  top: 28px; bottom: 28px; left: -2px; width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.25s var(--ease);
+  pointer-events: none;
+}
+.issue:hover::after { opacity: 1; }
+.issue::before {
+  content: ''; position: absolute;
+  left: 0; top: 0; bottom: 0; width: 2px;
+  background: var(--red);
+}
+.issue.med::before { background: var(--warn); }
+.issue:hover { background: var(--bg-cool); }
+.issue .sev {
+  font-family: var(--mono); font-size: 10px; font-weight: 700; letter-spacing: 3px;
+  padding: 8px 0; text-align: left;
+  border: none; color: var(--accent);
+  clip-path: none;
+}
+.issue.med .sev { color: var(--gold); }
+.issue.med .meta .coord { color: var(--accent-2); }
+.issue .msg {
+  font-family: var(--sans);
+  font-size: 13px; color: #000000; margin-bottom: 8px;
+  line-height: 1.55; font-weight: 400;
+  letter-spacing: -0.05px;
+}
+.issue .meta {
+  font-family: var(--mono); font-size: 10px; color: var(--dim);
+  letter-spacing: 1.2px; text-transform: uppercase;
+}
+.issue .meta .coord { color: var(--accent); }
+.issue .meta .sep { margin: 0 6px; color: var(--line-mid); }
+.issue .btns { display: flex; gap: 1px; background: var(--line); }
+.btn {
+  font-family: var(--mono);
+  font-size: 10px; font-weight: 600; letter-spacing: 2px;
+  padding: 8px 14px;
+  background: var(--bg); color: var(--ink2);
+  border: none; cursor: pointer;
+  position: relative; overflow: hidden;
+  transition: all 0.2s var(--ease);
+}
+.btn::after {
+  content: ''; position: absolute;
+  top: 50%; left: 50%;
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0);
+  pointer-events: none;
+}
+.btn:active::after { animation: ripple 0.45s var(--ease); }
+.btn:hover { background: var(--ink); color: var(--bg); transform: translateX(1px); }
+.btn.danger { color: var(--red); }
+.btn.danger:hover { background: var(--red); color: var(--bg); box-shadow: var(--glow-red); }
+
+/* Table */
+.table {
+  width: 100%; font-family: var(--mono); font-size: 11px;
+  border: 1px solid var(--line);
+  border-collapse: collapse;
+  background: var(--bg);
+}
+.table thead th {
+  padding: 12px 14px; text-align: left;
+  font-size: 9px; letter-spacing: 2.5px;
+  color: var(--dim); font-weight: 400;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-cool);
+}
+.table tbody td {
+  padding: 11px 14px; border-bottom: 1px solid var(--line);
+}
+.table tbody tr:last-child td { border-bottom: none; }
+.table tbody tr { cursor: pointer; }
+.table tbody tr:hover { background: var(--bg-cool); }
+.tag { display: inline-block; width: 6px; height: 6px; }
+.tag.green { background: #18a558; }
+.tag.yellow { background: var(--warn); }
+.tag.red { background: var(--red); }
+.age.stale { color: var(--red); font-weight: 600; }
+
+/* Aside — Stone Wash zoning, differentiates from Paper White console */
+.aside {
+  background: var(--bg-cool);
+  display: flex; flex-direction: column;
+  position: relative; overflow: hidden;
+  z-index: 2;
+}
+.aside::before {
+  content: ''; position: absolute;
+  inset: 0; pointer-events: none;
+  background: radial-gradient(circle 360px at 50% 38%, rgba(178,0,59,0.06) 0%, transparent 70%);
+}
+.aside::after { display: none; }
+
+.aside-head {
+  padding: 16px 22px;
+  position: relative; z-index: 2;
+  border-bottom: 1px solid var(--line);
+  display: flex; justify-content: space-between; align-items: baseline;
+}
+.aside-head .title {
+  font-family: var(--mono); font-size: 11px; letter-spacing: 3px;
+  color: var(--ink); font-weight: 700;
+}
+.aside-head .jp {
+  font-family: var(--jp); font-size: 8px; letter-spacing: 1px;
+  color: var(--dim); margin-left: 6px;
+}
+.aside-head .mode {
+  font-family: var(--mono); font-size: 9px; letter-spacing: 2px;
+  color: var(--accent);
+}
+
+.sphere-stage {
+  flex: 1; position: relative; z-index: 2;
+}
+#sphereCanvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* HUD overlay on sphere */
+.sphere-hud { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.hud-corner {
+  position: absolute;
+  font-family: var(--mono); font-size: 9px; letter-spacing: 2px;
+}
+.hud-corner.tl { top: 16px; left: 16px; }
+.hud-corner.tr { top: 16px; right: 16px; text-align: right; }
+.hud-corner.bl { bottom: 16px; left: 16px; }
+.hud-corner.br { bottom: 16px; right: 16px; text-align: right; }
+.hud-corner .lab { color: var(--dim); font-size: 8px; letter-spacing: 2.5px; }
+.hud-corner .v {
+  color: var(--ink); font-family: var(--mono); font-size: 13px;
+  font-weight: 300; letter-spacing: 1px;
+  display: block; margin-top: 2px;
+}
+.hud-corner .v.warn { color: var(--red); }
+.hud-corner .jp { color: var(--dim); font-family: var(--jp); font-size: 8px; }
+
+/* center reticle */
+.reticle {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 36px; height: 36px; pointer-events: none; z-index: 4;
+}
+.reticle::before, .reticle::after {
+  content: ''; position: absolute; background: var(--accent); opacity: 0.65;
+}
+.reticle::before { top: 50%; left: 0; right: 0; height: 1px; transform: translateY(-50%); }
+.reticle::after { top: 0; bottom: 0; left: 50%; width: 1px; transform: translateX(-50%); }
+.reticle .dot {
+  position: absolute; top: 50%; left: 50%;
+  transform: translate(-50%, -50%);
+  width: 4px; height: 4px;
+  border: 1px solid var(--accent);
+  transform-origin: center;
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+
+/* Current node info */
+.region-info {
+  padding: 16px 22px;
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  position: relative; z-index: 2;
+}
+.region-info .top-line {
+  display: flex; justify-content: space-between; align-items: baseline;
+  font-family: var(--mono); font-size: 9px; letter-spacing: 2px;
+  color: var(--dim);
+}
+.region-info .name {
+  font-family: var(--mono);
+  font-size: 22px; font-weight: 300;
+  letter-spacing: 3px;
+  color: var(--ink);
+  margin: 6px 0 8px;
+  display: flex; align-items: baseline; gap: 12px;
+}
+.region-info .name .jp {
+  font-family: var(--jp); font-size: 11px; letter-spacing: 1px;
+  color: var(--dim); font-weight: 400;
+}
+.region-info .coord {
+  font-family: var(--mono); font-size: 10px;
+  color: var(--accent); letter-spacing: 1px;
+}
+.region-info .status-bar {
+  margin-top: 14px; height: 2px;
+  background: var(--line);
+  position: relative; overflow: hidden;
+}
+.region-info .status-bar::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 60%;
+  background: linear-gradient(90deg, var(--accent), transparent);
+}
+.region-info .status-bar::after {
+  content: ''; position: absolute; top: 0; bottom: 0;
+  width: 30%;
+  background: linear-gradient(90deg, transparent, var(--accent-bright), transparent);
+  animation: scan-horizontal 2.5s linear infinite;
+}
+.region-info .meta-grid {
+  margin-top: 14px;
+  display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+  font-family: var(--mono); font-size: 9px; color: var(--dim);
+  letter-spacing: 1px;
+}
+.region-info .meta-grid .key { color: var(--ink); }
+
+.sub-tabs {
+  padding: 12px 22px;
+  background: var(--bg-cool);
+  border-top: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; gap: 4px;
+  position: relative; z-index: 2;
+}
+.sub-tab {
+  padding: 5px 11px;
+  font-family: var(--mono); font-size: 9px; letter-spacing: 2px;
+  color: var(--dim);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  cursor: pointer;
+  transition: all 0.1s;
+}
+.sub-tab:hover { color: var(--ink); border-color: var(--line-mid); }
+.sub-tab.active {
+  color: var(--ink);
+  background: var(--bg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(0,163,224,0.08);
+}
+
+/* Footer */
+.footer {
+  background: var(--bg);
+  border-top: 1px solid var(--line);
+  padding: 0 32px;
+  display: flex; align-items: center; justify-content: space-between;
+  font-family: var(--mono); font-size: 9px; color: var(--dim);
+  letter-spacing: 2px;
+}
+.footer .left { display: flex; gap: 16px; }
+.footer .right .ok { color: #18a558; }
+.footer .jp { font-family: var(--jp); font-size: 8px; margin-left: 4px; opacity: 0.6; }
+
+</style>
+</head>
+<body>
+
+<!-- Gemma-suggested: Coordinate grid overlay -->
+<div class="coord-grid" id="coordGrid"></div>
+
+<!-- Gemma-suggested: data slivers (edge technical noise) -->
+<div class="data-sliver left-edge" id="sliverLeft"></div>
+<div class="data-sliver right-edge" id="sliverRight"></div>
+
+<!-- Gemma-generated Void Genome corner ornaments -->
+<svg class="void-corner tl" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+  <path d="M10 10 L10 70 L70 70" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 10 L20 10 M10 10 L10 20" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 30 L14 30 M10 50 L14 50 M70 70 L66 70 M70 50 L70 46" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M17.5 12.5 L22.5 12.5 L25 15 L22.5 17.5 L17.5 17.5 L15 15 Z" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M70 70 L60 80" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+</svg>
+<svg class="void-corner tr" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+  <path d="M10 10 L10 70 L70 70" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 10 L20 10 M10 10 L10 20" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 30 L14 30 M10 50 L14 50 M70 70 L66 70 M70 50 L70 46" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M17.5 12.5 L22.5 12.5 L25 15 L22.5 17.5 L17.5 17.5 L15 15 Z" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M70 70 L60 80" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+</svg>
+<svg class="void-corner bl" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+  <path d="M10 10 L10 70 L70 70" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 10 L20 10 M10 10 L10 20" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 30 L14 30 M10 50 L14 50 M70 70 L66 70 M70 50 L70 46" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M17.5 12.5 L22.5 12.5 L25 15 L22.5 17.5 L17.5 17.5 L15 15 Z" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M70 70 L60 80" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+</svg>
+<svg class="void-corner br" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+  <path d="M10 10 L10 70 L70 70" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 10 L20 10 M10 10 L10 20" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M10 30 L14 30 M10 50 L14 50 M70 70 L66 70 M70 50 L70 46" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M17.5 12.5 L22.5 12.5 L25 15 L22.5 17.5 L17.5 17.5 L15 15 Z" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+  <path d="M70 70 L60 80" fill="none" stroke="#2C5F78" stroke-width="0.6"/>
+</svg>
+
+<div class="app">
+
+<!-- ===== TOPBAR ===== -->
+<div class="topbar">
+  <div class="brand">
+    <span class="main">MATRIX</span>
+    
+    <span class="div"></span>
+    <span class="crumb">
+      UNIVERSE <span class="sep">/</span>
+      <span class="here">SMART_DATA</span>
+    </span>
+</div>
+  <div class="status">
+    <span class="live">● LIVE</span>
+    <span>16:57:23</span>
+    <span class="pill" id="healthBadge">RED // ALERT</span>
+</div>
+</div>
+
+<!-- ===== MAIN ===== -->
+<div class="main">
+
+<!-- LEFT PANEL -->
+<div class="panel">
+  <div class="panel-head">
+    <div class="meta-row">
+      <span>NODE // </span>
+      <span class="coord" id="panelCoord">(runtime · surface · diagnose)</span>
+</div>
+    <h1 id="panelTitle">ISSUES</h1>
+    <div class="sub" id="panelSub">告警 · 需要处置</div>
+</div>
+
+  <div class="summary" id="summary">
+    <div class="tile">
+      <div class="lab">INPUT</div>
+      <div class="val" data-metric="tasks_created">110</div>
+      <div class="sub" data-metric="input_sub">TASKS · 10 TYPES</div>
+</div>
+    <div class="tile">
+      <div class="lab">PROCESS</div>
+      <div class="val" data-metric="running">6</div>
+      <div class="sub" data-metric="process_sub">RUNNING · 318 ART</div>
+</div>
+    <div class="tile">
+      <div class="lab">OUTPUT</div>
+      <div class="val" data-metric="approved">52</div>
+      <div class="sub" data-metric="output_sub">APPROVED · 16 USED</div>
+</div>
+    <div class="tile warn">
+      <div class="gauge-cluster" style="top:8px;right:8px">
+        <div class="gauge-ring r1"></div>
+        <div class="gauge-ring r2"></div>
+        <div class="gauge-ring r3"></div>
+      </div>
+      <div class="lab">FAIL RATE</div>
+      <div class="val" data-metric="fail_rate">46%</div>
+      <div class="sub" data-metric="fail_sub">51 / 110</div>
+</div>
+</div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="title-group">
+        <span class="num">01</span>
+        <span class="title">ACTIVE ISSUES</span>
+        
+        <span class="count">// 03</span>
+</div>
+      <div class="hint">
+        <span class="kbd">J</span><span class="kbd">K</span> NAV ·
+        <span class="kbd">↵</span> EXEC
+</div>
+</div>
+
+    <div class="issues" id="issuesList">
+      <div class="issue">
+        <div class="sev">HIGH</div>
+        <div>
+          <div class="msg"><span class="accent-block"></span>5 seat(s) occupied &gt; 24h (oldest: tok-c46033e8a532, 7.0 days)</div>
+          <div class="meta">
+            <span class="coord">engineering.surface</span>
+            <span class="sep">/</span>zombie_seats<span class="sep">/</span>recurring×3
+</div>
+</div>
+        <div class="btns">
+          <button class="btn danger">RESET·ALL</button>
+          <button class="btn">DETAILS</button>
+</div>
+</div>
+
+      <div class="issue med">
+        <div class="sev">MED</div>
+        <div>
+          <div class="msg">Task failure rate 46% (51/110) — blocked_timeout 占 92%</div>
+          <div class="meta">
+            <span class="coord">engineering.product</span>
+            <span class="sep">/</span>high_fail<span class="sep">/</span>↗ improving
+</div>
+</div>
+        <div class="btns">
+          <button class="btn">ANALYZE</button>
+          <button class="btn">FILTER</button>
+</div>
+</div>
+
+      <div class="issue med">
+        <div class="sev">MED</div>
+        <div>
+          <div class="msg">data_refinery: 72% fail rate (8/11), avg 3.7h/task</div>
+          <div class="meta">
+            <span class="coord">room.data_refinery</span>
+            <span class="sep">/</span>anomaly
+</div>
+</div>
+        <div class="btns">
+          <button class="btn">DRILL·IN</button>
+          <button class="btn danger">RESET·8</button>
+</div>
+</div>
+</div>
+</div>
+
+  <div class="section">
+    <div class="section-head">
+      <div class="title-group">
+        <span class="num">02</span>
+        <span class="title">ACTIVE TASKS</span>
+        
+        <span class="count">// 06</span>
+</div>
+      <div class="hint">
+        <span class="kbd">/</span> SEARCH
+</div>
+</div>
+    <table class="table">
+      <thead>
+        <tr>
+          <th style="width:16px"></th>
+          <th>TASK</th>
+          <th style="width:140px">ROOM</th>
+          <th style="width:170px">NODE</th>
+          <th style="width:70px;text-align:right">AGE</th>
+          <th style="width:80px"></th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><span class="tag red"></span></td><td>task-finance-explore-005</td><td>data_output</td><td>node-extract-metrics</td><td class="age stale" style="text-align:right">7.0d</td><td><button class="btn danger" style="padding:3px 8px;font-size:9px">KILL</button></td></tr>
+        <tr><td><span class="tag red"></span></td><td>task-finance-explore-006</td><td>data_output</td><td>node-detect-trends</td><td class="age stale" style="text-align:right">7.0d</td><td><button class="btn danger" style="padding:3px 8px;font-size:9px">KILL</button></td></tr>
+        <tr><td><span class="tag red"></span></td><td>task-finance-final-001</td><td>data_output</td><td>node-extract-metrics</td><td class="age stale" style="text-align:right">7.0d</td><td><button class="btn danger" style="padding:3px 8px;font-size:9px">KILL</button></td></tr>
+        <tr><td><span class="tag yellow"></span></td><td>task-vc-enterprise-001</td><td>data_output</td><td>node-compose-outline</td><td class="age stale" style="text-align:right">3.4d</td><td><button class="btn" style="padding:3px 8px;font-size:9px">RESET</button></td></tr>
+        <tr><td><span class="tag green"></span></td><td>task-vc-corp-1776310834</td><td>data_output</td><td>node-render-charts</td><td class="age" style="text-align:right">0.2d</td><td><button class="btn" style="padding:3px 8px;font-size:9px">WATCH</button></td></tr>
+      </tbody>
+    </table>
+</div>
+</div>
+
+<!-- ASIDE — 3D Void Sphere -->
+<div class="aside">
+  <div class="aside-head">
+    <div>
+      <span class="title">VOID NAV</span>
+      
+</div>
+    <div class="mode">SYNC · 3D</div>
+</div>
+
+  <div class="sphere-stage">
+    <canvas id="sphereCanvas"></canvas>
+    <div class="sphere-hud">
+      <div class="hud-corner tl">
+        <div class="lab">CORE</div>
+        <div class="v">MATRIX</div>
+</div>
+      <div class="hud-corner tr">
+        <div class="lab">STATUS</div>
+        <div class="v warn">ALERT</div>
+</div>
+      <div class="hud-corner bl">
+        <div class="lab">NODES</div>
+        <div class="v">09</div>
+</div>
+      <div class="hud-corner br">
+        <div class="lab">FPS</div>
+        <div class="v" id="fps">60</div>
+</div>
+</div>
+    <div class="reticle"><div class="dot"></div></div>
+</div>
+
+  <div class="region-info">
+    <div class="top-line">
+      <span>▸ CURRENT <span style="color:var(--line-mid)">//</span> </span>
+      <span style="color:var(--red)">● RED</span>
+</div>
+    <div class="name">
+      <span id="regName">ISSUES</span>
+      
+</div>
+    <div class="coord" id="regCoord">(runtime · surface · diagnose)</div>
+    <div class="status-bar"></div>
+    <div class="meta-grid">
+      <div><span class="key">03</span> active</div>
+      <div style="text-align:right">recurring ×3</div>
+      <div><span class="key">01</span> high · <span class="key">02</span> med</div>
+      <div style="text-align:right">vs Y'day: 同</div>
+</div>
+</div>
+
+  <div class="sub-tabs">
+    <div class="sub-tab active">ALL</div>
+    <div class="sub-tab">HIGH · 01</div>
+    <div class="sub-tab">MED · 02</div>
+    <div class="sub-tab">RECURRING</div>
+    <div class="sub-tab">BY·ROOM</div>
+    <div class="sub-tab">HISTORY</div>
+</div>
+</div>
+
+</div>
+
+<!-- FOOTER -->
+<div class="footer">
+  <div class="left">
+    <span><span class="kbd">↑↓←→</span> ROTATE </span>
+    <span><span class="kbd">Tab</span> CYCLE</span>
+    <span><span class="kbd">Space</span> RESET</span>
+    <span><span class="kbd">↵</span> ENTER</span>
+</div>
+  <div class="right">
+    <span class="ok">●</span> WEBGL · T+0:00:12
+</div>
+</div>
+
+</div>
+
+<!-- ===== THREE.JS ===== -->
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+const canvas = document.getElementById('sphereCanvas');
+const scene = new THREE.Scene();
+scene.background = null;
+
+const container = canvas.parentElement;
+const rect = container.getBoundingClientRect();
+const camera = new THREE.PerspectiveCamera(42, rect.width / rect.height, 0.1, 1000);
+camera.position.set(0, 0, 6.2);
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+renderer.setPixelRatio(window.devicePixelRatio);
+renderer.setSize(rect.width, rect.height);
+renderer.setClearColor(0x000000, 0);
+
+// ====== Main sphere group ======
+const sphereGroup = new THREE.Group();
+scene.add(sphereGroup);
+
+// Very subtle translucent fill
+const coreGeom = new THREE.SphereGeometry(1.2, 48, 48);
+const coreMat = new THREE.MeshBasicMaterial({
+  color: 0xe0ecf5, transparent: true, opacity: 0.55,
+  side: THREE.DoubleSide, depthWrite: false
+});
+const core = new THREE.Mesh(coreGeom, coreMat);
+sphereGroup.add(core);
+
+// Thin wireframe
+function wireframe(radius, opacity, color) {
+  const g = new THREE.SphereGeometry(radius, 16, 10);
+  const edges = new THREE.EdgesGeometry(g);
+  const m = new THREE.LineBasicMaterial({
+    color, transparent: true, opacity, linewidth: 1
+  });
+  return new THREE.LineSegments(edges, m);
+}
+sphereGroup.add(wireframe(1.22, 0.38, 0x0a3a5c));
+sphereGroup.add(wireframe(1.25, 0.18, 0x0a3a5c));
+
+// Equator + prime meridian emphasis
+function emphasizedCircle(radius, axis, color, opacity) {
+  const pts = [];
+  const segments = 128;
+  for (let i = 0; i <= segments; i++) {
+    const t = (i / segments) * Math.PI * 2;
+    if (axis === 'xy') pts.push(new THREE.Vector3(Math.cos(t) * radius, Math.sin(t) * radius, 0));
+    if (axis === 'xz') pts.push(new THREE.Vector3(Math.cos(t) * radius, 0, Math.sin(t) * radius));
+    if (axis === 'yz') pts.push(new THREE.Vector3(0, Math.cos(t) * radius, Math.sin(t) * radius));
+  }
+  const g = new THREE.BufferGeometry().setFromPoints(pts);
+  return new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+}
+sphereGroup.add(emphasizedCircle(1.22, 'xz', 0xff004c, 0.7));  // equator — signature magenta
+sphereGroup.add(emphasizedCircle(1.22, 'xy', 0x1a1a1a, 0.4));  // meridian
+
+// Outer tick ring
+function tickRing(radius, ticks, color, opacity) {
+  const group = new THREE.Group();
+  for (let i = 0; i < ticks; i++) {
+    const t = (i / ticks) * Math.PI * 2;
+    const inner = i % 8 === 0 ? radius - 0.05 : radius - 0.02;
+    const outer = radius;
+    const pts = [
+      new THREE.Vector3(Math.cos(t) * inner, Math.sin(t) * inner, 0),
+      new THREE.Vector3(Math.cos(t) * outer, Math.sin(t) * outer, 0)
+    ];
+    const g = new THREE.BufferGeometry().setFromPoints(pts);
+    const lw = i % 8 === 0 ? 1.5 : 0.6;
+    group.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity: i % 8 === 0 ? opacity : opacity * 0.4 })));
+  }
+  return group;
+}
+const tickR1 = tickRing(2.0, 72, 0x0a3a5c, 0.5);
+scene.add(tickR1);
+
+// Outer circle
+function circle(radius, color, opacity) {
+  const pts = [];
+  for (let i = 0; i <= 128; i++) {
+    const t = (i / 128) * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(t) * radius, Math.sin(t) * radius, 0));
+  }
+  const g = new THREE.BufferGeometry().setFromPoints(pts);
+  return new THREE.Line(g, new THREE.LineBasicMaterial({ color, transparent: true, opacity }));
+}
+scene.add(circle(2.05, 0xff004c, 0.55));
+scene.add(circle(1.95, 0x1a1a1a, 0.15));
+
+// ====== Region nodes (9) ======
+const regions = [
+  { id: 'output',  title: 'OUTPUT',   jp: '出力',       icon: '▲', sub: '交付 · 产出验收',     coord: '(runtime · product · observe)',       pos: [0, 1.5, 0] },
+  { id: 'input',   title: 'INPUT',    jp: '入力',       icon: '▼', sub: '输入 · 意图与触发',   coord: '(construction · input · observe)',    pos: [0, -1.5, 0] },
+  { id: 'room',    title: 'ROOM',     jp: '',     icon: '◈', sub: '房间 · 能力域',       coord: '(x=room · y=any · z=stable)',         pos: [-1.05, 0.7, 0.7] },
+  { id: 'flow',    title: 'FLOW',     jp: '',     icon: '⇌', sub: '流转 · 路由规则',     coord: '(x=flow · y=any)',                    pos: [1.05, 0.7, 0.7] },
+  { id: 'task',    title: 'TASK',     jp: '',     icon: '▣', sub: '运行实例',           coord: '(x=room · y=state · z=stable)',       pos: [-1.05, -0.7, 0.7] },
+  { id: 'seat',    title: 'SEAT',     jp: '',     icon: '⏻', sub: '执行位 · Agent',      coord: '(x=seat · y=any)',                    pos: [1.05, -0.7, 0.7] },
+  { id: 'issues',  title: 'ISSUES',   jp: '',icon: '⚠', sub: '告警 · 需要处置',     coord: '(runtime · surface · diagnose)',      pos: [0, 0, 1.5], active: true, warn: true },
+  { id: 'mcp',     title: 'MCP',      jp: '',icon: '◉', sub: '外接工具',          coord: '(x=mcp · y=any)',                     pos: [1.5, 0, 0] },
+  { id: 'log',     title: 'LOG',      jp: '',       icon: '≡', sub: '审计 · 时间线',       coord: '(history · all · observe)',           pos: [-1.5, 0, 0] }
+];
+
+const regionMeshes = [];
+
+regions.forEach(r => {
+  const group = new THREE.Group();
+  group.userData = r;
+  const color = r.warn ? 0xff004c : 0x1a1a1a;
+
+  // Hexagon outline
+  const hexPts = [];
+  const hexR = 0.22;
+  for (let i = 0; i <= 6; i++) {
+    const t = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    hexPts.push(new THREE.Vector3(Math.cos(t) * hexR, Math.sin(t) * hexR, 0));
+  }
+  const hexGeom = new THREE.BufferGeometry().setFromPoints(hexPts);
+  const hexLine = new THREE.Line(hexGeom, new THREE.LineBasicMaterial({
+    color, transparent: true, opacity: r.active ? 1.0 : 0.55, linewidth: 1.5
+  }));
+  hexLine.userData.type = 'line';
+  group.add(hexLine);
+
+  // Hex fill (only if active)
+  if (r.active) {
+    const fillGeom = new THREE.CircleGeometry(hexR * 0.95, 6);
+    fillGeom.rotateZ(Math.PI / 6);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false
+    });
+    const fill = new THREE.Mesh(fillGeom, fillMat);
+    group.add(fill);
+  }
+
+  // Center dot
+  const dotGeom = new THREE.CircleGeometry(0.04, 16);
+  const dotMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1.0 });
+  const dot = new THREE.Mesh(dotGeom, dotMat);
+  dot.position.z = 0.001;
+  group.add(dot);
+
+  // Outer ring (selection indicator — only on active)
+  if (r.active) {
+    const ringPts = [];
+    for (let i = 0; i <= 64; i++) {
+      const t = (i / 64) * Math.PI * 2;
+      ringPts.push(new THREE.Vector3(Math.cos(t) * 0.32, Math.sin(t) * 0.32, 0));
+    }
+    const ring = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(ringPts),
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.6, linewidth: 0.8 })
+    );
+    group.add(ring);
+  }
+
+  // Position + orient outward
+  const pos = new THREE.Vector3(...r.pos);
+  group.position.copy(pos);
+  group.lookAt(pos.clone().multiplyScalar(2));
+
+  sphereGroup.add(group);
+  regionMeshes.push({ group, data: r });
+});
+
+// ====== Pale particles (void dust) ======
+const particleCount = 150;
+const pGeom = new THREE.BufferGeometry();
+const pos = new Float32Array(particleCount * 3);
+for (let i = 0; i < particleCount; i++) {
+  const theta = Math.random() * Math.PI * 2;
+  const phi = Math.acos(2 * Math.random() - 1);
+  const r = 4 + Math.random() * 4;
+  pos[i * 3]     = r * Math.sin(phi) * Math.cos(theta);
+  pos[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+  pos[i * 3 + 2] = r * Math.cos(phi);
+}
+pGeom.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+const particles = new THREE.Points(pGeom, new THREE.PointsMaterial({
+  color: 0xff004c, size: 0.022, transparent: true, opacity: 0.55
+}));
+scene.add(particles);
+
+// ====== Animation ======
+let angleY = 0, angleX = 0;
+let targetY = 0, targetX = 0;
+let last = performance.now();
+let fps = 60;
+
+function animate() {
+  const now = performance.now();
+  const dt = (now - last) / 1000; last = now;
+  fps = Math.round(fps * 0.92 + (1 / dt) * 0.08);
+  if (now % 30 < 17) document.getElementById('fps').textContent = String(fps).padStart(2, '0');
+
+  angleY += (targetY - angleY) * 0.08;
+  angleX += (targetX - angleX) * 0.08;
+  sphereGroup.rotation.y = angleY;
+  sphereGroup.rotation.x = angleX;
+
+  tickR1.rotation.z -= 0.002;
+  particles.rotation.y += 0.0004;
+
+  // Pulse active region's ring
+  regionMeshes.forEach(rm => {
+    if (rm.data.active) {
+      const s = 1 + Math.sin(now * 0.004) * 0.08;
+      rm.group.scale.set(s, s, s);
+    }
+  });
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+animate();
+
+function orientTo(regionId) {
+  const r = regions.find(x => x.id === regionId);
+  if (!r) return;
+  const [x, y, z] = r.pos;
+  targetY = -Math.atan2(x, z);
+  targetX = Math.atan2(y, Math.sqrt(x * x + z * z));
+
+  // Rebuild active visual state
+  regionMeshes.forEach(rm => {
+    const isActive = rm.data.id === regionId;
+    rm.data.active = isActive;
+    rm.group.children.forEach(ch => {
+      if (ch.material) {
+        if (isActive) {
+          if (ch.type === 'Line') ch.material.opacity = 1.0;
+          if (ch.type === 'Mesh') ch.material.opacity = 0.18;
+        } else {
+          if (ch.type === 'Line') ch.material.opacity = 0.55;
+          if (ch.type === 'Mesh') ch.material.opacity = 0.0;
+        }
+        const color = isActive ? 0xff004c : 0x1a1a1a;
+        ch.material.color.setHex(color);
+      }
+    });
+    if (!isActive) rm.group.scale.set(1, 1, 1);
+  });
+
+  // Update HUD + left panel
+  const titleEl = document.getElementById('panelTitle');
+  const nameEl = document.getElementById('regName');
+  document.getElementById('panelSub').textContent = r.sub;
+  document.getElementById('panelCoord').textContent = r.coord;
+  document.getElementById('regCoord').textContent = r.coord;
+  const regJp = document.getElementById('regJp');
+  if (regJp) regJp.style.display = 'none';
+
+  glitch(titleEl, r.title);
+  glitch(nameEl, r.title);
+}
+
+function glitch(el, finalText) {
+  if (!el || !finalText) return;
+  const chars = '▒▓█░0123456789ABCDEF';
+  let step = 0; const max = 5;
+  // Trigger chromatic aberration pulse
+  el.style.animation = 'none';
+  void el.offsetWidth; // force reflow
+  el.style.animation = 'chroma-pulse 0.22s steps(4) 1';
+  const id = setInterval(() => {
+    if (step >= max) { clearInterval(id); el.textContent = finalText; return; }
+    el.textContent = finalText.split('').map(c =>
+      Math.random() < 0.3 ? chars[Math.floor(Math.random() * chars.length)] : c
+    ).join('');
+    step++;
+  }, 38);
+  // Also trigger Void bloom at sphere center
+  triggerVoidBloom();
+}
+
+// Void bloom — flower burst at sphere center (Guilty Crown signature)
+// Feng-Yin event pulse — decorations flash for 500ms then vanish
+function pulseDecorations() {
+  document.body.classList.add('pulsing');
+  const grid = document.getElementById('coordGrid');
+  if (grid) grid.classList.add('active');
+  clearTimeout(window._pulseTimer);
+  window._pulseTimer = setTimeout(() => {
+    document.body.classList.remove('pulsing');
+    if (grid) grid.classList.remove('active');
+  }, 700);
+}
+
+function triggerVoidBloom() {
+  pulseDecorations();
+  // Break the glass — panel inverts for 420ms
+  const panel = document.querySelector('.panel');
+  if (panel) {
+    panel.classList.remove('void-pulse');
+    void panel.offsetWidth;
+    panel.classList.add('void-pulse');
+    setTimeout(() => panel.classList.remove('void-pulse'), 450);
+  }
+  const stage = document.querySelector('.sphere-stage');
+  if (!stage) return;
+  const bloom = document.createElement('div');
+  bloom.style.cssText = `position:absolute;left:50%;top:50%;pointer-events:none;z-index:5;width:80px;height:80px;background:radial-gradient(circle,rgba(255,0,76,0.6) 0%,rgba(255,51,112,0.3) 40%,transparent 70%);animation:void-bloom 0.8s var(--ease-shatter) forwards;mix-blend-mode:normal`;
+  stage.appendChild(bloom);
+  setTimeout(() => bloom.remove(), 900);
+
+  // Add crystalline petal shards emanating from center
+  for (let i = 0; i < 8; i++) {
+    const shard = document.createElement('div');
+    const angle = (i / 8) * 360;
+    shard.style.cssText = `position:absolute;left:50%;top:50%;width:2px;height:40px;background:linear-gradient(180deg,rgba(255,0,76,0.9),transparent);transform-origin:top center;transform:translate(-50%,0) rotate(${angle}deg);animation:void-bloom 0.8s var(--ease-shatter) forwards;z-index:5;pointer-events:none`;
+    stage.appendChild(shard);
+    setTimeout(() => shard.remove(), 900);
+  }
+}
+
+orientTo('issues');
+
+// Click
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+
+canvas.addEventListener('click', (e) => {
+  const r = canvas.getBoundingClientRect();
+  mouse.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+  mouse.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  for (const rm of regionMeshes) {
+    if (raycaster.intersectObject(rm.group, true).length > 0) {
+      orientTo(rm.data.id);
+      return;
+    }
+  }
+});
+
+canvas.addEventListener('mousemove', (e) => {
+  const r = canvas.getBoundingClientRect();
+  mouse.x = ((e.clientX - r.left) / r.width) * 2 - 1;
+  mouse.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  let hover = false;
+  for (const rm of regionMeshes) {
+    if (raycaster.intersectObject(rm.group, true).length > 0) { hover = true; break; }
+  }
+  canvas.style.cursor = hover ? 'pointer' : 'default';
+});
+
+window.addEventListener('keydown', (e) => {
+  const map = {
+    'ArrowUp': 'output', 'ArrowDown': 'input',
+    'ArrowLeft': 'log',  'ArrowRight': 'mcp',
+    ' ': 'issues'
+  };
+  if (map[e.key]) { e.preventDefault(); orientTo(map[e.key]); }
+});
+
+window.addEventListener('resize', () => {
+  const r = container.getBoundingClientRect();
+  camera.aspect = r.width / r.height;
+  camera.updateProjectionMatrix();
+  renderer.setSize(r.width, r.height);
+});
+
+// =========== Dynamic micro-interactions ===========
+
+// Counter rollup for all .tile .val
+function rollupNumber(el, target, duration = 900, suffix = '') {
+  const isPercent = String(target).includes('%');
+  const num = parseFloat(target);
+  if (isNaN(num)) return;
+  const start = performance.now();
+  const from = 0;
+  function tick(now) {
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3); // easeOutCubic
+    const v = from + (num - from) * eased;
+    el.textContent = (num % 1 === 0 ? Math.round(v) : v.toFixed(0)) + (isPercent ? '%' : suffix);
+    if (t < 1) requestAnimationFrame(tick);
+    else el.textContent = target;
+  }
+  requestAnimationFrame(tick);
+}
+
+// Run counter rollup on page load
+window.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('.tile .val').forEach(el => {
+    const target = el.textContent.trim();
+    el.textContent = '0';
+    setTimeout(() => rollupNumber(el, target), 300 + Math.random() * 200);
+  });
+
+  // Gemma-suggested: data slivers (edge technical noise)
+  const genSliver = (n) => {
+    const hexChars = '0123456789ABCDEF';
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const h1 = Array.from({length: 4}, () => hexChars[Math.floor(Math.random()*16)]).join('');
+      const h2 = Array.from({length: 2}, () => hexChars[Math.floor(Math.random()*16)]).join('');
+      const num = String(Math.floor(Math.random()*99)).padStart(2,'0');
+      out.push(`${h1}·${h2}:${num}`);
+    }
+    return out.join(' / ');
+  };
+  const slLeft = document.getElementById('sliverLeft');
+  const slRight = document.getElementById('sliverRight');
+  if (slLeft) slLeft.textContent = genSliver(50);
+  if (slRight) slRight.textContent = genSliver(50);
+  // Cycle slivers slowly
+  setInterval(() => {
+    if (slLeft) slLeft.textContent = genSliver(50);
+  }, 4000);
+  setInterval(() => {
+    if (slRight) slRight.textContent = genSliver(50);
+  }, 5300);
+
+  // Live feed auto-scroll — new events stream in every 2-4s
+  (() => {
+    const feed = document.querySelector('.region-info');
+    if (!feed) return;
+    const events = [
+      'task-vc-corp-007 → in_progress',
+      'artifact submitted · rev 2',
+      'R2: running → running',
+      'seat released · tok-a82f',
+      'T5b: approved (auto)',
+      'MCP gemma-wind · tool_call',
+      'quality_gate passed · hard_rules',
+      'T4: assigned → in_progress',
+      'flow triggered · intake→refinery',
+      'heartbeat · tok-c46033e8'
+    ];
+    const ticker = document.createElement('div');
+    ticker.style.cssText = 'margin-top:12px;font-family:var(--mono);font-size:9px;color:var(--ink2);letter-spacing:0.5px;line-height:1.8;border-top:1px dashed rgba(0,163,196,0.2);padding-top:8px;min-height:60px;max-height:80px;overflow:hidden';
+    feed.appendChild(ticker);
+    function addEvent() {
+      const t = new Date().toLocaleTimeString('en-GB');
+      const e = events[Math.floor(Math.random()*events.length)];
+      const line = document.createElement('div');
+      line.innerHTML = `<span style="color:var(--dim)">${t}</span> <span style="color:var(--accent)">›</span> ${e}`;
+      line.style.cssText = 'opacity:0;transform:translateX(-8px);transition:all 0.4s var(--ease)';
+      ticker.prepend(line);
+      requestAnimationFrame(() => {
+        line.style.opacity = '1';
+        line.style.transform = 'translateX(0)';
+      });
+      // Trim old
+      while (ticker.children.length > 4) ticker.removeChild(ticker.lastChild);
+    }
+    addEvent();
+    setInterval(addEvent, 1800 + Math.random()*2000);
+  })();
+
+  // Animated hex data particles in sphere aside
+  (() => {
+    const aside = document.querySelector('.aside');
+    if (!aside) return;
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:3;overflow:hidden';
+    aside.appendChild(overlay);
+    function spawnPacket() {
+      const p = document.createElement('div');
+      const startY = Math.random() * 100;
+      const duration = 2.5 + Math.random() * 2;
+      p.style.cssText = `position:absolute;top:${startY}%;left:-20px;width:12px;height:1px;background:linear-gradient(90deg,transparent,var(--accent-bright),transparent);opacity:0;box-shadow:var(--glow-soft);animation:packet-flow ${duration}s linear forwards`;
+      overlay.appendChild(p);
+      setTimeout(() => p.remove(), duration * 1000 + 200);
+    }
+    setInterval(spawnPacket, 380);
+  })();
+
+  // Tick indicator that updates every second on region info
+  (() => {
+    const infoLabel = document.querySelector('.region-info .top-line span:first-child');
+    if (!infoLabel) return;
+    let tick = 0;
+    const ticks = ['◰', '◳', '◲', '◱'];
+    setInterval(() => {
+      tick = (tick + 1) % ticks.length;
+      infoLabel.innerHTML = `<span style="color:var(--accent)">${ticks[tick]}</span> CURRENT <span style="color:var(--line-mid)">//</span> NODE`;
+    }, 250);
+  })();
+
+  // Gemma-suggested: coordinate grid axis marks
+  const grid = document.getElementById('coordGrid');
+  if (grid) {
+    const cols = 'ABCDEFGHIJKLMNOP';
+    const w = window.innerWidth, h = window.innerHeight;
+    let html = '';
+    for (let x = 100; x < w; x += 100) {
+      const col = cols[Math.floor(x/100) % cols.length];
+      html += `<div class="axis-mark top" style="left:${x+2}px">${col}</div>`;
+    }
+    for (let y = 100; y < h; y += 100) {
+      html += `<div class="axis-mark left" style="top:${y+2}px">${String(Math.floor(y/100)).padStart(2,'0')}</div>`;
+    }
+    grid.innerHTML = html;
+  }
+});
+
+// Time counter in status
+(() => {
+  const liveEl = document.querySelector('.status span:nth-child(2)');
+  if (!liveEl) return;
+  function tick() {
+    const d = new Date();
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const ss = String(d.getSeconds()).padStart(2, '0');
+    liveEl.textContent = `${hh}:${mm}:${ss}`;
+  }
+  tick(); setInterval(tick, 1000);
+})();
+
+// Session uptime
+(() => {
+  const start = Date.now();
+  const upEl = document.querySelector('.footer .right');
+  if (!upEl) return;
+  function tick() {
+    const secs = Math.floor((Date.now() - start) / 1000);
+    const h = String(Math.floor(secs / 3600)).padStart(2, '0');
+    const m = String(Math.floor((secs % 3600) / 60)).padStart(2, '0');
+    const s = String(secs % 60).padStart(2, '0');
+    upEl.innerHTML = `<span class="ok">●</span> WEBGL · T+${h}:${m}:${s}`;
+  }
+  tick(); setInterval(tick, 1000);
+})();
+
+// Button click ripple is CSS-only (:active::after)
+
+// ===== Modal / Dialog — Void Genome popup =====
+function openModal(data) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `
+    <div class="modal">
+      <div class="modal-shard" style="top:30px;left:-4px;height:40px;transform:rotate(8deg)"></div>
+      <div class="modal-shard" style="bottom:50px;right:-4px;height:30px;transform:rotate(-6deg);animation-delay:0.5s"></div>
+      <div class="modal-shard" style="top:80%;left:30%;height:16px;transform:rotate(15deg);animation-delay:1s;background:var(--accent-2)"></div>
+
+      <div class="modal-header">
+        <div>
+          <div class="modal-eyebrow">${data.severity} // SIGNAL INTERCEPTED</div>
+          <div class="modal-title" id="modalTitle">${data.title}</div>
+        </div>
+        <button class="modal-close" onclick="closeModal(this)">✕</button>
+      </div>
+
+      <div class="modal-coord">${data.coord}</div>
+
+      <div class="modal-xyz">
+        <div class="axis">
+          <div class="k">X // CAPABILITY</div>
+          <div class="v">${data.xyz.x}</div>
+        </div>
+        <div class="axis">
+          <div class="k">Y // GOVERNANCE</div>
+          <div class="v">${data.xyz.y}</div>
+        </div>
+        <div class="axis">
+          <div class="k">Z // EVOLUTION</div>
+          <div class="v">${data.xyz.z}</div>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">DIAGNOSIS</div>
+        <div class="modal-section-body">${data.diagnosis}</div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">EVIDENCE</div>
+        <div class="modal-section-body">${data.evidence}</div>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-section-title">RECOMMENDED ACTION</div>
+        <div class="modal-section-body">${data.recommendation}</div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="modal-btn" onclick="closeModal(this)">CANCEL</button>
+        <button class="modal-btn" onclick="closeModal(this)">POSTPONE</button>
+        <button class="modal-btn primary" onclick="confirmAction(this)">${data.primaryBtn}</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(backdrop);
+  // Trigger void bloom at click origin if available
+  triggerVoidBloom();
+}
+
+function closeModal(el) {
+  const bd = el.closest('.modal-backdrop');
+  if (!bd) return;
+  bd.classList.add('closing');
+  setTimeout(() => bd.remove(), 280);
+}
+
+function confirmAction(el) {
+  // Flash effect before close
+  const modal = el.closest('.modal');
+  if (modal) {
+    modal.style.boxShadow = '0 0 30px rgba(255,0,76,0.6)';
+    modal.style.transform = 'scale(1.01)';
+  }
+  triggerVoidBloom();
+  setTimeout(() => closeModal(el), 280);
+}
+
+// Wire issue clicks + specific buttons
+document.querySelectorAll('.issue').forEach((issue, idx) => {
+  const data = [
+    {
+      severity: 'HIGH // 01',
+      title: 'ZOMBIE SEATS',
+      coord: '(engineering · surface · diagnose)',
+      xyz: { x: 'SEAT', y: 'STATE MACHINE', z: 'STABLE · v1' },
+      diagnosis: '<span class="highlight">5 seats</span> have remained in <strong>occupied</strong> state beyond the 24h threshold. Oldest seat <span class="highlight">tok-c46033e8a532</span> has been held for <span class="num">7.0 days</span>. Pattern: <strong>recurring ×3</strong> weeks.',
+      evidence: 'Heartbeat logs show last contact at <span class="highlight">T-168h</span>. No artifact submission since lock. Related tasks: task-finance-explore-005, -006, task-finance-final-001.',
+      recommendation: 'Execute <span class="highlight">reset-stale-seats</span> to release all 5 locked seats. Failing tasks will be re-dispatched by reaper within 30s.',
+      primaryBtn: 'RESET · 5'
+    },
+    {
+      severity: 'MED // 02',
+      title: 'HIGH FAILURE RATE',
+      coord: '(engineering · product · diagnose)',
+      xyz: { x: 'TASK', y: 'QUALITY GATES', z: 'STABLE' },
+      diagnosis: 'Task failure rate at <span class="highlight">46%</span> (51/110) — dominated by <strong>blocked_timeout</strong> (66/71 failures). Trend: <span class="highlight">↗ improving</span> vs 7-day window.',
+      evidence: 'Room breakdown: data_refinery <span class="highlight">72%</span>, data_governance <span class="highlight">56%</span>, data_output 35%. Most failures cluster in node-extract-metrics.',
+      recommendation: 'Investigate <span class="highlight">blocked_timeout</span> root cause — likely upstream data availability for data_refinery. Consider raising node timeout from 20m to 40m.',
+      primaryBtn: 'ANALYZE'
+    },
+    {
+      severity: 'MED // 03',
+      title: 'ROOM ANOMALY',
+      coord: '(room · data_refinery · diagnose)',
+      xyz: { x: 'ROOM', y: 'THROUGHPUT', z: 'STABLE · v1' },
+      diagnosis: '<span class="highlight">data_refinery</span> room: 72% failure rate (8/11), avg <span class="num">3.7h/task</span>. Significantly worse than area average.',
+      evidence: 'All 8 failures share pattern: hang at node-transform with blocked_timeout. Upstream data_intake produces clean artifacts. Downstream dependencies unaffected.',
+      recommendation: 'Reset 8 failed tasks. Consider increasing max_concurrency on refinery seats or reviewing workflow node-transform logic.',
+      primaryBtn: 'RESET · 8'
+    }
+  ][idx];
+  if (!data) return;
+  issue.addEventListener('click', (e) => {
+    if (e.target.closest('.btn')) return; // buttons handle their own clicks
+    openModal(data);
+  });
+});
+
+// ESC to close
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const bd = document.querySelector('.modal-backdrop:not(.closing)');
+    if (bd) closeModal(bd);
+  }
+});
+
+// (glitch defined inside orientTo scope above)
+
+// ============================================================
+// Matrix sync — live fetch from /api/cockpit
+// ============================================================
+(() => {
+  // Resolve base: if mockup is served under same origin as Matrix, use relative.
+  // Else try matrix-os-test by default. Query ?api=... overrides.
+  const params = new URLSearchParams(window.location.search);
+  const API_BASE = params.get('api') || (
+    window.location.host.includes('matrix-os') ? '' : 'https://matrix-os-test.fly.dev'
+  );
+  const AREA_ID = params.get('area') || 'area-3ddc7cfbc5fa73691b3ef271';
+
+  const $$ = sel => document.querySelectorAll(sel);
+  const $  = sel => document.querySelector(sel);
+
+  async function sync() {
+    const since = new Date(Date.now() - 30*24*3600*1000).toISOString();
+    const url = `${API_BASE}/api/cockpit?area_id=${encodeURIComponent(AREA_ID)}&since=${since}`;
+    try {
+      const res = await fetch(url, {
+        // JWT required on prod; test env has COCKPIT_PUBLIC=true
+        headers: params.get('token') ? { 'Authorization': `Bearer ${params.get('token')}` } : {}
+      });
+      if (!res.ok) {
+        markStale(`HTTP ${res.status}`);
+        return;
+      }
+      const d = await res.json();
+      apply(d);
+    } catch (e) {
+      markStale(e.message || 'network');
+    }
+  }
+
+  function apply(d) {
+    // ---- Summary tiles ----
+    const ep = d?.engineering?.product;
+    const ek = d?.engineering?.kernel;
+    const rp = d?.runtime?.product;
+
+    if (ep) {
+      setMetric('tasks_created', ep.tasks_created ?? 0);
+      setMetric('input_sub', `TASKS · ${d?.construction?.product?.task_types_supported?.length ?? 0} TYPES`);
+
+      const running = (ek?.instances?.running) ?? ep.tasks_in_progress ?? 0;
+      setMetric('running', running);
+      setMetric('process_sub', `RUNNING · ${ep.artifacts_produced ?? 0} ART`);
+
+      const approved = rp?.deliverables_approved ?? 0;
+      setMetric('approved', approved);
+      setMetric('output_sub', `APPROVED · ${rp?.box_items_consumed ?? 0} USED`);
+
+      const total = ep.tasks_created ?? 0;
+      const failed = ep.tasks_failed ?? 0;
+      const rate = total > 0 ? Math.round((failed / total) * 100) : 0;
+      setMetric('fail_rate', `${rate}%`);
+      setMetric('fail_sub', `${failed} / ${total}`);
+    }
+
+    // ---- Health badge ----
+    const health = (d?.diagnosis?.health || 'UNKNOWN').toUpperCase();
+    const badge = $('#healthBadge');
+    if (badge) {
+      badge.textContent = `${health} // ${health === 'GREEN' ? 'OK' : 'ALERT'}`;
+    }
+
+    // ---- Issues ----
+    const issues = d?.diagnosis?.issues || [];
+    const list = $('#issuesList');
+    if (list && issues.length) {
+      list.innerHTML = issues.slice(0, 6).map(iss => {
+        const sev = (iss.severity || 'med').toUpperCase();
+        const cls = sev === 'HIGH' ? '' : 'med';
+        const coord = iss.coord ? `${iss.coord.x}.${iss.coord.y}` : '';
+        return `
+          <div class="issue ${cls}">
+            <div class="sev">${sev}</div>
+            <div>
+              <div class="msg">${escapeHtml(iss.message || '')}</div>
+              <div class="meta">
+                <span class="coord">${escapeHtml(coord)}</span>
+                <span class="sep">/</span>${escapeHtml(iss.type || '')}
+              </div>
+            </div>
+            <div class="btns">
+              <button class="btn">DETAILS</button>
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    // Count in section header
+    const count = $('.section-head .count');
+    if (count && issues.length) count.textContent = `// ${String(issues.length).padStart(2,'0')}`;
+
+    // Clear stale marker on success
+    const sync = $('#syncState');
+    if (sync) { sync.textContent = `● LIVE ${new Date().toLocaleTimeString()}`; sync.style.color = 'var(--accent-2)'; }
+  }
+
+  function setMetric(name, value) {
+    const el = $(`[data-metric="${name}"]`);
+    if (el) el.textContent = String(value);
+  }
+
+  function markStale(msg) {
+    const sync = $('#syncState');
+    if (sync) { sync.textContent = `○ stale (${msg})`; sync.style.color = 'var(--dim)'; }
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  // Add a tiny sync indicator in topbar if not present
+  const statusEl = $('.status');
+  if (statusEl && !$('#syncState')) {
+    const s = document.createElement('span');
+    s.id = 'syncState';
+    s.style.fontSize = '9px';
+    s.style.color = 'var(--dim)';
+    s.textContent = '◌ syncing…';
+    statusEl.prepend(s);
+  }
+
+  sync();
+  setInterval(sync, 30_000);
+})();
+</script>
+
+</body>
+</html>
