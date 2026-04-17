@@ -18,11 +18,9 @@ func CockpitHandler(svc *service.CockpitService) func(http.ResponseWriter, *http
 }
 
 func (h *cockpitHandler) getDashboard(w http.ResponseWriter, r *http.Request) {
+	// userID may be empty when service is in public mode (no tokenSvc injected).
+	// Service layer decides whether to enforce auth based on its own config.
 	userID := UserIDFromContext(r.Context())
-	if userID == "" {
-		writeError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
 
 	q := r.URL.Query()
 	areaID := q.Get("area_id")
