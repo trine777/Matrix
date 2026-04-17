@@ -1,0 +1,123 @@
+name: DB Backup
+
+# Weekly logical backup of production PostgreSQL to Cloudflare R2.
+# Complements Fly's 5-day volume snapshots with 90-day off-site archive.
+#
+# Schedule: Monday 03:00 UTC (11:00 HKT / Hong Kong)
+# Manual trigger: Actions tab → "DB Backup" → "Run workflow"
+#
+# Required secrets (repo settings → Secrets → Actions):
+#   FLY_API_TOKEN          — existing, reused from ci.yml
+#   BACKUP_DB_URL          — prod DATABASE_URL (postgres://...)  — paste once from `fly ssh console -a matrix-os -C env`
+#   R2_ACCOUNT_ID          — Cloudflare account id
+#   R2_ACCESS_KEY_ID       — R2 API token key
+#   R2_SECRET_ACCESS_KEY   — R2 API token secret
+#   R2_BUCKET              — bucket name (e.g. "matrix-db-backups")
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'   # every Monday 03:00 UTC
+  workflow_dispatch:       # manual trigger
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Postgres 17 client
+        run: |
+          sudo sh -c 'echo "deb https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
+          curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/postgresql.gpg
+          sudo apt-get update -y
+          sudo apt-get install -y postgresql-client-17
+
+      - name: Install flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Start Fly proxy to prod DB
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: |
+          fly proxy 15432:5432 -a matrix-os-db &
+          echo $! > /tmp/proxy.pid
+          # wait for proxy
+          for i in $(seq 1 15); do
+            if nc -z localhost 15432 2>/dev/null; then
+              echo "proxy up"; break
+            fi
+            sleep 1
+          done
+
+      - name: pg_dump
+        env:
+          PGPASSWORD_URL: ${{ secrets.BACKUP_DB_URL }}
+        run: |
+          # BACKUP_DB_URL points to matrix-os-db.internal:5432. Rewrite to go through proxy.
+          LOCAL_URL=$(echo "$PGPASSWORD_URL" | sed -E 's|@[^:]+:5432|@localhost:15432|')
+          TIMESTAMP=$(date -u +"%Y%m%dT%H%M%SZ")
+          OUT="matrix-os-prod-$TIMESTAMP.dump"
+
+          pg_dump \
+            --dbname="$LOCAL_URL" \
+            --format=custom --no-owner --no-privileges --compress=9 \
+            --file="$OUT"
+
+          echo "size=$(wc -c < "$OUT") bytes"
+          echo "DUMP_FILE=$OUT" >> $GITHUB_ENV
+          echo "TIMESTAMP=$TIMESTAMP" >> $GITHUB_ENV
+
+      - name: Stop Fly proxy
+        if: always()
+        run: |
+          kill "$(cat /tmp/proxy.pid)" 2>/dev/null || true
+
+      - name: Upload to R2 (Cloudflare S3-compatible)
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          # R2 is S3-compatible via account-scoped endpoint
+          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+              s3 cp "$DUMP_FILE" "s3://${R2_BUCKET}/weekly/${DUMP_FILE}" \
+              --region auto
+
+          # Verify
+          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+              s3 ls "s3://${R2_BUCKET}/weekly/${DUMP_FILE}" \
+              --region auto
+
+      - name: Prune backups older than 90 days
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: |
+          CUTOFF=$(date -u -d '90 days ago' +"%Y%m%d")
+          aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+              s3 ls "s3://${R2_BUCKET}/weekly/" --region auto | \
+              awk '{print $4}' | \
+              while read f; do
+                  # filename format: matrix-os-prod-20260417T030000Z.dump
+                  TS=$(echo "$f" | grep -oE '[0-9]{8}' | head -1)
+                  if [ -n "$TS" ] && [ "$TS" -lt "$CUTOFF" ]; then
+                      echo "prune: $f (date $TS < $CUTOFF)"
+                      aws --endpoint-url "https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com" \
+                          s3 rm "s3://${R2_BUCKET}/weekly/$f" --region auto
+                  fi
+              done
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "## Backup Summary" >> $GITHUB_STEP_SUMMARY
+          echo "- Timestamp: \`${TIMESTAMP}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- File: \`${DUMP_FILE}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Size: $(ls -lh ${DUMP_FILE} 2>/dev/null | awk '{print $5}')" >> $GITHUB_STEP_SUMMARY
+          echo "- Target: \`s3://${R2_BUCKET}/weekly/${DUMP_FILE}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- Retention: 90 days (older auto-pruned)" >> $GITHUB_STEP_SUMMARY
