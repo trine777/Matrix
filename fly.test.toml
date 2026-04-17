@@ -3,6 +3,11 @@ primary_region = "nrt"
 
 [build]
 
+[deploy]
+  # Runs before swapping to the new image. Idempotent: schema_migrations
+  # table tracks applied versions, so replays are safe.
+  release_command = "sh /app/scripts/migrate.sh"
+
 [env]
   PORT = "8000"
   LOG_FORMAT = "json"
