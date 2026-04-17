@@ -21,19 +21,41 @@ func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService
 	mux.HandleFunc("POST /api/discussion/speak", h.speak)
 	mux.HandleFunc("POST /api/discussion/advance-phase", h.advancePhase)
 	mux.HandleFunc("POST /api/discussion/submit-confirmation", h.submitConfirmation)
+	// D32 fix #7: batch version to record multiple stances in one call.
+	mux.HandleFunc("POST /api/discussion/submit-confirmations", h.batchSubmitConfirmation)
 	mux.HandleFunc("POST /api/discussion/owner-action", h.ownerAction)
 	mux.HandleFunc("POST /api/discussion/resolve", h.resolve)
 	mux.HandleFunc("GET /api/discussion/get-session", h.getSession)
+	// D32 fix #9: alias — same data as get-session; easier to discover and reads
+	// naturally alongside other ops ("advance", "speak", "status").
+	mux.HandleFunc("GET /api/discussion/status", h.getSession)
 	mux.HandleFunc("GET /api/discussion/list-topics", h.listTopics)
 }
 
-// callerID extracts the caller identity from request headers.
-// Human: X-Caller-ID, Agent: X-Agent-ID.
+// callerID extracts the caller/owner identity from request headers.
+// Use for session-ownership operations (create-topic, confirm-topic,
+// owner-action, resolve, list). Prefers X-Caller-ID; falls back to
+// X-Agent-ID only if no caller header is present.
 func callerID(r *http.Request) string {
 	if id := r.Header.Get("X-Caller-ID"); id != "" {
 		return id
 	}
 	return r.Header.Get("X-Agent-ID")
+}
+
+// agentID extracts the acting-agent identity from request headers.
+// Use for agent/seat-holder operations (join-seat, speak, advance-phase,
+// submit-confirmation). Prefers X-Agent-ID; falls back to X-Caller-ID
+// for human participants without a separate agent header.
+//
+// This is the D32 fix for the bug where a script that always sends
+// X-Caller-ID:owner would overwrite per-agent X-Agent-ID headers,
+// making every agent look like the owner.
+func agentID(r *http.Request) string {
+	if id := r.Header.Get("X-Agent-ID"); id != "" {
+		return id
+	}
+	return r.Header.Get("X-Caller-ID")
 }
 
 func (h *discussionHandler) createTopic(w http.ResponseWriter, r *http.Request) {
@@ -78,9 +100,12 @@ func (h *discussionHandler) confirmTopic(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *discussionHandler) joinSeat(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+	// D32: agent-side op, prefer X-Agent-ID. (Previously this used callerID()
+	// which preferred X-Caller-ID; any script that set X-Caller-ID globally
+	// made every joining agent look like the caller.)
+	agent := agentID(r)
+	if agent == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
 		return
 	}
 	var req service.JoinSeatReq
@@ -88,8 +113,8 @@ func (h *discussionHandler) joinSeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.AgentID = caller
-	if r.Header.Get("X-Caller-ID") != "" {
+	req.AgentID = agent
+	if r.Header.Get("X-Agent-ID") == "" && r.Header.Get("X-Caller-ID") != "" {
 		req.CallerType = "human"
 	} else {
 		req.CallerType = "agent"
@@ -103,9 +128,10 @@ func (h *discussionHandler) joinSeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *discussionHandler) speak(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing authentication")
+	// D32: speakers are seat holders, prefer X-Agent-ID.
+	agent := agentID(r)
+	if agent == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
 		return
 	}
 	var req service.SpeakReq
@@ -113,7 +139,7 @@ func (h *discussionHandler) speak(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = caller
+	req.CallerID = agent
 	resp, err := h.svc.Speak(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -123,9 +149,12 @@ func (h *discussionHandler) speak(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *discussionHandler) advancePhase(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing authentication")
+	// D32: advance-phase is typically chair; chair is an agent. Prefer X-Agent-ID.
+	// The service layer also permits topic-owner override (D32 fix #5), and the
+	// owner is identified via X-Caller-ID semantics.
+	agent := agentID(r)
+	if agent == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
 		return
 	}
 	var req service.AdvancePhaseReq
@@ -133,7 +162,7 @@ func (h *discussionHandler) advancePhase(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = caller
+	req.CallerID = agent
 	resp, err := h.svc.AdvancePhase(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -143,9 +172,10 @@ func (h *discussionHandler) advancePhase(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *discussionHandler) submitConfirmation(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing authentication")
+	// D32: confirmation comes from the seat holder agent.
+	agent := agentID(r)
+	if agent == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
 		return
 	}
 	var req service.SubmitConfirmationReq
@@ -153,8 +183,29 @@ func (h *discussionHandler) submitConfirmation(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = caller
+	req.CallerID = agent
 	resp, err := h.svc.SubmitConfirmation(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// D32 fix #7: record many stances in one call.
+func (h *discussionHandler) batchSubmitConfirmation(w http.ResponseWriter, r *http.Request) {
+	agent := agentID(r)
+	if agent == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+		return
+	}
+	var req service.BatchSubmitConfirmationReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.CallerID = agent
+	resp, err := h.svc.BatchSubmitConfirmation(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
 		return

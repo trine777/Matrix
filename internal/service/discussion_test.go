@@ -695,6 +695,152 @@ func TestDiscussion_NonChairCannotAdvance(t *testing.T) {
 	}
 }
 
+// D32 fix #5: owner can advance the phase without a chair lease when the
+// chair agent has gone offline (session is already running, chair lease
+// expired / released). Test by joining chair (session→running), then
+// omitting lease_id on advance, authed as owner.
+func TestDiscussion_OwnerAdvanceWithoutLease(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-ov", Title: "T", Question: "Q?",
+		ExpectedOutputType: "decision", CallerID: "owner-ov",
+	})
+	confirmResp, _ := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "top-ov", RoomDefinitionID: "room-1", CallerID: "owner-ov",
+	})
+	sid := confirmResp.SessionID
+	// Chair joins so session → running.
+	svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "chair", AgentID: "a-chair-ov"})
+
+	// Owner advances WITHOUT a lease — chair-lease validation is skipped.
+	_, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sid, TargetPhase: "exploring", CallerID: "owner-ov",
+	})
+	if err != nil {
+		t.Fatalf("owner should be able to advance without lease, got: %v", err)
+	}
+}
+
+// D32 fix #5: a non-owner without a lease still gets rejected.
+func TestDiscussion_NonOwnerAdvanceWithoutLeaseRejected(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-nov", Title: "T", Question: "Q?",
+		ExpectedOutputType: "decision", CallerID: "owner-nov",
+	})
+	confirmResp, _ := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "top-nov", RoomDefinitionID: "room-1", CallerID: "owner-nov",
+	})
+	sid := confirmResp.SessionID
+	svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "chair", AgentID: "a-chair-nov"})
+
+	_, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sid, TargetPhase: "exploring", CallerID: "someone-else",
+	})
+	if err == nil {
+		t.Fatal("expected rejection for non-owner advancing without lease")
+	}
+}
+
+// D32 fix #10: expected_output_type accepts "discussion" (and aliases).
+func TestDiscussion_ExpectedOutputTypeDiscussion(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	for _, ot := range []string{"decision", "discussion", "exploration", "review", "recommendation", "risk_assessment"} {
+		_, err := svc.CreateTopic(ctx, CreateTopicReq{
+			TopicID: "top-" + ot, Title: "T", Question: "Q?",
+			ExpectedOutputType: ot, CallerID: "owner-" + ot,
+		})
+		if err != nil {
+			t.Fatalf("expected_output_type %q should be accepted, got: %v", ot, err)
+		}
+	}
+	_, err := svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-bad", Title: "T", Question: "Q?",
+		ExpectedOutputType: "nonsense", CallerID: "owner-bad",
+	})
+	if err == nil {
+		t.Fatal("expected rejection for nonsense output type")
+	}
+}
+
+// D32 fix #7: batch-submit-confirmation records multiple stances in one call.
+func TestDiscussion_BatchSubmitConfirmation(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-b", Title: "T", Question: "Q?",
+		ExpectedOutputType: "decision", CallerID: "owner-b",
+	})
+	confirmResp, _ := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "top-b", RoomDefinitionID: "room-1", CallerID: "owner-b",
+	})
+	sid := confirmResp.SessionID
+
+	chair, _ := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "chair", AgentID: "a-chair-b"})
+	expert, _ := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "expert", AgentID: "a-expert-b"})
+
+	// Walk to confirming via chair.
+	for _, ph := range []string{"exploring", "narrowing", "proposing", "confirming"} {
+		if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+			SessionID: sid, LeaseID: chair.LeaseID, TargetPhase: ph, CallerID: "a-chair-b",
+		}); err != nil {
+			t.Fatalf("advance %s: %v", ph, err)
+		}
+	}
+
+	resp, err := svc.BatchSubmitConfirmation(ctx, BatchSubmitConfirmationReq{
+		SessionID: sid,
+		Items: []BatchSubmitConfirmationItem{
+			{LeaseID: chair.LeaseID, Stance: "agree", Reason: "chair approves"},
+			{LeaseID: expert.LeaseID, Stance: "agree", Reason: "expert approves"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("batch confirm: %v", err)
+	}
+	if len(resp.Recorded) != 2 {
+		t.Fatalf("expected 2 recorded, got %d", len(resp.Recorded))
+	}
+}
+
+// D32 fix #7: validation failures fail fast before any write.
+func TestDiscussion_BatchSubmitConfirmation_RejectsEmptyItems(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	_, err := svc.BatchSubmitConfirmation(context.Background(), BatchSubmitConfirmationReq{
+		SessionID: "sid",
+		Items:     []BatchSubmitConfirmationItem{},
+	})
+	if err == nil {
+		t.Fatal("expected validation error on empty items")
+	}
+}
+
+func TestDiscussion_BatchSubmitConfirmation_BadStanceRejected(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	_, err := svc.BatchSubmitConfirmation(context.Background(), BatchSubmitConfirmationReq{
+		SessionID: "sid",
+		Items: []BatchSubmitConfirmationItem{
+			{LeaseID: "l", Stance: "maybe", Reason: "r"},
+		},
+	})
+	if err == nil {
+		t.Fatal("expected validation error on bad stance")
+	}
+}
+
 func TestDiscussion_TerminalCannotPause(t *testing.T) {
 	store := newMockDiscussionStore()
 	svc := NewDiscussionService(store)
