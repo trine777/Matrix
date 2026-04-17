@@ -1115,6 +1115,19 @@ type UserAreaRole struct {
 	GrantedAt       time.Time   `json:"granted_at"`
 }
 
+type WebhookEvent struct {
+	EventID    string          `json:"event_id"`
+	Source     string          `json:"source"`
+	EventType  string          `json:"event_type"`
+	DeliveryID pgtype.Text     `json:"delivery_id"`
+	CommitSha  pgtype.Text     `json:"commit_sha"`
+	Action     pgtype.Text     `json:"action"`
+	Conclusion pgtype.Text     `json:"conclusion"`
+	TargetUrl  pgtype.Text     `json:"target_url"`
+	Payload    json.RawMessage `json:"payload"`
+	ReceivedAt time.Time       `json:"received_at"`
+}
+
 type WorkflowTemplate struct {
 	WorkflowTemplateID string             `json:"workflow_template_id"`
 	WorkflowKey        string             `json:"workflow_key"`

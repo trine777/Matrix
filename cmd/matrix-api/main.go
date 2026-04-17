@@ -45,6 +45,7 @@ func main() {
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
+	var webhookSvc *service.WebhookService
 	var reaperCancel context.CancelFunc
 
 	if cfg.DatabaseURL != "" {
@@ -126,6 +127,14 @@ func main() {
 		cockpitSvc = service.NewCockpitService(cockpitStore)
 		cockpitSvc.SetTokenService(tokenSvc)
 
+		// P1.2: inbound CI/deploy webhook receivers (GitHub → Matrix).
+		webhookStore := pgstore.NewWebhookStore(pool, repo)
+		webhookSvc = service.NewWebhookService(
+			webhookStore,
+			os.Getenv("GITHUB_WEBHOOK_SECRET"),
+			nil,
+		)
+
 		// Start background reaper with cancellable context.
 		reaperStore := pgstore.NewReaperStore(pool)
 		reaper := worker.NewReaper(reaperStore, cfg.ReaperInterval)
@@ -169,6 +178,9 @@ func main() {
 	if boxSvc != nil {
 		handler.RegisterBoxRoutes(mux, boxSvc)
 		handler.RegisterBoxAdminRoutes(mux, boxSvc)
+	}
+	if webhookSvc != nil {
+		handler.RegisterWebhookRoutes(mux, webhookSvc)
 	}
 
 	// v0.1a: Agent Mesh routes (with middleware)
