@@ -581,6 +581,26 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 		}
 	}
 
+	// D29 P4 read side: full artifact history with audit_meta.
+	arts, err := New(s.pool).ListArtifactsByTaskID(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	artItems := make([]service.TaskArtifactItem, len(arts))
+	for i, a := range arts {
+		artItems[i] = service.TaskArtifactItem{
+			ArtifactID:       a.ArtifactID,
+			InstanceID:       a.InstanceID,
+			NodeID:           a.NodeID,
+			ArtifactType:     a.ArtifactType,
+			Revision:         int(a.ArtifactRevision),
+			ContentHash:      a.ContentHash,
+			CreatedByAgentID: a.CreatedByAgentID.String,
+			AuditMeta:        a.AuditMeta,
+			CreatedAt:        a.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+
 	// Generate warnings for abnormal states.
 	var warnings []string
 	for _, inst := range instances {
@@ -608,6 +628,7 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 		CreatedAt:               t.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:               t.UpdatedAt.UTC().Format(time.RFC3339),
 		Instances:               instItems,
+		Artifacts:               artItems,
 		Warnings:                warnings,
 	}, nil
 }

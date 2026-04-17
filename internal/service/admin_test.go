@@ -1117,6 +1117,44 @@ func TestGetTaskDetail_MissingTaskID(t *testing.T) {
 	assertValidationErr(t, err, "task_id")
 }
 
+// D29 P4: artifacts with audit_meta are surfaced via GetTaskDetail.
+func TestGetTaskDetail_ArtifactsExposed(t *testing.T) {
+	store := newMockStore()
+	store.taskDetails = map[string]*TaskDetail{
+		"t-art": {
+			TaskID: "t-art",
+			Artifacts: []TaskArtifactItem{
+				{
+					ArtifactID:   "art-1",
+					InstanceID:   "inst-1",
+					NodeID:       "n-fdes",
+					ArtifactType: "artifact",
+					Revision:     1,
+					ContentHash:  "abc123",
+					AuditMeta:    raw(`{"commit_sha":"c0ffee","changed_files":["x.go"]}`),
+					CreatedAt:    "2026-04-17T00:00:00Z",
+				},
+			},
+		},
+	}
+	svc := NewAdminService(store)
+
+	detail, err := svc.GetTaskDetail(context.Background(), "t-art")
+	if err != nil {
+		t.Fatalf("unexpected: %v", err)
+	}
+	if len(detail.Artifacts) != 1 {
+		t.Fatalf("want 1 artifact, got %d", len(detail.Artifacts))
+	}
+	got := detail.Artifacts[0]
+	if got.ArtifactID != "art-1" || got.ContentHash != "abc123" {
+		t.Fatalf("artifact fields mismatch: %+v", got)
+	}
+	if len(got.AuditMeta) == 0 {
+		t.Fatal("expected audit_meta to be populated")
+	}
+}
+
 func TestGetTaskDetail_NotFound(t *testing.T) {
 	svc := NewAdminService(newMockStore())
 	_, err := svc.GetTaskDetail(context.Background(), "nonexistent")

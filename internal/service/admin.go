@@ -740,6 +740,21 @@ type TaskInstanceItem struct {
 	CreatedAt   string `json:"created_at"`
 }
 
+// TaskArtifactItem is the D29 P4 read-side projection: every artifact emitted
+// for a task, with its full audit_meta so a remote caller can reconstruct the
+// engineering trail without a second round-trip.
+type TaskArtifactItem struct {
+	ArtifactID       string          `json:"artifact_id"`
+	InstanceID       string          `json:"instance_id"`
+	NodeID           string          `json:"node_id"`
+	ArtifactType     string          `json:"artifact_type"`
+	Revision         int             `json:"revision"`
+	ContentHash      string          `json:"content_hash"`
+	CreatedByAgentID string          `json:"created_by_agent_id,omitempty"`
+	AuditMeta        json.RawMessage `json:"audit_meta,omitempty"`
+	CreatedAt        string          `json:"created_at"`
+}
+
 type TaskDetail struct {
 	TaskID                  string             `json:"task_id"`
 	TaskType                string             `json:"task_type"`
@@ -750,6 +765,7 @@ type TaskDetail struct {
 	CreatedAt               string             `json:"created_at"`
 	UpdatedAt               string             `json:"updated_at"`
 	Instances               []TaskInstanceItem `json:"instances"`
+	Artifacts               []TaskArtifactItem `json:"artifacts"`
 	Warnings                []string           `json:"warnings,omitempty"`
 }
 
