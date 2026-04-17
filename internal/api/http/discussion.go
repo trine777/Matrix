@@ -193,10 +193,14 @@ func (h *discussionHandler) submitConfirmation(w http.ResponseWriter, r *http.Re
 }
 
 // D32 fix #7: record many stances in one call.
+// Batch is a coordinator/owner convenience, so prefer X-Caller-ID
+// (the session owner). If only X-Agent-ID is set, the service will
+// fall through to the per-lease caller check (allowing an agent to
+// batch-submit stances for leases it already holds).
 func (h *discussionHandler) batchSubmitConfirmation(w http.ResponseWriter, r *http.Request) {
-	agent := agentID(r)
-	if agent == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+	caller := callerID(r) // prefer X-Caller-ID
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
 		return
 	}
 	var req service.BatchSubmitConfirmationReq
@@ -204,7 +208,7 @@ func (h *discussionHandler) batchSubmitConfirmation(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = agent
+	req.CallerID = caller
 	resp, err := h.svc.BatchSubmitConfirmation(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)

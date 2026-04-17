@@ -655,14 +655,31 @@ func (s *DiscussionService) BatchSubmitConfirmation(ctx context.Context, req Bat
 			return nil, &ValidationError{Field: fmt.Sprintf("items[%d].reason", i), Message: "required (all stances must include reason)"}
 		}
 	}
+
+	// D32 fix #7 semantics: batch is primarily a coordinator/owner convenience.
+	// If the caller is the session owner, skip per-lease caller matching so the
+	// owner can record stances on behalf of each seat. Otherwise each item's
+	// lease must be owned by the caller (same rule as SubmitConfirmation).
+	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	isOwner := req.CallerID != "" && session.OwnerID == req.CallerID
+
 	resp := &BatchSubmitConfirmationResp{Recorded: make([]*ConfirmationInfo, 0, len(req.Items))}
 	for _, it := range req.Items {
+		itemCaller := req.CallerID
+		if isOwner {
+			// Owner-override: clear the caller so SubmitConfirmation/validateLease
+			// accepts any lease in this session without the "caller owns lease" check.
+			itemCaller = ""
+		}
 		info, err := s.SubmitConfirmation(ctx, SubmitConfirmationReq{
 			SessionID: req.SessionID,
 			LeaseID:   it.LeaseID,
 			Stance:    it.Stance,
 			Reason:    it.Reason,
-			CallerID:  req.CallerID,
+			CallerID:  itemCaller,
 		})
 		if err != nil {
 			// Partial success: return what was recorded plus the error so the
