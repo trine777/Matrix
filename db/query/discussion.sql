@@ -72,6 +72,9 @@ SELECT * FROM seat_leases WHERE lease_id = $1;
 -- name: GetActiveLeasesBySession :many
 SELECT * FROM seat_leases WHERE session_id = $1 AND released_at IS NULL ORDER BY seat_role, seat_instance_index;
 
+-- name: GetAllLeasesBySession :many
+SELECT * FROM seat_leases WHERE session_id = $1 ORDER BY seat_role, seat_instance_index;
+
 -- name: CountActiveLeasesByRole :one
 SELECT COUNT(*) FROM seat_leases WHERE session_id = $1 AND seat_role = $2 AND released_at IS NULL;
 
@@ -146,4 +149,42 @@ SELECT ri.*, t.topic_id as disc_topic_id, t.title as topic_title, t.question as 
        t.evidence_refs as topic_evidence_refs, t.owner_id as topic_owner_id
 FROM room_instances ri
 LEFT JOIN topics t ON ri.topic_id = t.topic_id
+WHERE ri.instance_id = $1;
+
+-- name: CreateSeatInvitation :exec
+INSERT INTO seat_invitations (
+    invite_id, session_id, seat_role, persona, created_by,
+    token_hash, status, expires_at
+) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7);
+
+-- name: RedeemSeatInvitation :one
+UPDATE seat_invitations
+   SET status = 'redeemed', redeemed_by = $2, redeemed_at = now()
+ WHERE token_hash = $1
+   AND status = 'pending'
+   AND expires_at > now()
+RETURNING *;
+
+-- name: GetSeatInvitation :one
+SELECT * FROM seat_invitations WHERE invite_id = $1;
+
+-- name: RevokeSeatInvitation :exec
+UPDATE seat_invitations
+   SET status = 'revoked'
+ WHERE invite_id = $1 AND status = 'pending';
+
+-- name: ListSeatInvitationsBySession :many
+SELECT * FROM seat_invitations
+ WHERE session_id = $1
+ ORDER BY created_at DESC;
+
+-- name: GetSessionChairAgentID :one
+SELECT agent_id FROM seat_leases
+ WHERE session_id = $1 AND seat_role = 'chair' AND released_at IS NULL
+ LIMIT 1;
+
+-- name: GetTopicOwnerBySession :one
+SELECT t.owner_id
+FROM room_instances ri
+JOIN topics t ON t.discussion_task_id = ri.task_id
 WHERE ri.instance_id = $1;

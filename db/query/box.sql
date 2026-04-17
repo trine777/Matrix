@@ -21,8 +21,8 @@ UPDATE boxes SET status = 'archived'
 WHERE box_id = $1 AND status IN ('active', 'sealed');
 
 -- name: CreateBoxItem :one
-INSERT INTO box_items (item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_at, status)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), 'available')
+INSERT INTO box_items (item_id, box_id, source_type, source_ref, format, content, content_hash, blob_ref, metadata, stored_by, stored_at, status)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), 'available')
 RETURNING *;
 
 -- name: ListBoxItems :many

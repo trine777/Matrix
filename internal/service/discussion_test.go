@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // --- Mock DiscussionStore ---
@@ -23,6 +26,13 @@ type mockDiscussionStore struct {
 	activeDiscRTs   map[string]int // agent_id -> count of active discussion runtimes
 	roleCount       map[string]int // session:role -> count
 
+	// D31: Invitations.
+	invites      map[string]*SeatInvitationInfo // invite_id -> info
+	inviteHashes map[string]string              // invite_id -> token_hash
+	// joinSeatFailAgent: if non-empty, JoinSeatAtomic returns an error when
+	// called for this agent_id (used to test compensation path).
+	joinSeatFailAgent string
+
 	transitions []DiscussionTransition
 }
 
@@ -38,6 +48,8 @@ func newMockDiscussionStore() *mockDiscussionStore {
 		runtimes:        make(map[string]*AgentRuntimeInfo),
 		activeDiscRTs:   make(map[string]int),
 		roleCount:       make(map[string]int),
+		invites:         make(map[string]*SeatInvitationInfo),
+		inviteHashes:    make(map[string]string),
 	}
 }
 
@@ -149,6 +161,9 @@ func (m *mockDiscussionStore) GetSeatLease(_ context.Context, leaseID string) (*
 func (m *mockDiscussionStore) JoinSeatAtomic(_ context.Context, agentID string, runtimeP CreateAgentRuntimeParams, leaseP CreateSeatLeaseParams) (*AgentRuntimeInfo, *SeatLeaseInfo, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.joinSeatFailAgent != "" && m.joinSeatFailAgent == agentID {
+		return nil, nil, fmt.Errorf("injected join-seat failure")
+	}
 	// Check lineage exclusivity.
 	if m.activeDiscRTs[agentID] > 0 {
 		return nil, nil, fmt.Errorf("agent lineage %s already has an active discussion runtime", agentID)
@@ -368,6 +383,113 @@ func (m *mockDiscussionStore) CheckIdempotency(_ context.Context, key, _ string)
 
 func (m *mockDiscussionStore) RecordIdempotency(_ context.Context, _, _, _ string, _ json.RawMessage, _ int) error {
 	return nil
+}
+
+// --- D31 Invitation mock methods ---
+
+func (m *mockDiscussionStore) CreateSeatInvitation(_ context.Context, p CreateSeatInvitationParams) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	personaCopy := append(json.RawMessage(nil), p.Persona...)
+	m.invites[p.InviteID] = &SeatInvitationInfo{
+		InviteID:  p.InviteID,
+		SessionID: p.SessionID,
+		SeatRole:  p.SeatRole,
+		Persona:   personaCopy,
+		CreatedBy: p.CreatedBy,
+		Status:    "pending",
+		ExpiresAt: p.ExpiresAt,
+		CreatedAt: time.Now(),
+	}
+	// Track token_hash via a sidecar map keyed by invite_id.
+	m.inviteHashes[p.InviteID] = p.TokenHash
+	return nil
+}
+
+func (m *mockDiscussionStore) RedeemSeatInvitation(_ context.Context, tokenHash, agentID string) (*SeatInvitationInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, inv := range m.invites {
+		if m.inviteHashes[id] != tokenHash {
+			continue
+		}
+		if inv.Status != "pending" {
+			return nil, nil
+		}
+		if !inv.ExpiresAt.After(time.Now()) {
+			return nil, nil
+		}
+		inv.Status = "redeemed"
+		inv.RedeemedBy = agentID
+		now := time.Now()
+		inv.RedeemedAt = &now
+		// Return a copy.
+		cp := *inv
+		return &cp, nil
+	}
+	return nil, nil
+}
+
+func (m *mockDiscussionStore) GetSeatInvitation(_ context.Context, inviteID string) (*SeatInvitationInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[inviteID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	cp := *inv
+	return &cp, nil
+}
+
+func (m *mockDiscussionStore) RevokeSeatInvitation(_ context.Context, inviteID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[inviteID]
+	if !ok {
+		return nil // idempotent — store treats as no-op
+	}
+	if inv.Status == "pending" {
+		inv.Status = "revoked"
+	}
+	return nil
+}
+
+func (m *mockDiscussionStore) ListSeatInvitationsBySession(_ context.Context, sessionID string) ([]SeatInvitationInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []SeatInvitationInfo
+	for _, inv := range m.invites {
+		if inv.SessionID == sessionID {
+			out = append(out, *inv)
+		}
+	}
+	return out, nil
+}
+
+func (m *mockDiscussionStore) RevertRedeemedSeatInvitation(_ context.Context, inviteID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inv, ok := m.invites[inviteID]
+	if !ok {
+		return nil
+	}
+	if inv.Status == "redeemed" {
+		inv.Status = "pending"
+		inv.RedeemedBy = ""
+		inv.RedeemedAt = nil
+	}
+	return nil
+}
+
+func (m *mockDiscussionStore) GetSessionChairAgentID(_ context.Context, sessionID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.leases {
+		if l.SessionID == sessionID && l.SeatRole == "chair" && l.ReleasedAt == nil {
+			return l.AgentID, nil
+		}
+	}
+	return "", ErrNotFound
 }
 
 // --- Tests ---
@@ -821,5 +943,461 @@ func TestDiscussion_OwnerResolve_PausedSession(t *testing.T) {
 	}
 	if res.ResolutionType != "consensus" {
 		t.Fatalf("expected consensus, got %s", res.ResolutionType)
+	}
+}
+
+// --- D31: Seat Invitation tests ---
+
+// inviteTestSetup seats a chair agent so the chair can create invites, and
+// returns the chair's sessionID + chair leaseID.
+func inviteTestSetup(t *testing.T) (*DiscussionService, *mockDiscussionStore, string, string) {
+	t.Helper()
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	if _, err := svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-inv", Title: "T", Question: "Q?",
+		ExpectedOutputType: "decision", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("CreateTopic: %v", err)
+	}
+	confirmResp, err := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "top-inv", RoomDefinitionID: "room-1", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("ConfirmTopic: %v", err)
+	}
+	sid := confirmResp.SessionID
+	chairResp, err := svc.JoinSeat(ctx, JoinSeatReq{
+		SessionID: sid, SeatRole: "chair", AgentID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("JoinSeat chair: %v", err)
+	}
+	return svc, store, sid, chairResp.LeaseID
+}
+
+func samplePersona() Persona {
+	return Persona{
+		Name:         "marc-andreessen",
+		ShortDesc:    "VC with strong priors",
+		SystemPrompt: "You are Marc Andreessen. Speak bluntly.",
+		ModelHint:    "claude-opus-4-7",
+		Biases:       []string{"tech-optimism"},
+		DomainTags:   []string{"venture", "software"},
+		Extras:       map[string]string{"mood": "combative"},
+	}
+}
+
+func TestInvitation_Create_Chair_Succeeds(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	resp, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID:        sid,
+		SeatRole:         "expert",
+		Persona:          samplePersona(),
+		ExpiresInSeconds: 3600,
+		CallerID:         "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("CreateSeatInvitation: %v", err)
+	}
+	if resp.InviteID == "" || resp.InviteToken == "" {
+		t.Fatalf("expected invite_id and invite_token, got %+v", resp)
+	}
+	if !strings.HasPrefix(resp.InviteToken, "inv_") {
+		t.Fatalf("expected invite_ prefix, got %s", resp.InviteToken)
+	}
+	if resp.SeatRole != "expert" {
+		t.Fatalf("expected expert role, got %s", resp.SeatRole)
+	}
+	if resp.Persona.Name != "marc-andreessen" {
+		t.Fatalf("persona name mismatch: %s", resp.Persona.Name)
+	}
+}
+
+func TestInvitation_Create_Owner_Succeeds(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	// Owner (not chair) can also create an invite.
+	_, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID:        sid,
+		SeatRole:         "expert",
+		Persona:          samplePersona(),
+		ExpiresInSeconds: 3600,
+		CallerID:         "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("owner should be able to create invite: %v", err)
+	}
+}
+
+func TestInvitation_Create_NonChair_Forbidden(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	_, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID:        sid,
+		SeatRole:         "expert",
+		Persona:          samplePersona(),
+		ExpiresInSeconds: 3600,
+		CallerID:         "outsider",
+	})
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+}
+
+func TestInvitation_Create_TokenIsRandom(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	r1, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create 1: %v", err)
+	}
+	r2, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "critic", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create 2: %v", err)
+	}
+	if r1.InviteToken == r2.InviteToken {
+		t.Fatal("expected distinct tokens")
+	}
+	if r1.InviteID == r2.InviteID {
+		t.Fatal("expected distinct invite_ids")
+	}
+}
+
+func TestInvitation_Redeem_HappyPath(t *testing.T) {
+	svc, store, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+
+	resp, err := svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-expert",
+	})
+	if err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	if resp.LeaseID == "" {
+		t.Fatal("expected lease_id")
+	}
+	if resp.Persona.Name != "marc-andreessen" {
+		t.Fatalf("persona not passed through: %+v", resp.Persona)
+	}
+	if resp.SeatRole != "expert" {
+		t.Fatalf("seat_role mismatch: %s", resp.SeatRole)
+	}
+	if len(resp.InitialPowers) == 0 {
+		t.Fatal("expected initial_powers")
+	}
+	// Verify lease was actually created.
+	lease, err := store.GetSeatLease(ctx, resp.LeaseID)
+	if err != nil {
+		t.Fatalf("lease not in store: %v", err)
+	}
+	if lease.AgentID != "agent-expert" {
+		t.Fatalf("lease agent_id=%s, expected agent-expert", lease.AgentID)
+	}
+}
+
+func TestInvitation_Redeem_DoubleUseFails(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("first redeem: %v", err)
+	}
+	_, err = svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-other",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict on double-use, got %v", err)
+	}
+}
+
+func TestInvitation_Redeem_Expired(t *testing.T) {
+	svc, store, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Force-expire by rewriting the mock row.
+	store.mu.Lock()
+	store.invites[created.InviteID].ExpiresAt = time.Now().Add(-time.Hour)
+	store.mu.Unlock()
+
+	_, err = svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-expert",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for expired, got %v", err)
+	}
+}
+
+func TestInvitation_Redeem_Revoked(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := svc.RevokeSeatInvitation(ctx, "agent-chair", created.InviteID); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	_, err = svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-expert",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for revoked, got %v", err)
+	}
+}
+
+func TestInvitation_Redeem_WrongHash(t *testing.T) {
+	svc, _, _, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	_, err := svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: "inv_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+		AgentID:     "agent-x",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for unknown token, got %v", err)
+	}
+}
+
+func TestInvitation_Redeem_BadPrefix(t *testing.T) {
+	svc, _, _, _ := inviteTestSetup(t)
+	ctx := context.Background()
+	_, err := svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: "not-an-invite",
+		AgentID:     "agent-x",
+	})
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("expected ErrConflict for bad prefix, got %v", err)
+	}
+}
+
+func TestInvitation_Revoke_ByCreator_Succeeds(t *testing.T) {
+	svc, store, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := svc.RevokeSeatInvitation(ctx, "agent-chair", created.InviteID); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	store.mu.Lock()
+	got := store.invites[created.InviteID].Status
+	store.mu.Unlock()
+	if got != "revoked" {
+		t.Fatalf("expected status=revoked, got %s", got)
+	}
+}
+
+func TestInvitation_Revoke_ByNonCreator_Forbidden(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	err = svc.RevokeSeatInvitation(ctx, "outsider", created.InviteID)
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+}
+
+func TestInvitation_List_ReturnsSummary(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	_, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	items, err := svc.ListSeatInvitations(ctx, "agent-chair", sid)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %d", len(items))
+	}
+	if items[0].PersonaName != "marc-andreessen" {
+		t.Fatalf("persona_name not set: %+v", items[0])
+	}
+	if items[0].Status != "pending" {
+		t.Fatalf("status=%s", items[0].Status)
+	}
+}
+
+func TestInvitation_List_NonChairOrOwner_Forbidden(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+	_, err := svc.ListSeatInvitations(ctx, "outsider", sid)
+	if !errors.Is(err, ErrForbidden) {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+}
+
+func TestInvitation_PersonaPassthrough(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	// Use a persona with every field populated.
+	p := Persona{
+		Name:         "paul-graham",
+		ShortDesc:    "YC co-founder",
+		SystemPrompt: "Write like essays.",
+		ModelHint:    "sonnet-4",
+		Biases:       []string{"startup-focus", "bottom-up"},
+		DomainTags:   []string{"startups", "essays"},
+		Extras:       map[string]string{"tone": "measured", "style": "plain"},
+	}
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: p,
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	redeemed, err := svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-expert",
+	})
+	if err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	// Compare JSON round-trip.
+	wantJSON, _ := json.Marshal(p)
+	gotJSON, _ := json.Marshal(redeemed.Persona)
+	if string(wantJSON) != string(gotJSON) {
+		t.Fatalf("persona round-trip mismatch:\nwant=%s\ngot =%s", wantJSON, gotJSON)
+	}
+}
+
+func TestInvitation_PersonaTooLarge_Rejected(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	big := strings.Repeat("A", 9000)
+	_, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert",
+		Persona: Persona{
+			Name:         "huge",
+			SystemPrompt: big,
+		},
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for oversized persona, got %v", err)
+	}
+}
+
+func TestInvitation_ExpirySecondsOutOfRange_Rejected(t *testing.T) {
+	svc, _, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	// Too short.
+	_, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 30, CallerID: "agent-chair",
+	})
+	var ve *ValidationError
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for 30s, got %v", err)
+	}
+
+	// Too long.
+	_, err = svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 8 * 24 * 3600, CallerID: "agent-chair",
+	})
+	if !errors.As(err, &ve) {
+		t.Fatalf("expected ValidationError for 8d, got %v", err)
+	}
+}
+
+func TestInvitation_Redeem_CompensationOnJoinFailure(t *testing.T) {
+	svc, store, sid, _ := inviteTestSetup(t)
+	ctx := context.Background()
+
+	created, err := svc.CreateSeatInvitation(ctx, CreateInviteReq{
+		SessionID: sid, SeatRole: "expert", Persona: samplePersona(),
+		ExpiresInSeconds: 3600, CallerID: "agent-chair",
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Force JoinSeatAtomic to fail for this agent.
+	store.mu.Lock()
+	store.joinSeatFailAgent = "agent-x"
+	store.mu.Unlock()
+
+	_, err = svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-x",
+	})
+	if err == nil {
+		t.Fatal("expected redeem to fail (join injection)")
+	}
+	// Invite should have been reverted to pending.
+	store.mu.Lock()
+	status := store.invites[created.InviteID].Status
+	store.joinSeatFailAgent = ""
+	store.mu.Unlock()
+	if status != "pending" {
+		t.Fatalf("expected invite to be reverted to pending, got %s", status)
+	}
+	// And now a valid agent should be able to redeem.
+	if _, err := svc.RedeemSeatInvitation(ctx, RedeemInviteReq{
+		InviteToken: created.InviteToken, AgentID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("redeem after compensation: %v", err)
 	}
 }

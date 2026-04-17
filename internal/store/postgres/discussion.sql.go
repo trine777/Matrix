@@ -250,6 +250,36 @@ func (q *Queries) CreateResolution(ctx context.Context, arg CreateResolutionPara
 	return i, err
 }
 
+const createSeatInvitation = `-- name: CreateSeatInvitation :exec
+INSERT INTO seat_invitations (
+    invite_id, session_id, seat_role, persona, created_by,
+    token_hash, status, expires_at
+) VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7)
+`
+
+type CreateSeatInvitationParams struct {
+	InviteID  string          `json:"invite_id"`
+	SessionID string          `json:"session_id"`
+	SeatRole  string          `json:"seat_role"`
+	Persona   json.RawMessage `json:"persona"`
+	CreatedBy string          `json:"created_by"`
+	TokenHash string          `json:"token_hash"`
+	ExpiresAt time.Time       `json:"expires_at"`
+}
+
+func (q *Queries) CreateSeatInvitation(ctx context.Context, arg CreateSeatInvitationParams) error {
+	_, err := q.db.Exec(ctx, createSeatInvitation,
+		arg.InviteID,
+		arg.SessionID,
+		arg.SeatRole,
+		arg.Persona,
+		arg.CreatedBy,
+		arg.TokenHash,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
 const createSeatLease = `-- name: CreateSeatLease :one
 INSERT INTO seat_leases (lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, last_heartbeat, ttl, grace_period)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now(), now(), $11, $12)
@@ -417,34 +447,6 @@ func (q *Queries) FinalizeResolution(ctx context.Context, resolutionID string) e
 	return err
 }
 
-const getAllLeasesBySession = `-- name: GetAllLeasesBySession :many
-SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 ORDER BY seat_role, seat_instance_index
-`
-
-func (q *Queries) GetAllLeasesBySession(ctx context.Context, sessionID string) ([]SeatLease, error) {
-	rows, err := q.db.Query(ctx, getAllLeasesBySession, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []SeatLease{}
-	for rows.Next() {
-		var i SeatLease
-		if err := rows.Scan(
-			&i.LeaseID, &i.RuntimeID, &i.SessionID, &i.SeatID, &i.SeatRole, &i.SeatVersion,
-			&i.AgentID, &i.SeatInstanceIndex, &i.Powers, &i.ReadinessProfile,
-			&i.GrantedAt, &i.ReleasedAt, &i.ReleaseReason, &i.LastHeartbeat, &i.Ttl, &i.GracePeriod,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const getActiveLeasesBySession = `-- name: GetActiveLeasesBySession :many
 SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 AND released_at IS NULL ORDER BY seat_role, seat_instance_index
 `
@@ -525,6 +527,47 @@ func (q *Queries) GetAgentRuntime(ctx context.Context, runtimeID string) (AgentR
 	return i, err
 }
 
+const getAllLeasesBySession = `-- name: GetAllLeasesBySession :many
+SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE session_id = $1 ORDER BY seat_role, seat_instance_index
+`
+
+func (q *Queries) GetAllLeasesBySession(ctx context.Context, sessionID string) ([]SeatLease, error) {
+	rows, err := q.db.Query(ctx, getAllLeasesBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SeatLease{}
+	for rows.Next() {
+		var i SeatLease
+		if err := rows.Scan(
+			&i.LeaseID,
+			&i.RuntimeID,
+			&i.SessionID,
+			&i.SeatID,
+			&i.SeatRole,
+			&i.SeatVersion,
+			&i.AgentID,
+			&i.SeatInstanceIndex,
+			&i.Powers,
+			&i.ReadinessProfile,
+			&i.GrantedAt,
+			&i.ReleasedAt,
+			&i.ReleaseReason,
+			&i.LastHeartbeat,
+			&i.Ttl,
+			&i.GracePeriod,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getConfirmationsBySessionRevision = `-- name: GetConfirmationsBySessionRevision :many
 SELECT confirmation_id, session_id, lease_id, seat_role, seat_id, seat_instance_index, revision, stance, reason, created_at FROM discussion_confirmations WHERE session_id = $1 AND revision = $2 ORDER BY seat_role, seat_instance_index
 `
@@ -566,7 +609,7 @@ func (q *Queries) GetConfirmationsBySessionRevision(ctx context.Context, arg Get
 }
 
 const getDiscussionInstance = `-- name: GetDiscussionInstance :one
-SELECT ri.instance_id, ri.room_definition_id, ri.task_id, ri.requester_id, ri.revision, ri.workflow_path, ri.current_node, ri.completed_nodes, ri.retry_count, ri.status, ri.resumable, ri.blocked_reason, ri.blocked_at, ri.failure_reason, ri.path_resolution, ri.task_local_memory, ri.room_local_cache, ri.gate_status, ri.flags, ri.created_at, ri.updated_at, ri.pending_nodes, ri.owner_id, ri.paused_from, ri.round_count, ri.revision_count, ri.round_budget_effective, ri.revision_budget_effective, ri.extended_rounds, ri.session_type, ri.topic_id, t.topic_id as disc_topic_id, t.title as topic_title, t.question as topic_question,
+SELECT ri.instance_id, ri.room_definition_id, ri.task_id, ri.requester_id, ri.revision, ri.workflow_path, ri.current_node, ri.completed_nodes, ri.retry_count, ri.status, ri.resumable, ri.blocked_reason, ri.blocked_at, ri.failure_reason, ri.path_resolution, ri.task_local_memory, ri.room_local_cache, ri.gate_status, ri.flags, ri.created_at, ri.updated_at, ri.pending_nodes, ri.owner_id, ri.paused_from, ri.round_count, ri.revision_count, ri.round_budget_effective, ri.revision_budget_effective, ri.extended_rounds, ri.session_type, ri.topic_id, ri.flow_hints, ri.block_reason, t.topic_id as disc_topic_id, t.title as topic_title, t.question as topic_question,
        t.expected_output_type as topic_expected_output_type, t.constraints as topic_constraints,
        t.evidence_refs as topic_evidence_refs, t.owner_id as topic_owner_id
 FROM room_instances ri
@@ -606,6 +649,8 @@ type GetDiscussionInstanceRow struct {
 	ExtendedRounds          int32              `json:"extended_rounds"`
 	SessionType             string             `json:"session_type"`
 	TopicID                 pgtype.Text        `json:"topic_id"`
+	FlowHints               json.RawMessage    `json:"flow_hints"`
+	BlockReason             pgtype.Text        `json:"block_reason"`
 	DiscTopicID             pgtype.Text        `json:"disc_topic_id"`
 	TopicTitle              pgtype.Text        `json:"topic_title"`
 	TopicQuestion           pgtype.Text        `json:"topic_question"`
@@ -650,6 +695,8 @@ func (q *Queries) GetDiscussionInstance(ctx context.Context, instanceID string) 
 		&i.ExtendedRounds,
 		&i.SessionType,
 		&i.TopicID,
+		&i.FlowHints,
+		&i.BlockReason,
 		&i.DiscTopicID,
 		&i.TopicTitle,
 		&i.TopicQuestion,
@@ -746,6 +793,29 @@ func (q *Queries) GetResolutionBySession(ctx context.Context, sessionID string) 
 	return i, err
 }
 
+const getSeatInvitation = `-- name: GetSeatInvitation :one
+SELECT invite_id, session_id, seat_role, persona, created_by, token_hash, status, expires_at, redeemed_by, redeemed_at, created_at FROM seat_invitations WHERE invite_id = $1
+`
+
+func (q *Queries) GetSeatInvitation(ctx context.Context, inviteID string) (SeatInvitation, error) {
+	row := q.db.QueryRow(ctx, getSeatInvitation, inviteID)
+	var i SeatInvitation
+	err := row.Scan(
+		&i.InviteID,
+		&i.SessionID,
+		&i.SeatRole,
+		&i.Persona,
+		&i.CreatedBy,
+		&i.TokenHash,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.RedeemedBy,
+		&i.RedeemedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getSeatLease = `-- name: GetSeatLease :one
 SELECT lease_id, runtime_id, session_id, seat_id, seat_role, seat_version, agent_id, seat_instance_index, powers, readiness_profile, granted_at, released_at, release_reason, last_heartbeat, ttl, grace_period FROM seat_leases WHERE lease_id = $1
 `
@@ -772,6 +842,19 @@ func (q *Queries) GetSeatLease(ctx context.Context, leaseID string) (SeatLease, 
 		&i.GracePeriod,
 	)
 	return i, err
+}
+
+const getSessionChairAgentID = `-- name: GetSessionChairAgentID :one
+SELECT agent_id FROM seat_leases
+ WHERE session_id = $1 AND seat_role = 'chair' AND released_at IS NULL
+ LIMIT 1
+`
+
+func (q *Queries) GetSessionChairAgentID(ctx context.Context, sessionID string) (string, error) {
+	row := q.db.QueryRow(ctx, getSessionChairAgentID, sessionID)
+	var agent_id string
+	err := row.Scan(&agent_id)
+	return agent_id, err
 }
 
 const getSpeechesBySession = `-- name: GetSpeechesBySession :many
@@ -833,6 +916,20 @@ func (q *Queries) GetTopic(ctx context.Context, topicID string) (Topic, error) {
 	return i, err
 }
 
+const getTopicOwnerBySession = `-- name: GetTopicOwnerBySession :one
+SELECT t.owner_id
+FROM room_instances ri
+JOIN topics t ON t.discussion_task_id = ri.task_id
+WHERE ri.instance_id = $1
+`
+
+func (q *Queries) GetTopicOwnerBySession(ctx context.Context, instanceID string) (string, error) {
+	row := q.db.QueryRow(ctx, getTopicOwnerBySession, instanceID)
+	var owner_id string
+	err := row.Scan(&owner_id)
+	return owner_id, err
+}
+
 const incrementRevisionCount = `-- name: IncrementRevisionCount :exec
 UPDATE room_instances SET revision_count = revision_count + 1 WHERE instance_id = $1
 `
@@ -849,6 +946,44 @@ UPDATE room_instances SET round_count = round_count + 1 WHERE instance_id = $1
 func (q *Queries) IncrementRoundCount(ctx context.Context, instanceID string) error {
 	_, err := q.db.Exec(ctx, incrementRoundCount, instanceID)
 	return err
+}
+
+const listSeatInvitationsBySession = `-- name: ListSeatInvitationsBySession :many
+SELECT invite_id, session_id, seat_role, persona, created_by, token_hash, status, expires_at, redeemed_by, redeemed_at, created_at FROM seat_invitations
+ WHERE session_id = $1
+ ORDER BY created_at DESC
+`
+
+func (q *Queries) ListSeatInvitationsBySession(ctx context.Context, sessionID string) ([]SeatInvitation, error) {
+	rows, err := q.db.Query(ctx, listSeatInvitationsBySession, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SeatInvitation{}
+	for rows.Next() {
+		var i SeatInvitation
+		if err := rows.Scan(
+			&i.InviteID,
+			&i.SessionID,
+			&i.SeatRole,
+			&i.Persona,
+			&i.CreatedBy,
+			&i.TokenHash,
+			&i.Status,
+			&i.ExpiresAt,
+			&i.RedeemedBy,
+			&i.RedeemedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTopicsByOwner = `-- name: ListTopicsByOwner :many
@@ -927,6 +1062,39 @@ func (q *Queries) ListUnconfirmedTopicsByOwner(ctx context.Context, ownerID stri
 	return items, nil
 }
 
+const redeemSeatInvitation = `-- name: RedeemSeatInvitation :one
+UPDATE seat_invitations
+   SET status = 'redeemed', redeemed_by = $2, redeemed_at = now()
+ WHERE token_hash = $1
+   AND status = 'pending'
+   AND expires_at > now()
+RETURNING invite_id, session_id, seat_role, persona, created_by, token_hash, status, expires_at, redeemed_by, redeemed_at, created_at
+`
+
+type RedeemSeatInvitationParams struct {
+	TokenHash  string      `json:"token_hash"`
+	RedeemedBy pgtype.Text `json:"redeemed_by"`
+}
+
+func (q *Queries) RedeemSeatInvitation(ctx context.Context, arg RedeemSeatInvitationParams) (SeatInvitation, error) {
+	row := q.db.QueryRow(ctx, redeemSeatInvitation, arg.TokenHash, arg.RedeemedBy)
+	var i SeatInvitation
+	err := row.Scan(
+		&i.InviteID,
+		&i.SessionID,
+		&i.SeatRole,
+		&i.Persona,
+		&i.CreatedBy,
+		&i.TokenHash,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.RedeemedBy,
+		&i.RedeemedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const releaseAgentRuntime = `-- name: ReleaseAgentRuntime :exec
 UPDATE agent_runtimes SET status = 'released', released_at = now(), active_lease_id = NULL, active_session = NULL, active_room = NULL
 WHERE runtime_id = $1
@@ -948,6 +1116,17 @@ type ReleaseSeatLeaseParams struct {
 
 func (q *Queries) ReleaseSeatLease(ctx context.Context, arg ReleaseSeatLeaseParams) error {
 	_, err := q.db.Exec(ctx, releaseSeatLease, arg.LeaseID, arg.ReleaseReason)
+	return err
+}
+
+const revokeSeatInvitation = `-- name: RevokeSeatInvitation :exec
+UPDATE seat_invitations
+   SET status = 'revoked'
+ WHERE invite_id = $1 AND status = 'pending'
+`
+
+func (q *Queries) RevokeSeatInvitation(ctx context.Context, inviteID string) error {
+	_, err := q.db.Exec(ctx, revokeSeatInvitation, inviteID)
 	return err
 }
 

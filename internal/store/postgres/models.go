@@ -1031,6 +1031,20 @@ type Seat struct {
 	CreatedAt       time.Time   `json:"created_at"`
 }
 
+type SeatInvitation struct {
+	InviteID   string             `json:"invite_id"`
+	SessionID  string             `json:"session_id"`
+	SeatRole   string             `json:"seat_role"`
+	Persona    json.RawMessage    `json:"persona"`
+	CreatedBy  string             `json:"created_by"`
+	TokenHash  string             `json:"token_hash"`
+	Status     string             `json:"status"`
+	ExpiresAt  time.Time          `json:"expires_at"`
+	RedeemedBy pgtype.Text        `json:"redeemed_by"`
+	RedeemedAt pgtype.Timestamptz `json:"redeemed_at"`
+	CreatedAt  time.Time          `json:"created_at"`
+}
+
 type SeatLease struct {
 	LeaseID           string             `json:"lease_id"`
 	RuntimeID         string             `json:"runtime_id"`

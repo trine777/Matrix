@@ -4,17 +4,24 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/windborneos/matrix/internal/service"
 )
 
 type discussionHandler struct {
-	svc *service.DiscussionService
+	svc           *service.DiscussionService
+	redeemLimiter *ipRateLimiter // optional; nil = no limit
 }
 
 // RegisterDiscussionRoutes registers the Discussion Room API endpoints.
 func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService) {
-	h := &discussionHandler{svc: svc}
+	h := &discussionHandler{
+		svc:           svc,
+		redeemLimiter: newIPRateLimiter(10, time.Minute),
+	}
 	mux.HandleFunc("POST /api/discussion/create-topic", h.createTopic)
 	mux.HandleFunc("POST /api/discussion/confirm-topic", h.confirmTopic)
 	mux.HandleFunc("POST /api/discussion/join-seat", h.joinSeat)
@@ -25,6 +32,12 @@ func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService
 	mux.HandleFunc("POST /api/discussion/resolve", h.resolve)
 	mux.HandleFunc("GET /api/discussion/get-session", h.getSession)
 	mux.HandleFunc("GET /api/discussion/list-topics", h.listTopics)
+
+	// D31: Seat invitations.
+	mux.HandleFunc("POST /api/discussion/invites", h.createInvite)
+	mux.HandleFunc("POST /api/discussion/invites/redeem", h.redeemInvite)
+	mux.HandleFunc("DELETE /api/discussion/invites/{invite_id}", h.revokeInvite)
+	mux.HandleFunc("GET /api/discussion/invites", h.listInvites)
 }
 
 // callerID extracts the caller identity from request headers.
@@ -246,4 +259,159 @@ func (h *discussionHandler) resolve(w http.ResponseWriter, r *http.Request) {
 // Reuses the same pattern as writePluginError.
 func writeDiscussionError(w http.ResponseWriter, err error) {
 	writePluginError(w, err) // Same error mapping — uses ValidationError, ErrForbidden, etc.
+}
+
+// --- D31: Seat Invitation handlers ---
+
+func (h *discussionHandler) createInvite(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		return
+	}
+	var req service.CreateInviteReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.CallerID = caller
+	resp, err := h.svc.CreateSeatInvitation(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *discussionHandler) redeemInvite(w http.ResponseWriter, r *http.Request) {
+	// Per-IP rate limit for redeem (applied at the HTTP layer, not service).
+	if h.redeemLimiter != nil {
+		key := clientIP(r)
+		if !h.redeemLimiter.Allow(key) {
+			writeError(w, http.StatusTooManyRequests, "rate limit exceeded")
+			return
+		}
+	}
+	caller := r.Header.Get("X-Agent-ID")
+	if caller == "" {
+		// Allow X-Caller-ID too (humans redeeming through the same endpoint).
+		caller = r.Header.Get("X-Caller-ID")
+	}
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID")
+		return
+	}
+	var req service.RedeemInviteReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.AgentID = caller
+	resp, err := h.svc.RedeemSeatInvitation(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *discussionHandler) revokeInvite(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		return
+	}
+	inviteID := r.PathValue("invite_id")
+	if inviteID == "" {
+		writeError(w, http.StatusBadRequest, "invite_id required")
+		return
+	}
+	if err := h.svc.RevokeSeatInvitation(r.Context(), caller, inviteID); err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked", "invite_id": inviteID})
+}
+
+func (h *discussionHandler) listInvites(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		return
+	}
+	sessionID := r.URL.Query().Get("session_id")
+	if sessionID == "" {
+		writeError(w, http.StatusBadRequest, "session_id query param required")
+		return
+	}
+	items, err := h.svc.ListSeatInvitations(r.Context(), caller, sessionID)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	if items == nil {
+		items = []service.InviteSummary{}
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+// --- IP rate limiter (hand-rolled token bucket, no new deps) ---
+
+type ipRateLimiter struct {
+	mu       sync.Mutex
+	buckets  map[string]*tokenBucket
+	capacity int
+	window   time.Duration
+}
+
+type tokenBucket struct {
+	tokens    int
+	lastRefil time.Time
+}
+
+func newIPRateLimiter(capacity int, window time.Duration) *ipRateLimiter {
+	return &ipRateLimiter{
+		buckets:  make(map[string]*tokenBucket),
+		capacity: capacity,
+		window:   window,
+	}
+}
+
+// Allow returns true if the request for key is permitted. Thread-safe.
+func (l *ipRateLimiter) Allow(key string) bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	b, ok := l.buckets[key]
+	if !ok {
+		l.buckets[key] = &tokenBucket{tokens: l.capacity - 1, lastRefil: now}
+		return true
+	}
+	elapsed := now.Sub(b.lastRefil)
+	// Refill at a rate of capacity tokens per window.
+	refill := int(elapsed * time.Duration(l.capacity) / l.window)
+	if refill > 0 {
+		b.tokens += refill
+		if b.tokens > l.capacity {
+			b.tokens = l.capacity
+		}
+		b.lastRefil = now
+	}
+	if b.tokens <= 0 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// clientIP picks the remote IP (strips the port). Falls back to RemoteAddr.
+func clientIP(r *http.Request) string {
+	addr := r.RemoteAddr
+	if i := strings.LastIndex(addr, ":"); i >= 0 {
+		return addr[:i]
+	}
+	return addr
 }

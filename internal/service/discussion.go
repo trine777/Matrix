@@ -64,6 +64,21 @@ type DiscussionStore interface {
 	// Idempotency
 	CheckIdempotency(ctx context.Context, key, bodyHash string) (*IdempotencyHit, error)
 	RecordIdempotency(ctx context.Context, key, endpoint, bodyHash string, response json.RawMessage, statusCode int) error
+
+	// D31: Seat invitations
+	CreateSeatInvitation(ctx context.Context, p CreateSeatInvitationParams) error
+	// RedeemSeatInvitation atomically updates a pending, non-expired invite to redeemed
+	// and returns the row. Returns nil info if no eligible row.
+	RedeemSeatInvitation(ctx context.Context, tokenHash, agentID string) (*SeatInvitationInfo, error)
+	GetSeatInvitation(ctx context.Context, inviteID string) (*SeatInvitationInfo, error)
+	RevokeSeatInvitation(ctx context.Context, inviteID string) error
+	ListSeatInvitationsBySession(ctx context.Context, sessionID string) ([]SeatInvitationInfo, error)
+	// RevertRedeemedSeatInvitation marks a redeemed invite back to pending
+	// (compensation path when the subsequent JoinSeat fails).
+	RevertRedeemedSeatInvitation(ctx context.Context, inviteID string) error
+	// GetSessionChairAgentID returns the agent_id of the active chair lease,
+	// or ("", ErrNotFound) if none.
+	GetSessionChairAgentID(ctx context.Context, sessionID string) (string, error)
 }
 
 // --- DTO types for DiscussionStore ---

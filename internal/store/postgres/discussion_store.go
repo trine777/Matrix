@@ -965,6 +965,105 @@ func closeDiscussionTask(ctx context.Context, tx pgx.Tx, taskID string) {
 	}
 }
 
+// --- D31 Seat Invitations ---
+
+func (s *DiscussionStore) CreateSeatInvitation(ctx context.Context, p service.CreateSeatInvitationParams) error {
+	q := New(s.pool)
+	return q.CreateSeatInvitation(ctx, CreateSeatInvitationParams{
+		InviteID:  p.InviteID,
+		SessionID: p.SessionID,
+		SeatRole:  p.SeatRole,
+		Persona:   p.Persona,
+		CreatedBy: p.CreatedBy,
+		TokenHash: p.TokenHash,
+		ExpiresAt: p.ExpiresAt,
+	})
+}
+
+func (s *DiscussionStore) RedeemSeatInvitation(ctx context.Context, tokenHash, agentID string) (*service.SeatInvitationInfo, error) {
+	q := New(s.pool)
+	row, err := q.RedeemSeatInvitation(ctx, RedeemSeatInvitationParams{
+		TokenHash:  tokenHash,
+		RedeemedBy: pgtype.Text{String: agentID, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// No eligible row (wrong hash, expired, already redeemed, or revoked).
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return seatInvitationToInfo(&row), nil
+}
+
+func (s *DiscussionStore) GetSeatInvitation(ctx context.Context, inviteID string) (*service.SeatInvitationInfo, error) {
+	q := New(s.pool)
+	row, err := q.GetSeatInvitation(ctx, inviteID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, service.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return seatInvitationToInfo(&row), nil
+}
+
+func (s *DiscussionStore) RevokeSeatInvitation(ctx context.Context, inviteID string) error {
+	q := New(s.pool)
+	return q.RevokeSeatInvitation(ctx, inviteID)
+}
+
+func (s *DiscussionStore) ListSeatInvitationsBySession(ctx context.Context, sessionID string) ([]service.SeatInvitationInfo, error) {
+	q := New(s.pool)
+	rows, err := q.ListSeatInvitationsBySession(ctx, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]service.SeatInvitationInfo, len(rows))
+	for i := range rows {
+		out[i] = *seatInvitationToInfo(&rows[i])
+	}
+	return out, nil
+}
+
+// RevertRedeemedSeatInvitation marks a redeemed invite back to pending (compensation).
+func (s *DiscussionStore) RevertRedeemedSeatInvitation(ctx context.Context, inviteID string) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE seat_invitations
+            SET status='pending', redeemed_by=NULL, redeemed_at=NULL
+          WHERE invite_id=$1 AND status='redeemed'`,
+		inviteID)
+	return err
+}
+
+func (s *DiscussionStore) GetSessionChairAgentID(ctx context.Context, sessionID string) (string, error) {
+	q := New(s.pool)
+	id, err := q.GetSessionChairAgentID(ctx, sessionID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", service.ErrNotFound
+	}
+	return id, err
+}
+
+func seatInvitationToInfo(i *SeatInvitation) *service.SeatInvitationInfo {
+	info := &service.SeatInvitationInfo{
+		InviteID:   i.InviteID,
+		SessionID:  i.SessionID,
+		SeatRole:   i.SeatRole,
+		Persona:    i.Persona,
+		CreatedBy:  i.CreatedBy,
+		Status:     i.Status,
+		ExpiresAt:  i.ExpiresAt,
+		RedeemedBy: i.RedeemedBy.String,
+		CreatedAt:  i.CreatedAt,
+	}
+	if i.RedeemedAt.Valid {
+		t := i.RedeemedAt.Time
+		info.RedeemedAt = &t
+	}
+	return info
+}
+
 // --- Mapping helpers ---
 
 func topicToInfo(t *Topic) *service.TopicInfo {
