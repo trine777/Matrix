@@ -1,3 +1,7 @@
+-- 015_discussion_gate_approvals.up.sql
+-- D26 discussion gate: track node-level multi-agent review approvals.
+-- Idempotent: safe to re-run.
+
 CREATE TABLE IF NOT EXISTS discussion_gate_approvals (
     approval_id           TEXT        PRIMARY KEY,
     instance_id           TEXT        NOT NULL REFERENCES room_instances(instance_id),
@@ -11,9 +15,11 @@ CREATE TABLE IF NOT EXISTS discussion_gate_approvals (
     superseded            BOOLEAN     NOT NULL DEFAULT false,
     created_at            TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE UNIQUE INDEX idx_gate_approvals_active
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_gate_approvals_active
     ON discussion_gate_approvals (instance_id, node_id, gate_id)
     WHERE superseded = false;
-CREATE INDEX idx_gate_approvals_lookup
+
+CREATE INDEX IF NOT EXISTS idx_gate_approvals_lookup
     ON discussion_gate_approvals (instance_id, node_id, gate_id, artifact_id, status)
     WHERE superseded = false;
