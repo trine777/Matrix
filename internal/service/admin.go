@@ -436,15 +436,30 @@ func (s *AdminService) RegisterRoom(ctx context.Context, req RegisterRoomReq) er
 		return validationErr("accepted_task_types", "must have at least one entry")
 	}
 
+	// D32 fix #2: discussion rooms don't run workflows — their seats are the
+	// participation model. Detect via accepted_task_types and accept empty
+	// workflow_paths in that case.
+	isDiscussion := false
+	for _, t := range req.AcceptedTaskTypes {
+		if t == "discussion" {
+			isDiscussion = true
+			break
+		}
+	}
+
 	// Parse and validate workflow_paths references.
 	var pathRefs []WorkflowPathRef
 	if len(req.WorkflowPaths) == 0 {
-		return validationErr("workflow_paths", "required")
-	}
-	if err := json.Unmarshal(req.WorkflowPaths, &pathRefs); err != nil {
+		if isDiscussion {
+			// Coerce null/omitted to `[]` so downstream insert is valid JSON.
+			req.WorkflowPaths = json.RawMessage(`[]`)
+		} else {
+			return validationErr("workflow_paths", "required (discussion rooms with accepted_task_types=[\"discussion\"] may omit)")
+		}
+	} else if err := json.Unmarshal(req.WorkflowPaths, &pathRefs); err != nil {
 		return validationErr("workflow_paths", "must be an array of objects with workflow_template_id")
 	}
-	if len(pathRefs) == 0 {
+	if !isDiscussion && len(pathRefs) == 0 {
 		return validationErr("workflow_paths", "must have at least one workflow path")
 	}
 	for _, ref := range pathRefs {

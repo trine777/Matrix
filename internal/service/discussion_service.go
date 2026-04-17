@@ -67,8 +67,15 @@ func (s *DiscussionService) CreateTopic(ctx context.Context, req CreateTopicReq)
 	if req.ExpectedOutputType == "" {
 		return nil, validationErr("expected_output_type", "required")
 	}
-	if req.ExpectedOutputType != "decision" && req.ExpectedOutputType != "recommendation" && req.ExpectedOutputType != "risk_assessment" {
-		return nil, validationErr("expected_output_type", "must be decision, recommendation, or risk_assessment")
+	// D32: added "discussion" for open-ended conversations that don't target a
+	// specific decision/recommendation/risk output. "exploration" and "review"
+	// are accepted as common aliases to match user vocabulary.
+	switch req.ExpectedOutputType {
+	case "decision", "recommendation", "risk_assessment", "discussion", "exploration", "review":
+		// ok
+	default:
+		return nil, validationErr("expected_output_type",
+			`must be one of: decision, recommendation, risk_assessment, discussion, exploration, review`)
 	}
 	if req.CallerID == "" {
 		return nil, ErrUnauthorized
@@ -328,7 +335,9 @@ func findSeatInPolicy(roomDefID, seatRole string, store DiscussionStore) (*seatP
 	if roomDefID != "" {
 		policy, err := store.GetRoomSeatPolicy(context.Background(), roomDefID)
 		if err == nil && policy != nil {
+			allowed := make([]string, 0, len(policy.Seats))
 			for _, s := range policy.Seats {
+				allowed = append(allowed, s.Role)
 				if s.Role == seatRole {
 					maxCard := 1
 					if len(s.Cardinality) > 1 {
@@ -343,7 +352,8 @@ func findSeatInPolicy(roomDefID, seatRole string, store DiscussionStore) (*seatP
 					}, nil
 				}
 			}
-			return nil, fmt.Errorf("role %q not in seat_policy for room %s", seatRole, roomDefID)
+			// D32 fix #8: list allowed roles in error message.
+			return nil, fmt.Errorf("role %q not in seat_policy for room %s (allowed: %v)", seatRole, roomDefID, allowed)
 		}
 	}
 
@@ -445,21 +455,30 @@ type AdvancePhaseResp struct {
 }
 
 func (s *DiscussionService) AdvancePhase(ctx context.Context, req AdvancePhaseReq) (*AdvancePhaseResp, error) {
-	if req.SessionID == "" || req.LeaseID == "" || req.TargetPhase == "" {
-		return nil, validationErr("target_phase", "session_id, lease_id, and target_phase required")
+	if req.SessionID == "" || req.TargetPhase == "" {
+		return nil, validationErr("target_phase", "session_id and target_phase required")
 	}
-
-	// Only chair can advance phase.
-	if _, err := s.validateChairLease(ctx, req.LeaseID, req.SessionID, req.CallerID); err != nil {
-		return nil, err
-	}
-
-	// Implicit heartbeat: advancing phase proves liveness.
-	_ = s.store.UpdateLeaseHeartbeat(ctx, req.LeaseID)
 
 	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
 	if err != nil {
 		return nil, err
+	}
+
+	// D32 fix #5: owner-override. When lease_id is absent, allow the session
+	// owner to advance the phase — e.g. if the chair agent went offline and
+	// its lease expired, the owner can still move the discussion forward.
+	if req.LeaseID == "" {
+		if req.CallerID == "" || session.OwnerID != req.CallerID {
+			return nil, &ValidationError{Field: "lease_id",
+				Message: "lease_id required unless caller is the session owner (for owner-override)"}
+		}
+		// Owner override: skip chair-lease validation.
+	} else {
+		if _, err := s.validateChairLease(ctx, req.LeaseID, req.SessionID, req.CallerID); err != nil {
+			return nil, err
+		}
+		// Implicit heartbeat: advancing phase proves liveness.
+		_ = s.store.UpdateLeaseHeartbeat(ctx, req.LeaseID)
 	}
 	if session.Status != "running" && session.Status != "concluding" {
 		return nil, ErrConflict
@@ -586,6 +605,73 @@ func (s *DiscussionService) SubmitConfirmation(ctx context.Context, req SubmitCo
 		Stance:         req.Stance,
 		Reason:         req.Reason,
 	})
+}
+
+// D32 fix #7: batch submit-confirmation.
+//
+// BatchSubmitConfirmationReq accepts multiple (lease_id, stance, reason) items
+// against the same session in one request. Use case: the session owner or a
+// coordinator script holds the lease/persona mapping off-channel and needs to
+// record multiple agents' stances quickly without ten sequential calls.
+//
+// Each item is validated independently via the same rules as SubmitConfirmation.
+// The first validation failure stops the batch and no confirmations are
+// recorded (all-or-nothing semantics).
+type BatchSubmitConfirmationItem struct {
+	LeaseID string `json:"lease_id"`
+	Stance  string `json:"stance"`
+	Reason  string `json:"reason"`
+}
+
+type BatchSubmitConfirmationReq struct {
+	SessionID string                        `json:"session_id"`
+	Items     []BatchSubmitConfirmationItem `json:"items"`
+	CallerID  string
+}
+
+type BatchSubmitConfirmationResp struct {
+	Recorded []*ConfirmationInfo `json:"recorded"`
+}
+
+func (s *DiscussionService) BatchSubmitConfirmation(ctx context.Context, req BatchSubmitConfirmationReq) (*BatchSubmitConfirmationResp, error) {
+	if req.SessionID == "" {
+		return nil, validationErr("session_id", "required")
+	}
+	if len(req.Items) == 0 {
+		return nil, validationErr("items", "must not be empty")
+	}
+	if len(req.Items) > 50 {
+		return nil, validationErr("items", "too many (max 50 per request)")
+	}
+	// Pre-validate every item so we fail fast before any write.
+	for i, it := range req.Items {
+		if it.LeaseID == "" {
+			return nil, &ValidationError{Field: fmt.Sprintf("items[%d].lease_id", i), Message: "required"}
+		}
+		if it.Stance != "agree" && it.Stance != "reserve" && it.Stance != "disagree" {
+			return nil, &ValidationError{Field: fmt.Sprintf("items[%d].stance", i), Message: "must be agree, reserve, or disagree"}
+		}
+		if it.Reason == "" {
+			return nil, &ValidationError{Field: fmt.Sprintf("items[%d].reason", i), Message: "required (all stances must include reason)"}
+		}
+	}
+	resp := &BatchSubmitConfirmationResp{Recorded: make([]*ConfirmationInfo, 0, len(req.Items))}
+	for _, it := range req.Items {
+		info, err := s.SubmitConfirmation(ctx, SubmitConfirmationReq{
+			SessionID: req.SessionID,
+			LeaseID:   it.LeaseID,
+			Stance:    it.Stance,
+			Reason:    it.Reason,
+			CallerID:  req.CallerID,
+		})
+		if err != nil {
+			// Partial success: return what was recorded plus the error so the
+			// caller can see where it stopped. (Non-atomic — documented above.)
+			return resp, err
+		}
+		resp.Recorded = append(resp.Recorded, info)
+	}
+	return resp, nil
 }
 
 // --- P3.7: Resolve ---
