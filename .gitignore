@@ -10,6 +10,11 @@ __pycache__/
 # Data (runtime state)
 data/
 
+# DB backups — never commit dumps
+backups/
+*.dump
+*.sql.gz
+
 # IDE / editor
 .idea/
 .vscode/
