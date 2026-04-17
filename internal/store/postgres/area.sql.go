@@ -287,6 +287,28 @@ func (q *Queries) GetAreaFlow(ctx context.Context, flowID string) (AreaFlow, err
 	return i, err
 }
 
+const getAreaRoomByAreaAndDef = `-- name: GetAreaRoomByAreaAndDef :one
+SELECT area_id, room_definition_id, room_key, accept_inbound_flows, registered_at FROM area_rooms WHERE area_id = $1 AND room_definition_id = $2
+`
+
+type GetAreaRoomByAreaAndDefParams struct {
+	AreaID           string `json:"area_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+}
+
+func (q *Queries) GetAreaRoomByAreaAndDef(ctx context.Context, arg GetAreaRoomByAreaAndDefParams) (AreaRoom, error) {
+	row := q.db.QueryRow(ctx, getAreaRoomByAreaAndDef, arg.AreaID, arg.RoomDefinitionID)
+	var i AreaRoom
+	err := row.Scan(
+		&i.AreaID,
+		&i.RoomDefinitionID,
+		&i.RoomKey,
+		&i.AcceptInboundFlows,
+		&i.RegisteredAt,
+	)
+	return i, err
+}
+
 const getAreaRoomByDefID = `-- name: GetAreaRoomByDefID :many
 SELECT area_id, room_definition_id, room_key, accept_inbound_flows, registered_at FROM area_rooms WHERE room_definition_id = $1
 `

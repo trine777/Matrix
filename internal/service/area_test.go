@@ -10,11 +10,12 @@ import (
 // --- Mock AreaStore ---
 
 type mockAreaStore struct {
-	areas    map[string]*AreaInfo
-	rooms    map[string][]AreaRoomInfo          // areaID → rooms
-	flows    map[string][]FlowInfo              // areaID → flows
-	routings map[string]map[string]*FlowRoutingInfo // areaID → taskType → routing
-	events   []FlowEventParams
+	areas       map[string]*AreaInfo
+	rooms       map[string][]AreaRoomInfo              // areaID → rooms
+	flows       map[string][]FlowInfo                  // areaID → flows
+	routings    map[string]map[string]*FlowRoutingInfo // areaID → taskType → routing
+	events      []FlowEventParams
+	authEntries map[authKey]*mockAuthState // (agent_id, room_def_id) → state
 }
 
 func newMockAreaStore() *mockAreaStore {
@@ -54,6 +55,48 @@ func (m *mockAreaStore) GetAreaRoom(_ context.Context, areaID, roomKey string) (
 	return nil, ErrAreaNotFound
 }
 func (m *mockAreaStore) SetRoomInbound(_ context.Context, _, _ string, _ bool) error { return nil }
+
+func (m *mockAreaStore) GetAreaRoomByAreaAndDef(_ context.Context, areaID, roomDefID string) (*AreaRoomInfo, error) {
+	for _, r := range m.rooms[areaID] {
+		if r.RoomDefinitionID == roomDefID {
+			return &r, nil
+		}
+	}
+	return nil, ErrAreaNotFound
+}
+
+func (m *mockAreaStore) RoomDefinitionExists(_ context.Context, roomDefID string) (bool, error) {
+	for _, rooms := range m.rooms {
+		for _, r := range rooms {
+			if r.RoomDefinitionID == roomDefID {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+type authKey struct{ agent, room string }
+
+type mockAuthState struct {
+	hash   string
+	status string // "active" | "revoked"
+}
+
+func (m *mockAreaStore) GrantPluginAuth(_ context.Context, p GrantPluginAuthParams) (*GrantPluginAuthResult, error) {
+	if m.authEntries == nil {
+		m.authEntries = make(map[authKey]*mockAuthState)
+	}
+	key := authKey{p.AgentID, p.RoomDefinitionID}
+	prev := m.authEntries[key]
+	result := &GrantPluginAuthResult{NewStatus: "active"}
+	if prev != nil {
+		result.OldStatus = prev.status
+		result.OldHash = prev.hash
+	}
+	m.authEntries[key] = &mockAuthState{hash: p.CredentialHash, status: "active"}
+	return result, nil
+}
 
 func (m *mockAreaStore) DefineFlow(_ context.Context, p DefineFlowParams) (*FlowInfo, error) {
 	f := &FlowInfo{FlowID: "flow-" + p.SourceRoomKey + "-" + p.TargetRoomKey, AreaID: p.AreaID, SourceRoomKey: p.SourceRoomKey, TargetType: p.TargetType, TargetRoomKey: p.TargetRoomKey, TargetTaskType: p.TargetTaskType, TargetBoxID: p.TargetBoxID, Enabled: true}
@@ -378,5 +421,130 @@ func TestDeleteFlowRouting_OwnerOnly(t *testing.T) {
 	err = svc.DeleteFlowRouting(context.Background(), "trine", "area-1", "x")
 	if err != nil {
 		t.Fatalf("owner delete should succeed: %v", err)
+	}
+}
+
+// --- GrantPluginAuth ---
+
+func newAreaWithRoom(t *testing.T) (*AreaService, *mockAreaStore) {
+	t.Helper()
+	store := newMockAreaStore()
+	store.areas["area-1"] = &AreaInfo{AreaID: "area-1", AreaKey: "forge", OwnerID: "trine"}
+	store.rooms["area-1"] = []AreaRoomInfo{{
+		AreaID:           "area-1",
+		RoomDefinitionID: "room-v1",
+		RoomKey:          "nous_frame",
+	}}
+	svc := NewAreaService(store, newMockMatrixClient())
+	return svc, store
+}
+
+const goodHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+func TestGrantPluginAuth_NewGrant(t *testing.T) {
+	svc, _ := newAreaWithRoom(t)
+	resp, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+		AreaID:           "area-1",
+		RoomDefinitionID: "room-v1",
+		AgentID:          "claude-code-trine",
+		CredentialHash:   goodHash,
+	})
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if resp.Status != "granted" {
+		t.Fatalf("want granted, got %q", resp.Status)
+	}
+}
+
+func TestGrantPluginAuth_AlreadyGranted(t *testing.T) {
+	svc, _ := newAreaWithRoom(t)
+	req := GrantPluginAuthReq{AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: goodHash}
+	if _, err := svc.GrantPluginAuth(context.Background(), "trine", req); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := svc.GrantPluginAuth(context.Background(), "trine", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "already_granted" {
+		t.Fatalf("want already_granted, got %q", resp.Status)
+	}
+}
+
+func TestGrantPluginAuth_Updated(t *testing.T) {
+	svc, _ := newAreaWithRoom(t)
+	if _, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+		AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: goodHash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	newHash := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	resp, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+		AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: newHash,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "updated" {
+		t.Fatalf("want updated, got %q", resp.Status)
+	}
+}
+
+func TestGrantPluginAuth_Restored(t *testing.T) {
+	svc, store := newAreaWithRoom(t)
+	if _, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+		AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: goodHash,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// simulate revoke by flipping mock state
+	store.authEntries[authKey{"a", "room-v1"}].status = "revoked"
+	resp, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+		AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: goodHash,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Status != "restored" {
+		t.Fatalf("want restored, got %q", resp.Status)
+	}
+}
+
+func TestGrantPluginAuth_NonOwnerForbidden(t *testing.T) {
+	svc, _ := newAreaWithRoom(t)
+	_, err := svc.GrantPluginAuth(context.Background(), "mallory", GrantPluginAuthReq{
+		AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: goodHash,
+	})
+	if err != ErrAreaForbidden {
+		t.Fatalf("want forbidden, got %v", err)
+	}
+}
+
+func TestGrantPluginAuth_RoomNotInArea(t *testing.T) {
+	svc, _ := newAreaWithRoom(t)
+	_, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+		AreaID: "area-1", RoomDefinitionID: "room-unknown", AgentID: "a", CredentialHash: goodHash,
+	})
+	if err == nil {
+		t.Fatal("expected validation error for unknown room")
+	}
+}
+
+func TestGrantPluginAuth_BadHashFormat(t *testing.T) {
+	svc, _ := newAreaWithRoom(t)
+	cases := []string{
+		"",
+		"short",
+		"0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF", // uppercase
+		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdez", // 'z'
+	}
+	for _, h := range cases {
+		_, err := svc.GrantPluginAuth(context.Background(), "trine", GrantPluginAuthReq{
+			AreaID: "area-1", RoomDefinitionID: "room-v1", AgentID: "a", CredentialHash: h,
+		})
+		if err == nil {
+			t.Fatalf("expected validation error for hash %q", h)
+		}
 	}
 }

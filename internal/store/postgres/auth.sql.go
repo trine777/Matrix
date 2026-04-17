@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const checkAgentAuth = `-- name: CheckAgentAuth :one
@@ -200,6 +202,65 @@ func (q *Queries) GetIdempotencyRecord(ctx context.Context, key string) (Idempot
 		&i.Response,
 		&i.StatusCode,
 		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const grantAuthEntry = `-- name: GrantAuthEntry :one
+WITH old AS (
+    SELECT status        AS old_status,
+           credential_hash AS old_hash
+    FROM auth_registry
+    WHERE auth_registry.agent_id = $1 AND auth_registry.room_definition_id = $2
+),
+upsert AS (
+    INSERT INTO auth_registry (agent_id, room_definition_id, credential_hash, status, granted_at)
+    VALUES ($1, $2, $3, 'active', now())
+    ON CONFLICT (agent_id, room_definition_id) DO UPDATE SET
+        credential_hash = EXCLUDED.credential_hash,
+        status = 'active',
+        revoked_at = CASE WHEN auth_registry.status = 'revoked' THEN NULL ELSE auth_registry.revoked_at END
+    RETURNING auth_registry.agent_id, auth_registry.room_definition_id,
+              auth_registry.credential_hash, auth_registry.status,
+              auth_registry.granted_at, auth_registry.revoked_at
+)
+SELECT u.agent_id, u.room_definition_id, u.credential_hash, u.status, u.granted_at, u.revoked_at,
+       o.old_status, o.old_hash
+FROM upsert u
+LEFT JOIN old o ON TRUE
+`
+
+type GrantAuthEntryParams struct {
+	AgentID          string `json:"agent_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+	CredentialHash   string `json:"credential_hash"`
+}
+
+type GrantAuthEntryRow struct {
+	AgentID          string             `json:"agent_id"`
+	RoomDefinitionID string             `json:"room_definition_id"`
+	CredentialHash   string             `json:"credential_hash"`
+	Status           AuthStatus         `json:"status"`
+	GrantedAt        time.Time          `json:"granted_at"`
+	RevokedAt        pgtype.Timestamptz `json:"revoked_at"`
+	OldStatus        NullAuthStatus     `json:"old_status"`
+	OldHash          pgtype.Text        `json:"old_hash"`
+}
+
+// Atomic upsert for /api/admin/grant-plugin-auth.
+// Captures pre-existing status/hash so caller can distinguish granted/already_granted/updated/restored.
+func (q *Queries) GrantAuthEntry(ctx context.Context, arg GrantAuthEntryParams) (GrantAuthEntryRow, error) {
+	row := q.db.QueryRow(ctx, grantAuthEntry, arg.AgentID, arg.RoomDefinitionID, arg.CredentialHash)
+	var i GrantAuthEntryRow
+	err := row.Scan(
+		&i.AgentID,
+		&i.RoomDefinitionID,
+		&i.CredentialHash,
+		&i.Status,
+		&i.GrantedAt,
+		&i.RevokedAt,
+		&i.OldStatus,
+		&i.OldHash,
 	)
 	return i, err
 }

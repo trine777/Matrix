@@ -33,7 +33,11 @@ type AreaStore interface {
 	DeregisterRoom(ctx context.Context, areaID, roomDefID string) (int, error)
 	GetAreaRooms(ctx context.Context, areaID string) ([]AreaRoomInfo, error)
 	GetAreaRoom(ctx context.Context, areaID, roomKey string) (*AreaRoomInfo, error)
+	GetAreaRoomByAreaAndDef(ctx context.Context, areaID, roomDefID string) (*AreaRoomInfo, error)
 	SetRoomInbound(ctx context.Context, areaID, roomDefID string, accept bool) error
+
+	RoomDefinitionExists(ctx context.Context, roomDefID string) (bool, error)
+	GrantPluginAuth(ctx context.Context, p GrantPluginAuthParams) (*GrantPluginAuthResult, error)
 
 	DefineFlow(ctx context.Context, p DefineFlowParams) (*FlowInfo, error)
 	ListFlows(ctx context.Context, areaID string) ([]FlowInfo, error)
@@ -978,4 +982,132 @@ func containsRecursive(content, filter interface{}) bool {
 	default:
 		return content == filter
 	}
+}
+
+// --- Grant plugin auth (admin) ---
+
+// GrantPluginAuthParams carries all inputs for a grant-plugin-auth call.
+type GrantPluginAuthParams struct {
+	AgentID          string
+	RoomDefinitionID string
+	CredentialHash   string
+}
+
+// GrantPluginAuthResult mirrors what the store returns after the upsert.
+type GrantPluginAuthResult struct {
+	OldStatus string // empty when row didn't exist
+	OldHash   string // empty when row didn't exist
+	NewStatus string
+}
+
+// GrantPluginAuthReq is the public request shape for the HTTP endpoint.
+type GrantPluginAuthReq struct {
+	AreaID           string `json:"area_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+	AgentID          string `json:"agent_id"`
+	CredentialHash   string `json:"credential_hash"`
+}
+
+// GrantPluginAuthResp is returned to the HTTP caller.
+type GrantPluginAuthResp struct {
+	Status string `json:"status"` // granted | already_granted | updated | restored
+}
+
+// GrantPluginAuth adds (or rotates) an agent's plugin-auth row for a room
+// that is already registered inside the caller's area.
+//
+// Semantics:
+//   - caller must own the area (areas.owner_id == callerID)
+//   - room must be registered in that area (area_rooms row must exist)
+//   - upsert is atomic via a single SQL INSERT ... ON CONFLICT DO UPDATE
+//   - status distinguishes first grant / idempotent repeat / rotation / restore-after-revoke
+func (s *AreaService) GrantPluginAuth(ctx context.Context, callerID string, req GrantPluginAuthReq) (*GrantPluginAuthResp, error) {
+	if callerID == "" {
+		return nil, areaValidationErr("caller_id", "required")
+	}
+	if req.AreaID == "" {
+		return nil, areaValidationErr("area_id", "required")
+	}
+	if req.RoomDefinitionID == "" {
+		return nil, areaValidationErr("room_definition_id", "required")
+	}
+	if req.AgentID == "" {
+		return nil, areaValidationErr("agent_id", "required")
+	}
+	if len(req.AgentID) > 128 {
+		return nil, areaValidationErr("agent_id", "must be <= 128 chars")
+	}
+	if !isLowerHex(req.CredentialHash, 64) {
+		return nil, areaValidationErr("credential_hash", "must be 64-char lowercase hex (sha256)")
+	}
+
+	area, err := s.store.GetArea(ctx, req.AreaID)
+	if err != nil {
+		return nil, err
+	}
+	if area.OwnerID != callerID {
+		return nil, ErrAreaForbidden
+	}
+
+	if _, err := s.store.GetAreaRoomByAreaAndDef(ctx, req.AreaID, req.RoomDefinitionID); err != nil {
+		if errors.Is(err, ErrAreaNotFound) {
+			return nil, areaValidationErr("room_definition_id", "not registered in this area")
+		}
+		return nil, err
+	}
+
+	exists, err := s.store.RoomDefinitionExists(ctx, req.RoomDefinitionID)
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrAreaNotFound
+	}
+
+	result, err := s.store.GrantPluginAuth(ctx, GrantPluginAuthParams{
+		AgentID:          req.AgentID,
+		RoomDefinitionID: req.RoomDefinitionID,
+		CredentialHash:   req.CredentialHash,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	status := classifyGrantResult(result, req.CredentialHash)
+	slog.Info("grant-plugin-auth",
+		"area_id", req.AreaID,
+		"room_definition_id", req.RoomDefinitionID,
+		"agent_id", req.AgentID,
+		"caller_id", callerID,
+		"status", status,
+	)
+	return &GrantPluginAuthResp{Status: status}, nil
+}
+
+// classifyGrantResult converts the store's before/after snapshot into the public status string.
+func classifyGrantResult(r *GrantPluginAuthResult, newHash string) string {
+	if r.OldStatus == "" {
+		return "granted"
+	}
+	if r.OldStatus == "revoked" {
+		return "restored"
+	}
+	if r.OldHash == newHash {
+		return "already_granted"
+	}
+	return "updated"
+}
+
+// isLowerHex reports whether s is exactly `length` characters of 0-9 / a-f.
+func isLowerHex(s string, length int) bool {
+	if len(s) != length {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
 }

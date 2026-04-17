@@ -29,6 +29,9 @@ SELECT * FROM area_rooms WHERE area_id = $1 AND room_key = $2;
 -- name: GetAreaRoomByDefID :many
 SELECT * FROM area_rooms WHERE room_definition_id = $1;
 
+-- name: GetAreaRoomByAreaAndDef :one
+SELECT * FROM area_rooms WHERE area_id = $1 AND room_definition_id = $2;
+
 -- name: SetRoomInbound :exec
 UPDATE area_rooms SET accept_inbound_flows = $3
 WHERE area_id = $1 AND room_definition_id = $2;
