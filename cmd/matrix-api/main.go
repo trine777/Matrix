@@ -14,6 +14,7 @@ import (
 
 	handler "github.com/windborneos/matrix/internal/api/http"
 	"github.com/windborneos/matrix/internal/service"
+	"github.com/windborneos/matrix/internal/service/variance"
 	pgstore "github.com/windborneos/matrix/internal/store/postgres"
 	"github.com/windborneos/matrix/internal/worker"
 )
@@ -192,6 +193,16 @@ func main() {
 	}
 	if webhookSvc != nil {
 		handler.RegisterWebhookRoutes(mux, webhookSvc)
+	}
+
+	// F1 变律 A3 feedback endpoint.
+	// Disabled by env MATRIX_VARIANCE_FEEDBACK_DISABLED=true → route returns 501.
+	// Requires DB; silently skipped when pool is nil.
+	if pool != nil && os.Getenv("MATRIX_VARIANCE_FEEDBACK_DISABLED") != "true" {
+		fbStore := pgstore.NewFeedbackStore(pool)
+		fbSvc := variance.NewFeedbackService(fbStore, nil)
+		handler.RegisterVarianceRoutes(mux, fbSvc)
+		slog.Info("variance feedback endpoint enabled")
 	}
 
 	// v0.1a: Agent Mesh routes (with middleware)
