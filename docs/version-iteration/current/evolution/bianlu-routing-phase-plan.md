@@ -1,8 +1,8 @@
 # 变律 · 律库 + 择律 · Phase 排布（F1）
 
-Version: `v0.4`
+Version: `v0.5`
 Date: `2026-04-20`
-Status: `Reviewed — Codex F1 delta MINOR fix applied`
+Status: `Reviewed — 0 外部前置，立即可启`
 Owner: `trine`
 Layer: `agent-mesh / evolution / routing / plan`
 Related:
@@ -35,10 +35,16 @@ Related:
 
 | 项 | 状态 | 阻塞 |
 |---|---|---|
-| 云码 P0（task #36）| pending | **硬阻塞 A1**（manifest 存储 + compile 触发依赖 Gitea）|
 | Matrix compiler 管线 | 已就位 | — |
+| `workflow_paths` JSONB 字段 | 已就位 | — |
+| register-room API | 已就位 | — |
+| Task lifecycle events | 已就位 | — |
 | D27 三元组身份 | 已就位 | — |
-| 行械 v1（task #33）| pending | 软依赖 A2（event source）|
+| 行械 v1（task #33）| pending | 软依赖 A2（event source 更完整，v1 也能跑）|
+
+**F1 零新基础设施依赖**：所有所需能力 Matrix repo 内已存在。manifest 继续住 Matrix repo（现 `docs/` 目录），修改走普通 git PR。
+
+~~云码（#36/#37/#38）~~ — **不是** F1 前置。Manifest 用 GitHub 就够，云码是独立"自主主权"方向 feature，可任意后置。
 
 ## 3. Phase 拆解
 
@@ -122,34 +128,39 @@ CREATE UNIQUE INDEX ON evolution_requests(room_definition_id, gap_hash) WHERE st
 ## 4. 依赖图
 
 ```
-云码 P0（task #36）──→ A1 compiler binding
-                         │
-                         ├── A2 auto_metrics 管道
-                         ├── A3 feedback API
-                         └── A4 registrar metrics merge
-                               │
-                               ▼
-                           B1 pre-route hook rule
-                               │
-                               ├── B2 meta-worker 合同
-                               ├── B3 route wiring
-                               ├── B4 evolution_requests 表 + 看板
-                               └── B5 fallback
-                                       │
-                                       ▼
-                                  F1 ship 完成
-                                  观察期 1-2 周
-                                       │
-                                       ▼
-                                  启动 F2 化律
+(无外部前置阻塞)
+    │
+    ▼
+A1 compiler binding 扩展
+    │
+    ├── A2 auto_metrics 管道
+    ├── A3 feedback API
+    └── A4 registrar metrics merge
+          │
+          ▼
+      B1 pre-route hook rule
+          │
+          ├── B2 meta-worker 合同
+          ├── B3 route wiring
+          ├── B4 evolution_requests 表 + 看板
+          └── B5 fallback
+                │
+                ▼
+           F1 ship 完成
+           观察期 1-2 周
+                │
+                ▼
+           启动 F2 化律
 ```
+
+**F1 是 Matrix 内部自闭环 feature**，不等任何新基础设施。
 
 ## 5. 投 matrix_iteration 的 task 拆分
 
 | Task | 名字 | 产物 | 依赖 |
 |---|---|---|---|
-| T1 | 变律 F1 v0.3 Review | Codex delta + 讨论 | — |
-| T2 | A1 compiler binding 扩展 | ir.go + validator + emitter + 单测 | T1 + #36 |
+| T1 | 变律 F1 v0.4 Review 已完成 | Codex PASS-WITH-MINOR 修订 commit a6345ea | — |
+| T2 | A1 compiler binding 扩展 | ir.go + validator + emitter + 单测 | T1（无外部前置）|
 | T3 | A2 auto_metrics pipeline | event subscriber + 归因 + 聚合 | T2 |
 | T4 | A3+A4 feedback API + registrar merge | 端点 + merge 逻辑 | T2 |
 | T5 | B1 pre-route hook rule | chooser.go + scoring + PathHint | T2 |
@@ -189,7 +200,7 @@ F1 共 7 个 task（T1-T7）。
 
 | # | 风险 | 概率 | 影响 | 缓解 |
 |---|---|---|---|---|
-| 1 | 云码 P0 未 ready 阻塞 A1 | 高 | 高 | F1+云码 P0 合并 milestone |
+| 1 | ~~云码未 ready~~ 已除依赖 | — | — | F1 零外部前置，立即可启 |
 | 2 | auto_metrics 归因错误（external 误算 design）| 高 | 中 | 初期保守（unknown 默认不扣）+ 定期 human audit |
 | 3 | Meta-worker 成本不可控 | 中 | 中 | 默认 `rule` tier；用量统计 + budget 上限 |
 | 4 | Compiler 扩展破坏既有 room register | 中 | 高 | 所有新字段 optional 带默认；既有 room 重跑 compile 不破坏 |
@@ -206,6 +217,15 @@ F1 ship 后**插 1-2 周观察期**，期间收集：
 **反馈用于 F2 化律 v0.1 设计细化**。观察期结束前不启 F2。
 
 ## Version History
+
+### v0.5 (2026-04-20) — 清除云码误依赖
+- 发现云码 (#36/#37/#38) **不是 F1 前置**
+- F1 的 A1 compiler 扩展纯 Go 代码改动，manifest 继续住 Matrix repo，走 GitHub 普通 PR
+- §2 依赖表重写（零外部前置）
+- §4 依赖图重画（F1 自闭环）
+- §5 task T1 标记已完成（Codex review）、T2 依赖 T1 不依赖 #36
+- §7 风险表第 1 条退役
+- 云码降级为独立 P1-STRATEGIC feature（自主主权方向，可任意后置）
 
 ### v0.4 (2026-04-20) — Codex F1 delta MINOR fix
 - §6 Phase B 验收更新：dedupe 语义改为 unique-while-open（去"10 分钟"）；默认 fallback 锁 marginal

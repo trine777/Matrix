@@ -1,8 +1,8 @@
 # Evolution 目录 · 变律 + 化律
 
-Version: `v0.4`
+Version: `v0.5`
 Date: `2026-04-20`
-Status: `Split applied — F1 变律路由 + F2 化律自编译进化`
+Status: `Clean — 零云码依赖，F1 可立即启动`
 Owner: `trine`
 Layer: `agent-mesh / evolution`
 Related:
@@ -30,22 +30,24 @@ Related:
 | 文件 | 内容 | Version |
 |---|---|---|
 | [bianlu-routing.md](./bianlu-routing.md) | F1 主 ADR（Codex PASS-WITH-MINOR 修订完成）| v0.4 |
-| [bianlu-routing-phase-plan.md](./bianlu-routing-phase-plan.md) | F1 Phase A+B 排布（10-11.5d）| v0.4 |
+| [bianlu-routing-phase-plan.md](./bianlu-routing-phase-plan.md) | F1 Phase A+B 排布（10-11.5d，**零外部前置**）| v0.5 |
 | [huayu-evolution.md](./huayu-evolution.md) | F2 主 ADR | v0.1 |
-| [huayu-phase-plan.md](./huayu-phase-plan.md) | F2 Phase C 排布（6-7d）| v0.1 |
+| [huayu-phase-plan.md](./huayu-phase-plan.md) | F2 Phase C 排布（6-7d，GitHub webhook 即可）| v0.2 |
 | [bianlu-composition-deployment.md](./bianlu-composition-deployment.md) | 延后到 v2-minor（composition / ephemeral / promotion）| v0.2 |
 | REVIEW-v0.1.md / REVIEW-v0.1-gemma.md / REVIEW-v0.2-delta.md | 历次 review 记录 | — |
 
 ## Ship 顺序
 
 ```
-云码 P0 (task #36) ─→ 变律 F1 (10-11.5d) ─→ [1-2 周观察期] ─→ 化律 F2 (6-7d)
-                                                 ↑                    ↑
-                                          收集真实改动模式      需云码 P1+P2 就位
-                                          反馈 F2 设计细节
+(无外部前置) ─→ 变律 F1 (10-11.5d) ─→ [1-2 周观察期] ─→ 化律 F2 (6-7d)
+                                          ↑                    ↑
+                                   收集真实改动模式      GitHub webhook 已有
+                                   反馈 F2 设计细节      零新基础设施
 ```
 
 总时间：**18-21.5 天**（含拆分冗余 2-3 天）
+
+**云码（Gitea 自持）是独立 P1-STRATEGIC feature**，不在本链。任何时候可单独启动。
 
 ## 核心术语
 
@@ -72,6 +74,13 @@ Related:
 - Minor bump：新增章节 / scope 调整 / safeguard 补充
 
 ## Version History
+
+### v0.5 (2026-04-20) — 清除云码误依赖
+- 发现云码 **不是**变律/化律前置；两者可用 Matrix 内部 + GitHub webhook 跑完
+- F1 从 "需云码 P0" 改为 "零外部前置"，立即可启
+- F2 从 "硬依赖云码 P0+P1+P2" 改为 "用 GitHub webhook + API"
+- 云码降级独立 P1-STRATEGIC feature（自主主权方向）
+- bianlu-routing-phase-plan → v0.5 / huayu-phase-plan → v0.2
 
 ### v0.4 (2026-04-20)
 - 拆分执行：原 v0.3 单文档拆为 F1 变律路由 + F2 化律进化两套文档

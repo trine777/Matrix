@@ -1,8 +1,8 @@
 # 化律 · Phase 排布（F2）
 
-Version: `v0.1`
+Version: `v0.2`
 Date: `2026-04-20`
-Status: `Draft — 等 F1 ship + 观察期后启动`
+Status: `Draft — 等 F1 ship + 观察期后启动，清除云码误依赖`
 Owner: `trine`
 Layer: `agent-mesh / evolution / automation / plan`
 Related:
@@ -18,7 +18,7 @@ Related:
 - C1 Task 状态机扩展（hibernated / woken / wake_count）
 - C2 Scheduler 订阅 room_version_upgraded event + 唤醒
 - C3 room-evolution-v1 预定义 meta-room（6 cells 预定义）
-- C4 Compile as required status check（接云码 P2）
+- C4 Compile as required status check（接 GitHub webhook；云码是可选替代）
 - C5 F1 evolution_requests 表接 scheduler（从人工看板切换到自动化消费）
 
 **不入**（延到 v0.2+）：
@@ -33,11 +33,11 @@ Related:
 |---|---|---|
 | **变律 F1 ship** | 未 ship | **硬阻塞**：F2 消费 F1 的 chooser verdict + evolution_requests 表 |
 | **F1 观察期** | 未开始 | 软依赖：观察数据反馈 F2 细节 |
-| **云码 P0（task #36）| pending | 硬阻塞：cell-submit-pr / cell-merge-pr 的底层 API |
-| **云码 P1（task #37）| pending | 硬阻塞：cell-draft-manifest-diff 需要 workspace 协议 |
-| **云码 P2（task #38）| pending | 硬阻塞：required status check + discussion ↔ PR 桥 |
+| **编译触发机制** | 可用 | GitHub webhook 已够（matrix-os 已有 webhook 基础设施）|
+| **PR create/merge API** | 可用 | GitHub API（或未来云码 API）|
+| ~~云码 P0/P1/P2~~ | **不再硬依赖** | 用 GitHub webhook + API 即可；云码是未来"自主主权"选项，不阻塞 F2 |
 
-**F2 必须等云码 P0+P1+P2 全部 ship**。
+**F2 用 GitHub 作 manifest 仓 + webhook 驱动 recompile 即可**。Gitea / 云码是可选的自持替代，不在 F2 关键路径上。
 
 ## 3. Phase 拆解（C1-C5）
 
@@ -69,20 +69,20 @@ ALTER TABLE tasks ADD COLUMN
 ### C3. room-evolution-v1 meta-room 预定义
 
 - Matrix kernel startup 时内置注册（bypass compiler）
-- 6 cells 预定义（cell prompts + 云码 API 对接占大头）:
+- 6 cells 预定义（cell prompts + **GitHub API** 对接占大头；未来如迁云码，改调用即可）:
   - cell-draft-manifest-diff（读 evolution_request.gap + closest_path，生成 diff）
-  - cell-submit-pr（调云码 `POST /api/code/repo/{id}/pr/create`）
+  - cell-submit-pr（调 GitHub API `POST /repos/{owner}/{repo}/pulls`）
   - cell-trigger-discussion（开 Matrix discussion session）
   - cell-await-approval（轮询 discussion resolved，用现有 wait/heartbeat）
-  - cell-merge-pr（调云码 `POST /api/code/repo/{id}/pr/{n}/merge`）
+  - cell-merge-pr（调 GitHub API `PUT /repos/{owner}/{repo}/pulls/{n}/merge`）
   - cell-verify-compile（等 compile event + register 成功，emit room_version_upgraded）
 - 硬编 `pre_route_enabled: false`（防递归）
 - 工作量：**2-3 天**
 
 ### C4. Compile as required status check
 
-- Matrix 暴露 `/api/code/compile-and-verify` webhook 供云码 PR status check 调用
-- 云码 PR webhook → Matrix 触发 compile-room → 成功 register-room → emit event `room_version_upgraded`
+- Matrix 暴露 `/api/code/compile-and-verify` webhook 供 PR status check 调用（GitHub checks API 兼容）
+- GitHub webhook → Matrix 触发 compile-room → 成功 register-room → emit event `room_version_upgraded`
 - 失败 → status check failed → PR 无法 merge
 - 工作量：**1 天**
 
@@ -102,7 +102,7 @@ F1 ship 完成 ────────────────┐
                              │
 F1 观察期 1-2 周 ────────────┤
                              │
-云码 P0+P1+P2 ship ──────────┤
+GitHub webhook 就绪 ─────────┤   ← matrix-os 已有，无需新建
                              │
                              ▼
                     C1 Task 状态机扩展
@@ -126,8 +126,8 @@ F1 观察期 1-2 周 ────────────┤
 | T1 | 化律 v0.1 Review | Codex + 讨论 | F1 ship + 观察期完成 |
 | T2 | C1 Task 状态机扩展 | DB migration + 状态机 | T1 |
 | T3 | C2 Scheduler 唤醒 + 超时 reaper | event subscriber + reaper 扩展 | T2 |
-| T4 | C3 room-evolution-v1 meta-room | 6 cells + 云码 API 对接 | T3 + 云码 P0/P1 |
-| T5 | C4 Compile as status check | webhook + status check 路径 | T4 + 云码 P2 |
+| T4 | C3 room-evolution-v1 meta-room | 6 cells + GitHub API 对接 | T3 |
+| T5 | C4 Compile as status check | GitHub webhook + checks API | T4 |
 | T6 | C5 F1→F2 切换 | 灰度配置 + scheduler 消费 open requests | T5 |
 
 F2 共 6 个 task（T1-T6）。
@@ -151,7 +151,7 @@ F2 共 6 个 task（T1-T6）。
 - 整链耗时 < 5 分钟（discussion 人工 approve 时间不计）
 
 ### C4 验收
-- 云码 PR 页面显示 `matrix-compile-and-verify` 作为 required check
+- GitHub PR 页面显示 `matrix-compile-and-verify` 作为 required check
 - Manifest 语法错 → check 失败 → merge 被阻
 - Manifest OK → check 成功 → merge 允许 → Matrix 自动 register-room → emit event
 
@@ -164,7 +164,7 @@ F2 共 6 个 task（T1-T6）。
 
 | # | 风险 | 概率 | 影响 | 缓解 |
 |---|---|---|---|---|
-| 1 | 云码 P2 未 ready | 中 | 高 | F2 启动前确认云码 P0+P1+P2 全 green |
+| 1 | ~~云码 P2 未 ready~~ 已去除 | — | — | F2 用 GitHub webhook + checks API 即可，云码是可选自持替代 |
 | 2 | Hibernation 超时/唤醒 bug → task stuck | 中 | 高 | Reaper 定期扫 + metrics 面板（wake_count / hibernated 时长分布）|
 | 3 | evolution_request 重复 PR | 中 | 中 | 幂等 key `(room_id, gap_hash) WHERE open` + PR create 前二次查 |
 | 4 | room-evolution-v1 自己出 bug → 进化链断 | 低 | 高 | 硬拒递归 + reaper 扫 stuck Task E + 人工 override 机制 |
@@ -182,10 +182,17 @@ F2 ship 后监控：
 
 ## Version History
 
+### v0.2 (2026-04-20) — 清除云码硬依赖
+- 云码 P0+P1+P2 从硬依赖改为可选（GitHub webhook + API 足矣）
+- cell-submit-pr / cell-merge-pr 接 GitHub API，未来可切云码
+- §4 依赖图换成 "GitHub webhook 就绪" 行（已有）
+- §5 T4/T5 去掉云码依赖；§7 风险 1 退役
+- 云码降级独立 P1-STRATEGIC feature
+
 ### v0.1 (2026-04-20)
 - 从变律 v0.3 Phase C 抽出独立
 - 5-seat discussion consensus 拆分为独立 feature
-- 硬依赖 F1 ship + 观察期 + 云码 P0+P1+P2
+- 硬依赖 F1 ship + 观察期 + ~~云码 P0+P1+P2~~
 - 估 6-7 天（仅 F2 自身，不含前置）
 - 6 个 task 投递清单
 - 用户锁定：能力新增延后 v0.2+
