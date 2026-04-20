@@ -1,8 +1,8 @@
 # 变律 · 律库 + 择律（F1 主 ADR）
 
-Version: `v0.3`
+Version: `v0.4`
 Date: `2026-04-20`
-Status: `Reviewed — 5-seat consensus, 与 F2 拆分`
+Status: `Reviewed — Codex F1 delta PASS-WITH-MINOR 修订完成`
 Owner: `trine`
 Layer: `agent-mesh / evolution / routing`
 Related:
@@ -189,22 +189,30 @@ Step 4（top score < 0.7）:
         调 meta-worker（非行械）
         verdict: route | marginal_route | request_evolution
 
-Step 5 决策:
-        route / marginal_route → 正常 instance 创建
-        request_evolution → 写 evolution_requests 表 + Task 状态不变（F1 模式）
-                          （F1 不进 hibernated；F2 ship 后才启用 hibernation）
+Step 5 决策（F1 模式，F2 未 ship 时）:
+        route          → 正常 instance 创建，pre_route_verdict_snapshot 写入 instance
+        marginal_route → 正常 instance 创建 + warnings 入 snapshot
+        request_evolution → 走 §4.2 on_request_fallback 分支
+                            （F1 不进 hibernated；F2 ship 后切换为 hibernated，见 huayu-evolution）
 ```
 
 ### 4.2 F1 模式下 request_evolution 的归宿
 
-**重要**：F1 单独 ship 时，Task 遇 request_evolution 并不 hibernate，而是：
+**重要**：F1 单独 ship 时，Task 遇 request_evolution 并不 hibernate。逻辑序列（权威）：
 
-- 方案 A（默认）：emit evolution_request event → Task 转为 `failed` with `failure_reason=request_evolution_pending` → agent 重试（可选）
-- 方案 B（配置）：Task 转 `marginal_route` 用 top rule score 兜底继续跑
+```
+1. Chooser 产出 verdict=request_evolution
+2. 构造 gap_hash（见 §5.1）
+3. 写 evolution_requests：若 (room_id, gap_hash) 已有 open 行则 append source_task_ids + seen_count++ + last_seen_at=now，否则 insert 新行
+4. emit event workflow_request_evolution { request_id, task_id, room_id, verdict_snapshot }
+5. 据 room config `evolution.on_request_fallback` 决定 task 归宿：
+     marginal （default）→ route 到 top rule-score path，instance 创建，verdict_snapshot 写入
+     fail   → Task failed, failure_reason=request_evolution_pending
+```
 
-两种模式由 room config `evolution.on_request_fallback: fail | marginal` 控制。默认 **marginal**（不 block 生产 task）。
+**默认值：`marginal`**（唯一权威；不阻塞生产 task）。
 
-这样即使 F1 单独 ship，agent 发 request_evolution **不是 dead-end**：evolution_requests 表仍累积 + 运维人工看板处理（手动改 manifest）。F2 ship 后切换为 scheduler 自动化。
+这样即使 F1 单独 ship，agent 发 request_evolution **不是 dead-end**：evolution_requests 表累积 + 运维看板处理（手动改 manifest 走云码 PR）。F2 ship 后 `hibernate_on_request: true` 切换为 scheduler 自动化。
 
 ### 4.3 Meta-worker 合同（v0.3 LOCK）
 
@@ -255,29 +263,74 @@ decision: request_evolution
 
 ## 5. evolution_requests 表（F1 就引入）
 
+### 5.1 gap_hash 构造（唯一权威定义）
+
+```
+gap_hash = sha1_hex(
+  closest_path_id + "\n" +
+  normalize(gap_description)[:200]
+)[:16]
+
+normalize(s) = lowercase(s.strip()) 折叠连续空白为单空格
+```
+
+**Dedupe 语义**：**unique-while-open**（不用 10 分钟时窗）。
+- 同 `(room_id, gap_hash)` 存在 open 行 → append `source_task_ids` + `seen_count++` + `last_seen_at=now`
+- 状态变 resolved/rejected 后，相同 gap 再出现 → 新 open 行（允许"同 gap 再起"）
+
+### 5.2 Schema
+
 ```sql
 CREATE TABLE evolution_requests (
   request_id       text PRIMARY KEY,
   room_definition_id text NOT NULL,
-  gap_hash         text NOT NULL,            -- (room_id, gap_hash) unique when status=open
+  gap_hash         text NOT NULL,              -- §5.1 定义
   gap_description  text,
   closest_path_id  text,
-  recommended_kind text,                      -- add_binding | modify_binding（v0.3 仅 binding 级）
+  recommended_kind text,                        -- add_binding | modify_binding
   meta_worker_reasoning text,
-  status           text DEFAULT 'open',       -- open | resolved | rejected
-  resolved_by      text,                      -- F1 模式是人工 resolver，F2 模式是 scheduler
+  status           text DEFAULT 'open',         -- open | resolved | rejected
+  source_task_ids  text[] DEFAULT '{}',         -- 所有触发 task 聚合
+  seen_count       int DEFAULT 1,               -- 命中次数
+  first_seen_at    timestamptz DEFAULT now(),
+  last_seen_at     timestamptz DEFAULT now(),
+  resolved_by      text,                        -- F1 人工 / F2 scheduler
   resolved_at      timestamptz,
-  source_task_ids  text[],                    -- 哪些 task 触发
+  resolution_note  text,                        -- resolve 时填写
+  rejection_reason text,                        -- reject 时填写
   created_at       timestamptz DEFAULT now()
 );
 CREATE UNIQUE INDEX ON evolution_requests(room_definition_id, gap_hash)
   WHERE status = 'open';
 ```
 
-**F1 侧端点**：
+### 5.3 F1 侧端点
+
 - `GET /api/admin/evolution-requests?status=open` — 运维看板
-- `POST /api/admin/evolution-requests/{id}/resolve` — 人工标记处理（可选 `resolution_note`）
-- `POST /api/admin/evolution-requests/{id}/reject` — 拒绝并记录理由
+- `POST /api/admin/evolution-requests/{id}/resolve` body: `{ resolution_note: string }` — 人工标记已处理
+- `POST /api/admin/evolution-requests/{id}/reject` body: `{ rejection_reason: string }` — 拒绝并记录
+
+**语义**：resolve / reject 将 status 改为 resolved/rejected 并设置 resolved_by（从 auth 取）+ resolved_at。行保留作历史，不删。
+
+### 5.4 Task instance 侧 verdict snapshot
+
+Chooser verdict 在 instance 创建时写入 task instance 的一个 JSONB 字段（复用现有 `audit_meta` 或新加 `pre_route_verdict_snapshot`）：
+
+```json
+{
+  "pre_route_verdict_snapshot": {
+    "verdict": "marginal_route",      // route | marginal_route | request_evolution
+    "chosen_path_id": "cleansing",
+    "reasoning": "...",
+    "warnings": ["no_strong_fit"],
+    "scored_bindings": [{path_id, score}, ...],
+    "evolution_request_id": "req-xxx",  // 仅 verdict=request_evolution 时填
+    "fallback_applied": "marginal"       // 仅 F1 模式 + verdict=request_evolution 时填
+  }
+}
+```
+
+这样 audit trail 完整：task → instance → pre_route_verdict_snapshot → evolution_request（如有）。
 
 ## 6. Recompile 时 metrics 保留
 
@@ -334,6 +387,16 @@ F1 就实现此逻辑（虽然 F1 无自编译自动化，人工 recompile 时�
 | 缺失 ADR | inline 假设 |
 
 ## Version History
+
+### v0.4 (2026-04-20) — Codex F1 delta MINOR fix
+
+应用 Codex review（PASS-WITH-MINOR）的 5 项修订：
+
+- **M1**：§4.1 Step 5 明确走 §4.2 on_request_fallback 分支；§4.2 改为唯一权威序列 + 默认值锁定 `marginal`（去除"Task 状态不变"与双重默认值冲突）
+- **M2**：§5.1 新增 gap_hash 唯一权威构造公式（sha1 + normalize）；§5.1 锁定 dedupe 语义为 unique-while-open，删除"10 分钟"说法
+- **M3**：§5.2 schema 扩展 `seen_count` / `first_seen_at` / `last_seen_at` / `resolution_note` / `rejection_reason`（与端点契约对齐）
+- **L1**：§5.4 新增 Task instance `pre_route_verdict_snapshot` 字段；完成 audit 链 task → instance → snapshot → evolution_request
+- **L2**：phase-plan v0.4 对应补验收 case（见 huayu-phase-plan-v0.4）
 
 ### v0.3 (2026-04-20) — F1 切块
 - 从原 bianlu-workflow-lifecycle.md v0.3 拆出 F1 部分

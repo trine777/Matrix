@@ -29,8 +29,8 @@ Related:
 
 | 文件 | 内容 | Version |
 |---|---|---|
-| [bianlu-routing.md](./bianlu-routing.md) | F1 主 ADR | v0.3 |
-| [bianlu-routing-phase-plan.md](./bianlu-routing-phase-plan.md) | F1 Phase A+B 排布（10-11.5d）| v0.3 |
+| [bianlu-routing.md](./bianlu-routing.md) | F1 主 ADR（Codex PASS-WITH-MINOR 修订完成）| v0.4 |
+| [bianlu-routing-phase-plan.md](./bianlu-routing-phase-plan.md) | F1 Phase A+B 排布（10-11.5d）| v0.4 |
 | [huayu-evolution.md](./huayu-evolution.md) | F2 主 ADR | v0.1 |
 | [huayu-phase-plan.md](./huayu-phase-plan.md) | F2 Phase C 排布（6-7d）| v0.1 |
 | [bianlu-composition-deployment.md](./bianlu-composition-deployment.md) | 延后到 v2-minor（composition / ephemeral / promotion）| v0.2 |

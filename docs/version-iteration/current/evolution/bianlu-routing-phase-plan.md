@@ -1,8 +1,8 @@
 # 变律 · 律库 + 择律 · Phase 排布（F1）
 
-Version: `v0.3`
+Version: `v0.4`
 Date: `2026-04-20`
-Status: `Reviewed — F1 切块独立推进`
+Status: `Reviewed — Codex F1 delta MINOR fix applied`
 Owner: `trine`
 Layer: `agent-mesh / evolution / routing / plan`
 Related:
@@ -173,9 +173,17 @@ F1 共 7 个 task（T1-T7）。
 - Top rule score < 0.7 + tier=auto → 调 meta-worker
 - Meta-worker 超时 3s → baseline route top rule score as marginal_route
 - PathHint 存在 → 绕 hook 直通
-- fitness 全低 → emit evolution_request + Task 走 on_request_fallback（fail / marginal）
-- 同 gap_hash 10 分钟内 2 task → 聚合同 evolution_request
+- fitness 全低 → emit evolution_request + Task 走 on_request_fallback（默认 `marginal`）
+- 同 gap_hash **open 状态**多 task → 聚合同一 request（append source_task_ids + seen_count++ + last_seen_at 更新，不建新行）
 - 看板 `GET /api/admin/evolution-requests` 列出 open 请求；运维可 resolve / reject
+
+### Phase B 额外验收（v0.4 L2 补齐 resolve/reject 状态流）
+- `POST /api/admin/evolution-requests/{id}/resolve` body=`{resolution_note}` → status=resolved + resolved_by(从 auth 取) + resolved_at + resolution_note 持久化
+- `POST /api/admin/evolution-requests/{id}/reject` body=`{rejection_reason}` → status=rejected + rejection_reason 持久化
+- resolve/reject 后相同 gap_hash 再出现 request_evolution → 新建 open 行（不复用已 resolved/rejected 的行）
+- Task instance 的 pre_route_verdict_snapshot 字段正确持久化：route/marginal/request_evolution 三种 verdict 的全部字段都可查回
+- F1 模式 + verdict=request_evolution + fallback=marginal → snapshot.fallback_applied=marginal + snapshot.evolution_request_id 填写
+- Room config `on_request_fallback: fail` → Task 标 failed，失败原因 `request_evolution_pending`，snapshot.fallback_applied=fail
 
 ## 7. 风险 + 缓解
 
@@ -198,6 +206,11 @@ F1 ship 后**插 1-2 周观察期**，期间收集：
 **反馈用于 F2 化律 v0.1 设计细化**。观察期结束前不启 F2。
 
 ## Version History
+
+### v0.4 (2026-04-20) — Codex F1 delta MINOR fix
+- §6 Phase B 验收更新：dedupe 语义改为 unique-while-open（去"10 分钟"）；默认 fallback 锁 marginal
+- §6 新增 "Phase B 额外验收"：resolve/reject 状态流 + resolution_note/rejection_reason 持久化 + pre_route_verdict_snapshot 全面覆盖
+- 与 bianlu-routing.md v0.4 同步
 
 ### v0.3 (2026-04-20) — F1 切块
 - 从原 bianlu-phase-plan.md v0.3 拆出 F1 部分
