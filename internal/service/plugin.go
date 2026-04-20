@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/windborneos/matrix/internal/engine"
+	"github.com/windborneos/matrix/internal/service/variance"
 )
 
 // gateCalibrationSeed is a runtime self-test value derived from the
@@ -155,7 +156,14 @@ type RoomDefInfo struct {
 	InputSchema       json.RawMessage
 	OutputSchema      json.RawMessage
 	QualityGates      json.RawMessage
+	// F1 变律: optional evolution block from room.evolution.
+	// Empty/nil = legacy routing (pre_route_enabled implicitly false).
+	Evolution         json.RawMessage
 }
+
+// RoomDefinition is an alias for backward compatibility with VarianceBridge
+// (which uses *RoomDefinition in its signatures).
+type RoomDefinition = RoomDefInfo
 
 type TaskInfo struct {
 	TaskID                  string
@@ -766,6 +774,52 @@ type PluginService struct {
 	areaFlowTrigger  AreaFlowTrigger  // optional
 	areaMCPProvider  AreaMCPProvider   // optional
 	auditSvc         *AuditService    // optional, v0.1a
+	variance         *VarianceBridge  // optional, F1; nil = legacy routing
+}
+
+// SetVarianceBridge injects the F1 routing-governance bridge.
+// Nil-safe: unset → legacy behavior for both EnterRoom and FinishNode.
+func (s *PluginService) SetVarianceBridge(v *VarianceBridge) {
+	s.variance = v
+}
+
+// recordWorkflowOutcome is a small no-throw shim that resolves path_id from
+// the instance's workflow_template_id, then forwards to the VarianceBridge.
+// Called from FinishNode terminal branches. Errors are swallowed — metrics
+// must never block task progress.
+func (s *PluginService) recordWorkflowOutcome(
+	ctx context.Context,
+	inst *InstanceInfo,
+	success bool,
+	failureKind string,
+	failureReason string,
+) {
+	if s.variance == nil {
+		return
+	}
+	room, err := s.store.GetRoomDefinition(ctx, inst.RoomDefinitionID)
+	if err != nil || room == nil {
+		return
+	}
+	var refs []RoomPathRef
+	if err := json.Unmarshal(room.WorkflowPaths, &refs); err != nil {
+		return
+	}
+	pathID := inst.WorkflowPath
+	for _, r := range refs {
+		if r.WorkflowTemplateID == inst.WorkflowPath {
+			pathID = r.PathID
+			break
+		}
+	}
+	s.variance.RecordWorkflowOutcome(
+		ctx, inst.RoomDefinitionID, pathID,
+		success,
+		variance.FailureKind(failureKind),
+		failureReason,
+		0, // duration: InstanceInfo today does not expose started_at; 0 is "unknown"
+		inst.TaskID, inst.InstanceID,
+	)
 }
 
 // SetAreaFlowTrigger injects the area auto-trigger (called after construction to avoid circular deps).
@@ -1755,29 +1809,63 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 	revision := maxRev + 1
 
 	// Step 6: Path dispatch — match by PathHint, task_type in path_id, or default to first.
-	var pathRefs []struct {
-		WorkflowTemplateID string `json:"workflow_template_id"`
-		PathID             string `json:"path_id"`
-	}
-	if err := json.Unmarshal(room.WorkflowPaths, &pathRefs); err != nil || len(pathRefs) == 0 {
+	//
+	// F1 变律: when the VarianceBridge is wired AND the room declared a
+	// pre_route_enabled evolution block, the chooser verdict wins. Verdict
+	// snapshot is persisted to audit_meta below. Legacy rule fires only when
+	// the bridge returns an empty ChosenPath.
+	var varianceRefs []RoomPathRef
+	if err := json.Unmarshal(room.WorkflowPaths, &varianceRefs); err != nil || len(varianceRefs) == 0 {
 		return nil, &ValidationError{Field: "workflow_paths", Message: "no workflow paths configured"}
 	}
+	// Legacy-shape slice kept compatible with the rest of this function.
+	pathRefs := make([]struct {
+		WorkflowTemplateID string `json:"workflow_template_id"`
+		PathID             string `json:"path_id"`
+	}, len(varianceRefs))
+	for i, r := range varianceRefs {
+		pathRefs[i].WorkflowTemplateID = r.WorkflowTemplateID
+		pathRefs[i].PathID = r.PathID
+	}
 
-	selectedPath := pathRefs[0].WorkflowTemplateID
-	if req.PathHint != "" {
-		// Explicit hint: match by workflow_template_id or path_id
-		for _, p := range pathRefs {
-			if p.WorkflowTemplateID == req.PathHint || p.PathID == req.PathHint {
-				selectedPath = p.WorkflowTemplateID
-				break
-			}
+	var selectedPath string
+	var varianceSnapshot []byte
+	var varianceFallback string
+	var evolutionRequestID string
+
+	if s.variance != nil {
+		var taskTags []string
+		if task.TaskType != "" {
+			taskTags = []string{task.TaskType}
 		}
-	} else if task.TaskType != "" {
-		// Auto-match: find workflow path whose path_id contains the task_type
-		for _, p := range pathRefs {
-			if strings.Contains(p.PathID, task.TaskType) {
-				selectedPath = p.WorkflowTemplateID
-				break
+		dec := s.variance.PreRoute(ctx, room, varianceRefs, req.PathHint, taskTags, req.TaskID)
+		if dec.FailReason != "" {
+			return nil, &ValidationError{Field: "pre_route", Message: dec.FailReason}
+		}
+		if dec.ChosenPath != "" {
+			selectedPath = dec.ChosenPath
+			varianceSnapshot = dec.VerdictSnapshot
+			varianceFallback = dec.FallbackApplied
+			evolutionRequestID = dec.EvolutionRequestID
+		}
+	}
+
+	// Legacy fallback when chooser disabled or returned no path.
+	if selectedPath == "" {
+		selectedPath = pathRefs[0].WorkflowTemplateID
+		if req.PathHint != "" {
+			for _, p := range pathRefs {
+				if p.WorkflowTemplateID == req.PathHint || p.PathID == req.PathHint {
+					selectedPath = p.WorkflowTemplateID
+					break
+				}
+			}
+		} else if task.TaskType != "" {
+			for _, p := range pathRefs {
+				if strings.Contains(p.PathID, task.TaskType) {
+					selectedPath = p.WorkflowTemplateID
+					break
+				}
 			}
 		}
 	}
@@ -1798,13 +1886,24 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 	sort.Slice(steps, func(i, j int) bool { return steps[i].Position < steps[j].Position })
 	firstNode := steps[0].NodeTemplateID
 
-	pathResolution, _ := json.Marshal(map[string]any{
+	resolution := map[string]any{
 		"selected_path":    selectedPath,
 		"candidate_paths":  candidatePaths,
 		"selection_reason": "first_match",
 		"hint_used":        req.PathHint != "" && selectedPath == req.PathHint,
 		"total_nodes":      len(steps),
-	})
+	}
+	if len(varianceSnapshot) > 0 {
+		resolution["pre_route_verdict_snapshot"] = json.RawMessage(varianceSnapshot)
+		resolution["selection_reason"] = "variance_chooser"
+		if varianceFallback != "" {
+			resolution["fallback_applied"] = varianceFallback
+		}
+		if evolutionRequestID != "" {
+			resolution["evolution_request_id"] = evolutionRequestID
+		}
+	}
+	pathResolution, _ := json.Marshal(resolution)
 
 	// Seat policy.
 	seatTTL, seatGrace := s.parseSeatPolicy(room.SeatPolicy)
@@ -2156,6 +2255,10 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			RoomDefinitionID: inst.RoomDefinitionID,
 			FailureReasons:   []string{"content integrity check failed"},
 		}
+		// F1 A2: content-integrity violation is a design-level failure
+		// (artifact didn't match contract).
+		s.recordWorkflowOutcome(ctx, inst, false, string(variance.FailureDesign),
+			"content integrity violation")
 		failJSON, _ := json.Marshal(failResp)
 		_ = s.store.RecordIdempotency(ctx, req.FinishRequestID, "finish-node", bh, failJSON, 200)
 		return failResp, nil
@@ -2387,6 +2490,12 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			go s.areaFlowTrigger.OnArtifactProduced(context.Background(), inst.RoomDefinitionID, artifact.ArtifactID)
 		}
 
+		// F1 A2: workflow succeeded → record outcome.
+		// pending_review is ALSO counted as success: the execution finished;
+		// human review only gates downstream promotion, not the auto_metrics
+		// signal that the workflow can produce a well-formed artifact.
+		s.recordWorkflowOutcome(ctx, inst, true, "", "")
+
 	} else if !gatePassed && inst.RetryCount < maxRetries {
 		// BRANCH 4c: gate_failed + retry available.
 		// R4 (running→retrying), then context_fetch determines sub-branch.
@@ -2491,6 +2600,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 			RoomDefinitionID: inst.RoomDefinitionID,
 			FailureReasons:   gateReasons,
 		}
+
+		// F1 A2: quality gate failed after retries → design failure (the
+		// workflow produced output that doesn't meet contract).
+		s.recordWorkflowOutcome(ctx, inst, false, string(variance.FailureDesign),
+			strings.Join(gateReasons, "; "))
 	}
 
 	// Attach gate results to response.

@@ -195,9 +195,11 @@ func main() {
 		handler.RegisterWebhookRoutes(mux, webhookSvc)
 	}
 
-	// F1 变律 A3/T7 routing-governance endpoints.
+	// F1 变律 A3/T7 routing-governance endpoints + bridge into plugin layer.
 	// env MATRIX_VARIANCE_FEEDBACK_DISABLED=true disables feedback ingestion.
 	// env MATRIX_VARIANCE_ER_DISABLED=true disables evolution_requests admin CRUD.
+	// env MATRIX_VARIANCE_CHOOSER_ENABLED=true wires the chooser into EnterRoom.
+	// env MATRIX_VARIANCE_METRICS_ENABLED=true wires the aggregator into FinishNode.
 	// Requires DB; silently skipped when pool is nil.
 	if pool != nil {
 		var fbSvc *variance.FeedbackService
@@ -213,6 +215,33 @@ func main() {
 			slog.Info("variance routes registered",
 				"feedback", fbSvc != nil,
 				"evolution_requests", erSvc != nil)
+		}
+
+		// Wire the plugin-layer bridge. Chooser and metrics flags are
+		// independent so they can ship separately. Bridge itself defers
+		// to per-room pre_route_enabled for chooser activation; the
+		// env flag is the operator-wide kill switch.
+		chooserOn := os.Getenv("MATRIX_VARIANCE_CHOOSER_ENABLED") == "true"
+		metricsOn := os.Getenv("MATRIX_VARIANCE_METRICS_ENABLED") == "true"
+		if (chooserOn || metricsOn) && pluginSvc != nil {
+			bridge := &service.VarianceBridge{
+				ChooserEnabled: chooserOn,
+				MetricsEnabled: metricsOn,
+				ER:             erSvc,
+			}
+			if metricsOn {
+				bridge.Agg = variance.NewAggregator(
+					pgstore.NewMetricsEventsStore(pool),
+					variance.Options{
+						EventsBacked: os.Getenv("MATRIX_METRICS_EVENTS_BACKED") == "true",
+					},
+				)
+			}
+			pluginSvc.SetVarianceBridge(bridge)
+			slog.Info("variance bridge wired",
+				"chooser_enabled", chooserOn,
+				"metrics_enabled", metricsOn,
+				"events_backed", os.Getenv("MATRIX_METRICS_EVENTS_BACKED") == "true")
 		}
 	}
 

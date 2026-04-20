@@ -64,9 +64,26 @@ func TestA1_EmitDefaultBindingFields(t *testing.T) {
 		t.Errorf("superseded_by should be omitted when not declared, got %v", entry["superseded_by"])
 	}
 	// Evolution block must be absent when not declared.
-	if _, has := roomSpec["evolution"]; has {
-		t.Errorf("evolution block should be absent when not declared")
+	if dr, _ := roomSpec["dispatch_rules"].(map[string]interface{}); dr != nil {
+		if _, has := dr["variance"]; has {
+			t.Errorf("dispatch_rules.variance should be absent when evolution not declared")
+		}
 	}
+}
+
+// evolutionBlock reaches into the nested dispatch_rules.variance.evolution
+// envelope used by the emitter (see A4 rationale).
+func evolutionBlock(roomSpec map[string]interface{}) map[string]interface{} {
+	dr, _ := roomSpec["dispatch_rules"].(map[string]interface{})
+	if dr == nil {
+		return nil
+	}
+	v, _ := dr["variance"].(map[string]interface{})
+	if v == nil {
+		return nil
+	}
+	ev, _ := v["evolution"].(map[string]interface{})
+	return ev
 }
 
 // TestA1_EmitDeclaredBindingFields — manifest-declared binding fields flow through.
@@ -114,9 +131,9 @@ func TestA1_EmitDeclaredBindingFields(t *testing.T) {
 		t.Errorf("tags = %v, want [batch low_cost]", tags)
 	}
 
-	ev, ok := roomSpec["evolution"].(map[string]interface{})
-	if !ok {
-		t.Fatalf("evolution block missing or wrong type: %v", roomSpec["evolution"])
+	ev := evolutionBlock(roomSpec)
+	if ev == nil {
+		t.Fatalf("evolution block missing: dispatch_rules=%v", roomSpec["dispatch_rules"])
 	}
 	if ev["pre_route_enabled"] != true {
 		t.Errorf("pre_route_enabled = %v, want true", ev["pre_route_enabled"])
@@ -145,7 +162,10 @@ func TestA1_EvolutionDefaultFallbackWhenEnabled(t *testing.T) {
 	Emit(room, Validate(m, source), outDir)
 
 	roomSpec := readRoomSpec(t, outDir, "room-test-v1")
-	ev := roomSpec["evolution"].(map[string]interface{})
+	ev := evolutionBlock(roomSpec)
+	if ev == nil {
+		t.Fatalf("expected evolution block, got nil")
+	}
 	if ev["on_request_fallback"] != "marginal" {
 		t.Errorf("default on_request_fallback = %v, want marginal", ev["on_request_fallback"])
 	}

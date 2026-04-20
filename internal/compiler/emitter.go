@@ -346,8 +346,11 @@ func buildRoomData(room *ResolvedRoom) (map[string]interface{}, error) {
 		rd["review_policy"] = map[string]interface{}{"allowed_reviewers": reviewers}
 	}
 
-	// F1 变律: emit evolution block only when the manifest declared one.
-	// Kernel treats absence as pre_route_enabled=false (legacy routing).
+	// F1 变律: stash evolution inside dispatch_rules.variance until there's
+	// a dedicated column. Kernel treats absence as pre_route_enabled=false
+	// (legacy routing). Keeping it under dispatch_rules avoids a schema
+	// migration while this feature is still shaking out — once proven we
+	// can promote to a first-class column.
 	if ev := m.Room.Evolution; ev != nil {
 		evMap := map[string]interface{}{
 			"pre_route_enabled": ev.PreRouteEnabled,
@@ -366,7 +369,13 @@ func buildRoomData(room *ResolvedRoom) (map[string]interface{}, error) {
 		if ev.HibernateOnRequest {
 			evMap["hibernate_on_request"] = true
 		}
-		rd["evolution"] = evMap
+
+		existing, _ := rd["dispatch_rules"].(map[string]interface{})
+		if existing == nil {
+			existing = map[string]interface{}{}
+		}
+		existing["variance"] = map[string]interface{}{"evolution": evMap}
+		rd["dispatch_rules"] = existing
 	}
 
 	return rd, nil
