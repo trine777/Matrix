@@ -16,13 +16,13 @@ const createTask = `-- name: CreateTask :one
 INSERT INTO tasks (
     task_id, task_type, requester_id, idempotency_key,
     intent_hint, input_payload, requested_room_key,
-    executor, executor_mode,
+    executor, executor_mode, dispatch,
     status, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9,
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     'created', now(), now()
 ) ON CONFLICT (idempotency_key) DO NOTHING
-RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode
+RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch
 `
 
 type CreateTaskParams struct {
@@ -35,6 +35,7 @@ type CreateTaskParams struct {
 	RequestedRoomKey pgtype.Text     `json:"requested_room_key"`
 	Executor         pgtype.Text     `json:"executor"`
 	ExecutorMode     pgtype.Text     `json:"executor_mode"`
+	Dispatch         pgtype.Text     `json:"dispatch"`
 }
 
 func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, error) {
@@ -48,6 +49,7 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		arg.RequestedRoomKey,
 		arg.Executor,
 		arg.ExecutorMode,
+		arg.Dispatch,
 	)
 	var i Task
 	err := row.Scan(
@@ -68,12 +70,13 @@ func (q *Queries) CreateTask(ctx context.Context, arg CreateTaskParams) (Task, e
 		&i.Score,
 		&i.Executor,
 		&i.ExecutorMode,
+		&i.Dispatch,
 	)
 	return i, err
 }
 
 const getTask = `-- name: GetTask :one
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks WHERE task_id = $1
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks WHERE task_id = $1
 `
 
 func (q *Queries) GetTask(ctx context.Context, taskID string) (Task, error) {
@@ -97,12 +100,13 @@ func (q *Queries) GetTask(ctx context.Context, taskID string) (Task, error) {
 		&i.Score,
 		&i.Executor,
 		&i.ExecutorMode,
+		&i.Dispatch,
 	)
 	return i, err
 }
 
 const getTaskByIdempotencyKey = `-- name: GetTaskByIdempotencyKey :one
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks WHERE idempotency_key = $1
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks WHERE idempotency_key = $1
 `
 
 func (q *Queries) GetTaskByIdempotencyKey(ctx context.Context, idempotencyKey string) (Task, error) {
@@ -126,12 +130,13 @@ func (q *Queries) GetTaskByIdempotencyKey(ctx context.Context, idempotencyKey st
 		&i.Score,
 		&i.Executor,
 		&i.ExecutorMode,
+		&i.Dispatch,
 	)
 	return i, err
 }
 
 const getTaskForUpdate = `-- name: GetTaskForUpdate :one
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks WHERE task_id = $1 FOR UPDATE
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks WHERE task_id = $1 FOR UPDATE
 `
 
 func (q *Queries) GetTaskForUpdate(ctx context.Context, taskID string) (Task, error) {
@@ -155,12 +160,13 @@ func (q *Queries) GetTaskForUpdate(ctx context.Context, taskID string) (Task, er
 		&i.Score,
 		&i.Executor,
 		&i.ExecutorMode,
+		&i.Dispatch,
 	)
 	return i, err
 }
 
 const listTasks = `-- name: ListTasks :many
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks
 ORDER BY created_at DESC
 LIMIT $1 OFFSET $2
 `
@@ -197,6 +203,7 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, e
 			&i.Score,
 			&i.Executor,
 			&i.ExecutorMode,
+			&i.Dispatch,
 		); err != nil {
 			return nil, err
 		}
@@ -209,7 +216,7 @@ func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]Task, e
 }
 
 const listTasksByExecutor = `-- name: ListTasksByExecutor :many
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks
 WHERE (executor = $1 OR executor IS NULL OR executor = 'any')
   AND ($2::text = '' OR status = $2::task_status)
 ORDER BY created_at ASC
@@ -258,6 +265,7 @@ func (q *Queries) ListTasksByExecutor(ctx context.Context, arg ListTasksByExecut
 			&i.Score,
 			&i.Executor,
 			&i.ExecutorMode,
+			&i.Dispatch,
 		); err != nil {
 			return nil, err
 		}
@@ -270,7 +278,7 @@ func (q *Queries) ListTasksByExecutor(ctx context.Context, arg ListTasksByExecut
 }
 
 const listTasksByRequester = `-- name: ListTasksByRequester :many
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks
 WHERE requester_id = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -309,6 +317,7 @@ func (q *Queries) ListTasksByRequester(ctx context.Context, arg ListTasksByReque
 			&i.Score,
 			&i.Executor,
 			&i.ExecutorMode,
+			&i.Dispatch,
 		); err != nil {
 			return nil, err
 		}
@@ -321,7 +330,7 @@ func (q *Queries) ListTasksByRequester(ctx context.Context, arg ListTasksByReque
 }
 
 const listTasksByStatus = `-- name: ListTasksByStatus :many
-SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode FROM tasks
+SELECT task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch FROM tasks
 WHERE status = $1
 ORDER BY created_at DESC
 LIMIT $2 OFFSET $3
@@ -360,6 +369,7 @@ func (q *Queries) ListTasksByStatus(ctx context.Context, arg ListTasksByStatusPa
 			&i.Score,
 			&i.Executor,
 			&i.ExecutorMode,
+			&i.Dispatch,
 		); err != nil {
 			return nil, err
 		}
@@ -375,7 +385,7 @@ const setMatchedRoomDefinition = `-- name: SetMatchedRoomDefinition :one
 UPDATE tasks
 SET matched_room_definition_id = $2, updated_at = now()
 WHERE task_id = $1 AND matched_room_definition_id IS NULL
-RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode
+RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch
 `
 
 type SetMatchedRoomDefinitionParams struct {
@@ -404,6 +414,7 @@ func (q *Queries) SetMatchedRoomDefinition(ctx context.Context, arg SetMatchedRo
 		&i.Score,
 		&i.Executor,
 		&i.ExecutorMode,
+		&i.Dispatch,
 	)
 	return i, err
 }
@@ -454,7 +465,7 @@ const updateTaskStatus = `-- name: UpdateTaskStatus :one
 UPDATE tasks
 SET status = $2, updated_at = now()
 WHERE task_id = $1
-RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode
+RETURNING task_id, task_type, requester_id, idempotency_key, intent_hint, input_payload, requested_room_key, matched_room_definition_id, status, current_review_ref, created_at, updated_at, instance_refs, current_revision, score, executor, executor_mode, dispatch
 `
 
 type UpdateTaskStatusParams struct {
@@ -483,6 +494,7 @@ func (q *Queries) UpdateTaskStatus(ctx context.Context, arg UpdateTaskStatusPara
 		&i.Score,
 		&i.Executor,
 		&i.ExecutorMode,
+		&i.Dispatch,
 	)
 	return i, err
 }

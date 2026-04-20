@@ -1082,6 +1082,7 @@ type Task struct {
 	Score                   pgtype.Float8   `json:"score"`
 	Executor                pgtype.Text     `json:"executor"`
 	ExecutorMode            pgtype.Text     `json:"executor_mode"`
+	Dispatch                pgtype.Text     `json:"dispatch"`
 }
 
 type Topic struct {

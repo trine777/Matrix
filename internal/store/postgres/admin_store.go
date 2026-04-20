@@ -243,6 +243,7 @@ func (s *AdminStore) CreateTask(ctx context.Context, req service.CreateTaskReq) 
 		RequestedRoomKey: optText(req.RequestedRoomKey),
 		Executor:         optText(req.Executor),
 		ExecutorMode:     optText(req.ExecutorMode),
+		Dispatch:         optText(req.Dispatch),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// ON CONFLICT (idempotency_key) DO NOTHING — idempotent replay.

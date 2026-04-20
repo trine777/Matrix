@@ -574,6 +574,11 @@ type CreateTaskReq struct {
 	// Both optional; blank means "any agent, soft" (back-compat default).
 	Executor     string `json:"executor,omitempty"`
 	ExecutorMode string `json:"executor_mode,omitempty"`
+
+	// Dispatch strategy: "poll" (worker pulls) or "invoke" (Matrix pushes).
+	// Blank == "poll" for back-compat. "invoke" is a reservation — the push
+	// runtime lands in a follow-up PR.
+	Dispatch string `json:"dispatch,omitempty"`
 }
 
 // KnownExecutors is the set of recognised routing targets. Unknown values
@@ -592,6 +597,13 @@ var KnownExecutorModes = map[string]bool{
 	"":          true,
 	"preferred": true,
 	"required":  true,
+}
+
+// KnownDispatchStrategies: "poll" (worker pulls) or "invoke" (Matrix pushes).
+var KnownDispatchStrategies = map[string]bool{
+	"":       true,
+	"poll":   true,
+	"invoke": true,
 }
 
 type CreateTaskResp struct {
@@ -655,6 +667,9 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 	// executor_mode only meaningful when executor is pinned.
 	if req.ExecutorMode != "" && (req.Executor == "" || req.Executor == "any") {
 		return nil, validationErr("executor_mode", "requires a specific executor")
+	}
+	if !KnownDispatchStrategies[req.Dispatch] {
+		return nil, validationErr("dispatch", "must be poll or invoke")
 	}
 
 	err := s.store.CreateTask(ctx, req)

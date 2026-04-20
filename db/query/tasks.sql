@@ -2,10 +2,10 @@
 INSERT INTO tasks (
     task_id, task_type, requester_id, idempotency_key,
     intent_hint, input_payload, requested_room_key,
-    executor, executor_mode,
+    executor, executor_mode, dispatch,
     status, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9,
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
     'created', now(), now()
 ) ON CONFLICT (idempotency_key) DO NOTHING
 RETURNING *;

@@ -27,6 +27,7 @@ var taskColumns = []string{
 	"intent_hint", "input_payload", "requested_room_key",
 	"matched_room_definition_id", "status", "current_review_ref",
 	"created_at", "updated_at", "instance_refs", "current_revision", "score",
+	"executor", "executor_mode", "dispatch",
 }
 
 func taskRow(id string, status TaskStatus) []any {
@@ -36,6 +37,7 @@ func taskRow(id string, status TaskStatus) []any {
 		pgtype.Text{}, json.RawMessage(`{}`), pgtype.Text{},
 		pgtype.Text{String: "room-def-1", Valid: true}, status, pgtype.Text{},
 		now, now, []string{}, int32(0), pgtype.Float8{},
+		pgtype.Text{}, pgtype.Text{}, pgtype.Text{},
 	}
 }
 

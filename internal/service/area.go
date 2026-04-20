@@ -132,6 +132,9 @@ type AreaArtifactInfo struct {
 	Revision   int
 	TaskID     string
 	TaskType   string
+	// Source task's executor fields — used for executor inheritance on flow fan-out.
+	TaskExecutor     string
+	TaskExecutorMode string
 }
 
 type CreateFlowTaskParams struct {
@@ -141,6 +144,12 @@ type CreateFlowTaskParams struct {
 	InputPayload     map[string]any
 	FlowID           string // for deterministic idempotency_key
 	SourceArtifactID string // for deterministic idempotency_key
+
+	// Executor inheritance (Gemma review #5): when a flow creates a downstream
+	// task from an upstream artifact, propagate the upstream task's executor so
+	// the same agent framework continues the pipeline. Blank = NULL (any agent).
+	Executor     string
+	ExecutorMode string
 }
 
 type FlowEventParams struct {
@@ -667,6 +676,8 @@ func (s *AreaService) TriggerFlow(ctx context.Context, callerID, flowID, sourceA
 		}
 
 		// 7a. Create task (auto-accept) with deterministic idempotency key.
+		// Executor inheritance: propagate upstream task's executor so the same
+		// agent framework continues the pipeline (Gemma review #5).
 		taskID, err := s.matrix.CreateAndAcceptTask(ctx, CreateFlowTaskParams{
 			RoomDefinitionID: targetRoom.RoomDefinitionID,
 			TaskType:         flow.TargetTaskType,
@@ -679,6 +690,8 @@ func (s *AreaService) TriggerFlow(ctx context.Context, callerID, flowID, sourceA
 			},
 			FlowID:           flowID,
 			SourceArtifactID: sourceArtifactID,
+			Executor:         artifact.TaskExecutor,
+			ExecutorMode:     artifact.TaskExecutorMode,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("create flow task: %w", err)
