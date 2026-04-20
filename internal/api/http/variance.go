@@ -9,20 +9,30 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/windborneos/matrix/internal/service/variance"
 )
 
 type varianceHandler struct {
-	feedback *variance.FeedbackService
+	feedback          *variance.FeedbackService
+	evolutionRequests *variance.EvolutionRequestService
 }
 
 // RegisterVarianceRoutes mounts F1 routing-governance endpoints.
-// Caller passes nil services to keep them disabled (handler returns 501).
-func RegisterVarianceRoutes(mux *http.ServeMux, feedback *variance.FeedbackService) {
-	h := &varianceHandler{feedback: feedback}
+// Nil services are left unwired so routes return 501 cleanly.
+func RegisterVarianceRoutes(
+	mux *http.ServeMux,
+	feedback *variance.FeedbackService,
+	er *variance.EvolutionRequestService,
+) {
+	h := &varianceHandler{feedback: feedback, evolutionRequests: er}
 	mux.HandleFunc("POST /api/workflow/{room_id}/path/{path_id}/feedback", h.postFeedback)
+	mux.HandleFunc("GET /api/admin/evolution-requests", h.listEvolutionRequests)
+	mux.HandleFunc("GET /api/admin/evolution-requests/{id}", h.getEvolutionRequest)
+	mux.HandleFunc("POST /api/admin/evolution-requests/{id}/resolve", h.resolveEvolutionRequest)
+	mux.HandleFunc("POST /api/admin/evolution-requests/{id}/reject", h.rejectEvolutionRequest)
 }
 
 type feedbackReq struct {
@@ -86,6 +96,128 @@ func (h *varianceHandler) postFeedback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"updated": true})
+}
+
+// --- evolution_requests admin endpoints ---
+
+func (h *varianceHandler) listEvolutionRequests(w http.ResponseWriter, r *http.Request) {
+	if h.evolutionRequests == nil {
+		writeError(w, http.StatusNotImplemented, "evolution_requests service not configured")
+		return
+	}
+	filter := variance.EvolutionRequestFilter{
+		RoomDefinitionID: r.URL.Query().Get("room_id"),
+		Status:           r.URL.Query().Get("status"),
+	}
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n <= 500 {
+			filter.Limit = n
+		}
+	}
+	rows, err := h.evolutionRequests.List(r.Context(), filter)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if rows == nil {
+		rows = []variance.EvolutionRequest{}
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"requests": rows})
+}
+
+func (h *varianceHandler) getEvolutionRequest(w http.ResponseWriter, r *http.Request) {
+	if h.evolutionRequests == nil {
+		writeError(w, http.StatusNotImplemented, "evolution_requests service not configured")
+		return
+	}
+	id := r.PathValue("id")
+	if id == "" {
+		writeError(w, http.StatusBadRequest, "missing id")
+		return
+	}
+	er, err := h.evolutionRequests.Get(r.Context(), id)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if er == nil {
+		writeError(w, http.StatusNotFound, "evolution_request not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, er)
+}
+
+type resolveReq struct {
+	ResolutionNote string `json:"resolution_note,omitempty"`
+}
+type rejectReq struct {
+	RejectionReason string `json:"rejection_reason"`
+}
+
+func (h *varianceHandler) resolveEvolutionRequest(w http.ResponseWriter, r *http.Request) {
+	if h.evolutionRequests == nil {
+		writeError(w, http.StatusNotImplemented, "evolution_requests service not configured")
+		return
+	}
+	id := r.PathValue("id")
+	caller := strings.TrimSpace(r.Header.Get("X-Caller-ID"))
+	if caller == "" {
+		caller = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
+	}
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		return
+	}
+	var body resolveReq
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid JSON body")
+			return
+		}
+	}
+	if err := h.evolutionRequests.Resolve(r.Context(), id, caller, body.ResolutionNote); err != nil {
+		writeEvolutionRequestErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"resolved": true})
+}
+
+func (h *varianceHandler) rejectEvolutionRequest(w http.ResponseWriter, r *http.Request) {
+	if h.evolutionRequests == nil {
+		writeError(w, http.StatusNotImplemented, "evolution_requests service not configured")
+		return
+	}
+	id := r.PathValue("id")
+	caller := strings.TrimSpace(r.Header.Get("X-Caller-ID"))
+	if caller == "" {
+		caller = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
+	}
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		return
+	}
+	var body rejectReq
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.RejectionReason == "" {
+		writeError(w, http.StatusBadRequest, "rejection_reason required")
+		return
+	}
+	if err := h.evolutionRequests.Reject(r.Context(), id, caller, body.RejectionReason); err != nil {
+		writeEvolutionRequestErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"rejected": true})
+}
+
+func writeEvolutionRequestErr(w http.ResponseWriter, err error) {
+	msg := err.Error()
+	switch {
+	case strings.Contains(msg, "required"):
+		writeError(w, http.StatusBadRequest, msg)
+	case strings.Contains(msg, "not found") || strings.Contains(msg, "not open"):
+		writeError(w, http.StatusConflict, msg)
+	default:
+		writeError(w, http.StatusInternalServerError, msg)
+	}
 }
 
 // ensure the package-level errors symbol stays referenced when variance-only

@@ -195,14 +195,25 @@ func main() {
 		handler.RegisterWebhookRoutes(mux, webhookSvc)
 	}
 
-	// F1 变律 A3 feedback endpoint.
-	// Disabled by env MATRIX_VARIANCE_FEEDBACK_DISABLED=true → route returns 501.
+	// F1 变律 A3/T7 routing-governance endpoints.
+	// env MATRIX_VARIANCE_FEEDBACK_DISABLED=true disables feedback ingestion.
+	// env MATRIX_VARIANCE_ER_DISABLED=true disables evolution_requests admin CRUD.
 	// Requires DB; silently skipped when pool is nil.
-	if pool != nil && os.Getenv("MATRIX_VARIANCE_FEEDBACK_DISABLED") != "true" {
-		fbStore := pgstore.NewFeedbackStore(pool)
-		fbSvc := variance.NewFeedbackService(fbStore, nil)
-		handler.RegisterVarianceRoutes(mux, fbSvc)
-		slog.Info("variance feedback endpoint enabled")
+	if pool != nil {
+		var fbSvc *variance.FeedbackService
+		if os.Getenv("MATRIX_VARIANCE_FEEDBACK_DISABLED") != "true" {
+			fbSvc = variance.NewFeedbackService(pgstore.NewFeedbackStore(pool), nil)
+		}
+		var erSvc *variance.EvolutionRequestService
+		if os.Getenv("MATRIX_VARIANCE_ER_DISABLED") != "true" {
+			erSvc = variance.NewEvolutionRequestService(pgstore.NewEvolutionRequestStore(pool), nil)
+		}
+		if fbSvc != nil || erSvc != nil {
+			handler.RegisterVarianceRoutes(mux, fbSvc, erSvc)
+			slog.Info("variance routes registered",
+				"feedback", fbSvc != nil,
+				"evolution_requests", erSvc != nil)
+		}
 	}
 
 	// v0.1a: Agent Mesh routes (with middleware)
