@@ -1,8 +1,8 @@
 # 变律 F1 · 技术方案（带 mermaid 图）
 
-Version: `v0.1`
+Version: `v0.3`
 Date: `2026-04-20`
-Status: `Draft — F1 实施细节图示版`
+Status: `Reviewed — D-A/D-B 两条 Critical 已 5-seat 共识，可进 T2 实施`
 Owner: `trine`
 Layer: `agent-mesh / evolution / routing / technical`
 Related:
@@ -610,28 +610,44 @@ sequenceDiagram
 | 5 | 存量 migration 缺 | §3 加 migration 017 SQL 示例（jsonb_set 批量填默认字段）|
 | 6 | F1/F2 config 字段优先级冲突 | §9 加优先级表：`hibernate_on_request` 高于 `on_request_fallback` |
 
-### 仍待讨论（2 条 Critical · 开 room 议）
+### 已讨论（5-seat R1+R2 · session inst-6f197febffeb5f0d3aee2a04）
 
-**D-A. JSONB 并发写冲突**
+**D-A 决议：A3-simplified + feature-flag**
 
-- 现状：`room_definitions.workflow_paths` 是 JSONB 数组，auto_metrics + feedback_metrics 多写入点并发 patch → Postgres 行级锁 + 无原子 increment → Lost Update
-- 候选方案：
-  - A1 **抽独立表** `workflow_path_metrics (room_id, path_id, metric_key, value, updated_at)`，用 INSERT ON CONFLICT DO UPDATE SET value = value + excluded.value 真原子累加
-  - A2 **保留 JSONB + advisory lock** `pg_advisory_xact_lock(hashtext(room_id))` 序列化单 room 写入
-  - A3 **事件流异步累加** Aggregator 不直接 patch，写 append-only `metrics_events` 表，定时 materialize 回 JSONB
+- 新建 `metrics_events (event_id, room_id, path_id, event_type, payload jsonb, ts)`，INSERT-only
+- finish_node / feedback / hourly_batch 3 写入点改写 metrics_events
+- 新 cron `cmd/metrics_materializer`：hourly + admin 触发 refresh，FOR UPDATE SKIP LOCKED 聚合后一次 patch 回 `room_definitions.workflow_paths[i].auto_metrics`
+- `auto_metrics` 降级为**缓存字段**（非真源），新增 `materialized_at`；pre-route hook 读到 stale (>=2h) 时不做系数降级（F1 初期相信缓存，等 1 月数据再调）
+- **feature-flag `metrics.events_backed`**：默认 false（走旧 JSONB UPDATE + pg_advisory_xact_lock MVP），灰度开为 true
+- 工作量：1d
 
-**D-B. Meta-worker 3s timeout 对 Gemma 31b 不现实**
+**D-B 决议：B2 + B3-lite（复用 evolution_requests）**
 
-- 现状：Gemma 31b structure_intent 实测 ~60s，3s 全部超时 → LLM tier 等于空壳
-- 候选方案：
-  - B1 **调高 timeout** 到 30-60s，但 pre-route hook 阻塞路由入口，tail latency 爆
-  - B2 **异步 decide** hook 立即按 baseline rule_marginal 建 instance，meta-worker 后台补一份 verdict 写 snapshot；若 verdict 建议 request_evolution，事后发 evolution_request
-  - B3 **gap_hash 结果缓存** 同 gap_hash 7 天内只调一次 MW，后续命中直接复用缓存 verdict
-  - B4 **tier 分级 budget** rule tier synchronous / gemma tier async B2 / claude tier synchronous 但只对高优先级 room 开
+- B2 pre-route hook score 0.4-0.7 时 enqueue `pre_route_decide_requested` event，现有 scheduler 加 handler 调 MW → 回写 `pre_route_decide_completed`（复用 task_lifecycle_events + scheduler 模式，不建新异步框架）
+- Instance 已按 baseline 建并跑；MW verdict **只写 snapshot + 对下一个同 input_hash task 生效**（走缓存），不 retroactively 改当前 instance
+- B3-lite 缓存表 `pre_route_decisions (input_hash char(16) PK, verdict jsonb, created_at, ttl_expires_at)`；hit 未过期则跳过 MW
+- F1 ship 后观察 2 周，cache_hit_rate < 20% → v0.2 废弃 B3；> 40% 才保留
+- tier 分级（B4）延到 v0.2，F1 只开 gemma tier
+- 工作量：1d
+
+**合计增 2d**，F1 Phase A+B 从 10-11.5d → 12-13.5d，< 20% 预算加成。
+
+### R2 共识条件（4/4 seat 同意）
+
+1. metrics_materializer 必须 feature-flag（critic 要求）
+2. pre_route_decisions 缓存 mandatory 挂监控（hit_rate / MW_call_count / p95_latency）；观察期 metric 作 v0.2 决策依据
+3. stale 降级系数不拍脑袋，F1 初期不用
 
 ---
 
 ## Version History
+
+### v0.3 (2026-04-20) — 5-seat 讨论决议 D-A/D-B
+- inst-6f197febffeb5f0d3aee2a04 · 4/4 seat R1+R2 共识
+- D-A: A3-simplified + feature-flag `metrics.events_backed`
+- D-B: B2 异步 decide + B3-lite pre_route_decisions 缓存（复用 evolution_requests 语义）
+- 3 条约束条件（feature-flag / cache 监控 / stale 不降级 F1 初期）
+- 增 2d，F1 总 12-13.5d
 
 ### v0.2 (2026-04-20) — Gemma review 修订
 - Gemma PARTIAL verdict，5 维度审评
