@@ -481,6 +481,16 @@ type SubmitArtifactReq struct {
 	LeaseGeneration int             `json:"lease_generation,omitempty"` // D28: optional in v0.1
 	AgentIdentity   string          `json:"agent_identity,omitempty"`   // D28: caller/framework/model
 	AuditMeta       *AuditMeta      `json:"audit_meta,omitempty"`       // D29 Phase 1: declarative audit trail
+	// Attestation — required when the room has attestation.required=true.
+	// See attestation.go for contract. Closes the trust gap where an agent
+	// could submit shape-valid JSON without actually consulting any skill.
+	Attestation     *Attestation    `json:"attestation,omitempty"`
+	// Header-sourced identity; populated by the HTTP handler from request
+	// headers so service layer can cross-check against Attestation fields.
+	// Not part of the on-wire JSON body.
+	HeaderCallerID  string          `json:"-"`
+	HeaderFramework string          `json:"-"`
+	HeaderModel     string          `json:"-"`
 }
 
 // AuditMeta is the D29 Phase 1 declarative audit record for implementation-type
@@ -2037,6 +2047,35 @@ func (s *PluginService) SubmitArtifact(ctx context.Context, req SubmitArtifactRe
 	}
 	if inst.CurrentNode != req.NodeID {
 		return nil, &ValidationError{Field: "node_id", Message: fmt.Sprintf("expected %s, got %s", inst.CurrentNode, req.NodeID)}
+	}
+
+	// Attestation gate: room-level opt-in, enforced at submit so a failed
+	// attestation never becomes an on-record artifact (keeps audit trail
+	// clean — no "accepted then rejected" half-state).
+	room, roomErr := s.store.GetRoomDefinition(ctx, inst.RoomDefinitionID)
+	if roomErr == nil && IsAttestationRequired(room.DispatchRules) {
+		// Pull cell.skill_refs for scope verification.
+		var cellSkillRefs []string
+		if node, nErr := s.store.GetNodeTemplate(ctx, req.NodeID); nErr == nil && node != nil {
+			if cell, cErr := s.store.GetCellSpec(ctx, node.MainCellID); cErr == nil && cell != nil {
+				cellSkillRefs = cell.SkillRefs
+			}
+		}
+		// Pull task.input_payload for keyword/anchor checks.
+		var taskInput json.RawMessage
+		if task, tErr := s.store.GetTask(ctx, inst.TaskID); tErr == nil && task != nil {
+			taskInput = task.InputPayload
+		}
+		passed, reasons, _ := RunAttestationGate(
+			req.Attestation, cellSkillRefs, taskInput, req.Content,
+			req.HeaderCallerID, req.HeaderFramework, req.HeaderModel,
+		)
+		if !passed {
+			return nil, &ValidationError{
+				Field:   "attestation",
+				Message: "attestation gate failed: " + strings.Join(reasons, "; "),
+			}
+		}
 	}
 
 	// D28: Seat verification (optional in v0.1 for backward compat).
