@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -216,7 +217,28 @@ func (s *AdminStore) RegisterRoom(ctx context.Context, req service.RegisterRoomR
 }
 
 // UpdateRoom updates mutable fields of an existing room definition (workflow_paths, quality_gates, etc.).
+//
+// F1 变律 A4.1 metrics preservation (rollback: unset env var → legacy behavior):
+//   MATRIX_VARIANCE_PRESERVE_METRICS_ON_UPDATE=true (or p.PreserveMetrics=true)
+//   → before overwriting workflow_paths, merge auto_metrics + feedback_metrics
+//     from the existing row into any new entry whose path_id matches.
+//     New path_ids keep their empty defaults; deleted path_ids are dropped.
+//
+// The merge is best-effort: malformed existing JSONB is logged and silently
+// skipped rather than blocking the update — preserves the "dumb overwrite"
+// fallback when something is off.
 func (s *AdminStore) UpdateRoom(ctx context.Context, p service.UpdateRoomParams) error {
+	newPaths := p.WorkflowPaths
+	preserve := p.PreserveMetrics || os.Getenv("MATRIX_VARIANCE_PRESERVE_METRICS_ON_UPDATE") == "true"
+	if preserve && len(newPaths) > 0 {
+		merged, err := mergeWorkflowPathMetrics(ctx, s.pool, p.RoomDefinitionID, newPaths)
+		if err == nil && len(merged) > 0 {
+			newPaths = merged
+		}
+		// Silent fallthrough: on merge failure, fall back to plain replace.
+		// The alternative (hard-fail) blocks deploys on a metrics quirk;
+		// worst-case outcome is metrics reset, which is what legacy did anyway.
+	}
 	_, err := s.pool.Exec(ctx, `
 		UPDATE room_definitions SET
 			workflow_paths      = COALESCE($2, workflow_paths),
@@ -225,9 +247,62 @@ func (s *AdminStore) UpdateRoom(ctx context.Context, p service.UpdateRoomParams)
 			accepted_task_types = COALESCE($5, accepted_task_types),
 			version             = version + 1
 		WHERE room_definition_id = $1`,
-		p.RoomDefinitionID, p.WorkflowPaths, p.QualityGates, p.CapabilityBindings, p.AcceptedTaskTypes,
+		p.RoomDefinitionID, newPaths, p.QualityGates, p.CapabilityBindings, p.AcceptedTaskTypes,
 	)
 	return err
+}
+
+// mergeWorkflowPathMetrics copies auto_metrics + feedback_metrics from the
+// live row into the new workflow_paths JSONB, keyed by path_id. Returns the
+// serialized merged JSONB. Errors mean "fall back to plain overwrite", never
+// block the update.
+func mergeWorkflowPathMetrics(
+	ctx context.Context,
+	pool interface {
+		QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+	},
+	roomDefID string,
+	incoming json.RawMessage,
+) (json.RawMessage, error) {
+	var existingRaw []byte
+	err := pool.QueryRow(ctx, `
+		SELECT workflow_paths::text::bytea FROM room_definitions WHERE room_definition_id = $1
+	`, roomDefID).Scan(&existingRaw)
+	if err != nil {
+		return nil, err
+	}
+
+	var existing []map[string]interface{}
+	if len(existingRaw) > 0 {
+		if err := json.Unmarshal(existingRaw, &existing); err != nil {
+			return nil, err
+		}
+	}
+	var next []map[string]interface{}
+	if err := json.Unmarshal(incoming, &next); err != nil {
+		return nil, err
+	}
+
+	index := make(map[string]map[string]interface{}, len(existing))
+	for _, e := range existing {
+		if pid, ok := e["path_id"].(string); ok {
+			index[pid] = e
+		}
+	}
+	for _, e := range next {
+		pid, _ := e["path_id"].(string)
+		src, ok := index[pid]
+		if !ok {
+			continue
+		}
+		if auto, ok := src["auto_metrics"].(map[string]interface{}); ok && len(auto) > 0 {
+			e["auto_metrics"] = auto
+		}
+		if fb, ok := src["feedback_metrics"].(map[string]interface{}); ok && len(fb) > 0 {
+			e["feedback_metrics"] = fb
+		}
+	}
+	return json.Marshal(next)
 }
 
 // --- Task lifecycle ---

@@ -14,6 +14,7 @@ import (
 
 	handler "github.com/windborneos/matrix/internal/api/http"
 	"github.com/windborneos/matrix/internal/service"
+	"github.com/windborneos/matrix/internal/service/variance"
 	pgstore "github.com/windborneos/matrix/internal/store/postgres"
 	"github.com/windborneos/matrix/internal/worker"
 )
@@ -192,6 +193,62 @@ func main() {
 	}
 	if webhookSvc != nil {
 		handler.RegisterWebhookRoutes(mux, webhookSvc)
+	}
+
+	// F1 变律 A3/T7 routing-governance endpoints + bridge into plugin layer.
+	// ALL F1 flags are opt-in: unset == legacy behavior, no routes registered.
+	//   MATRIX_VARIANCE_FEEDBACK_ENABLED=true  → /api/workflow/.../feedback
+	//   MATRIX_VARIANCE_ER_ENABLED=true        → /api/admin/evolution-requests
+	//   MATRIX_VARIANCE_CHOOSER_ENABLED=true   → plugin.EnterRoom hook
+	//   MATRIX_VARIANCE_METRICS_ENABLED=true   → plugin.FinishNode hook
+	//   MATRIX_METRICS_EVENTS_BACKED=true      → events-backed aggregation
+	// Requires DB; silently skipped when pool is nil.
+	if pool != nil {
+		var fbSvc *variance.FeedbackService
+		if os.Getenv("MATRIX_VARIANCE_FEEDBACK_ENABLED") == "true" {
+			fbSvc = variance.NewFeedbackService(pgstore.NewFeedbackStore(pool), nil)
+			handler.RegisterVarianceFeedbackRoutes(mux, fbSvc)
+			slog.Info("variance feedback endpoint registered")
+		}
+		var erSvc *variance.EvolutionRequestService
+		if os.Getenv("MATRIX_VARIANCE_ER_ENABLED") == "true" {
+			erSvc = variance.NewEvolutionRequestService(pgstore.NewEvolutionRequestStore(pool), nil)
+			// Admin routes require JWT middleware — refuse registration if
+			// auth is not configured. Prevents accidental public exposure.
+			if authSvc != nil {
+				handler.RegisterVarianceAdminRoutes(mux, erSvc, handler.JWTAuth(authSvc))
+				slog.Info("variance evolution_requests admin registered (JWT-gated)")
+			} else {
+				slog.Warn("MATRIX_VARIANCE_ER_ENABLED=true but authSvc is nil — admin routes NOT registered")
+			}
+		}
+
+		// Wire the plugin-layer bridge. Chooser and metrics flags are
+		// independent so they can ship separately. Bridge itself defers
+		// to per-room pre_route_enabled for chooser activation; the
+		// env flag is the operator-wide kill switch.
+		chooserOn := os.Getenv("MATRIX_VARIANCE_CHOOSER_ENABLED") == "true"
+		metricsOn := os.Getenv("MATRIX_VARIANCE_METRICS_ENABLED") == "true"
+		if (chooserOn || metricsOn) && pluginSvc != nil {
+			bridge := &service.VarianceBridge{
+				ChooserEnabled: chooserOn,
+				MetricsEnabled: metricsOn,
+				ER:             erSvc,
+			}
+			if metricsOn {
+				bridge.Agg = variance.NewAggregator(
+					pgstore.NewMetricsEventsStore(pool),
+					variance.Options{
+						EventsBacked: os.Getenv("MATRIX_METRICS_EVENTS_BACKED") == "true",
+					},
+				)
+			}
+			pluginSvc.SetVarianceBridge(bridge)
+			slog.Info("variance bridge wired",
+				"chooser_enabled", chooserOn,
+				"metrics_enabled", metricsOn,
+				"events_backed", os.Getenv("MATRIX_METRICS_EVENTS_BACKED") == "true")
+		}
 	}
 
 	// v0.1a: Agent Mesh routes (with middleware)

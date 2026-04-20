@@ -189,6 +189,10 @@ type UpdateRoomParams struct {
 	QualityGates       json.RawMessage `json:"quality_gates,omitempty"`
 	CapabilityBindings json.RawMessage `json:"capability_bindings,omitempty"`
 	AcceptedTaskTypes  []string        `json:"accepted_task_types,omitempty"`
+	// F1 A4.1: caller opt-in to preserve auto_metrics/feedback_metrics per
+	// path_id when replacing workflow_paths. env MATRIX_VARIANCE_PRESERVE_
+	// METRICS_ON_UPDATE=true can flip this on globally for rollout/rollback.
+	PreserveMetrics    bool            `json:"preserve_metrics,omitempty"`
 }
 
 // AuthEntry is passed to the store for auth_registry insertion.

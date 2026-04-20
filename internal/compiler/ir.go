@@ -23,12 +23,29 @@ type RoomDecl struct {
 	TaskTypes      []string               `yaml:"task_types"`
 	SeatPolicy     map[string]interface{} `yaml:"seat_policy,omitempty"`
 	InstancePolicy map[string]interface{} `yaml:"instance_policy,omitempty"`
+	// F1 变律 evolution block (optional).
+	Evolution *EvolutionDecl `yaml:"evolution,omitempty"`
+}
+
+// EvolutionDecl is the room-level pre-route hook configuration (F1 变律).
+type EvolutionDecl struct {
+	PreRouteEnabled    bool   `yaml:"pre_route_enabled,omitempty"`
+	ChooserAgentTier   string `yaml:"chooser_agent_tier,omitempty"`    // rule | gemma | claude | auto
+	MetaWorkerURL      string `yaml:"meta_worker_url,omitempty"`
+	OnRequestFallback  string `yaml:"on_request_fallback,omitempty"`   // fail | marginal (default marginal)
+	HibernateOnRequest bool   `yaml:"hibernate_on_request,omitempty"`  // F2 placeholder; F1 ignores
 }
 
 type WorkflowDecl struct {
 	ID     string     `yaml:"id"`
 	PathID string     `yaml:"path_id"`
 	Nodes  []NodeDecl `yaml:"nodes"`
+	// F1 变律 workflow_paths binding fields (all optional, emitter fills defaults).
+	Priority     *int     `yaml:"priority,omitempty"`      // default 10
+	Tags         []string `yaml:"tags,omitempty"`
+	Maturity     string   `yaml:"maturity,omitempty"`      // stable | experimental | deprecated; default stable
+	Supersedes   string   `yaml:"supersedes,omitempty"`    // path_id this one replaces
+	SupersededBy string   `yaml:"superseded_by,omitempty"` // path_id that replaces this
 }
 
 type NodeDecl struct {
