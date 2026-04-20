@@ -115,8 +115,8 @@ erDiagram
         string recommended_kind "add_binding|modify_binding"
         string meta_worker_reasoning
         string status "open|resolved|rejected"
-        stringArray source_task_ids "聚合命中 task"
-        int seen_count "命中次数"
+        stringArray source_task_ids "聚合命中 task · cap=50 滚动保留最新"
+        int seen_count "命中次数 · 真计数不受 cap 影响"
         timestamp first_seen_at
         timestamp last_seen_at
         string resolved_by
@@ -194,6 +194,27 @@ flowchart TD
 
 **A4 registrar 变动**：detect existing room → merge auto_metrics/feedback_metrics 到新 spec（避免 recompile 时 metrics 被清零）
 
+**存量 migration（A1 配套，不是自动）**：
+
+```sql
+-- 一次性脚本，DB migration 017
+UPDATE room_definitions
+SET workflow_paths = jsonb_agg(
+  entry || jsonb_build_object(
+    'priority', COALESCE(entry->>'priority', '10')::int,
+    'tags', COALESCE(entry->'tags', '[]'::jsonb),
+    'maturity', COALESCE(entry->>'maturity', 'stable'),
+    'added_at', COALESCE(entry->>'added_at', NOW()::text),
+    'auto_metrics', COALESCE(entry->'auto_metrics', '{}'::jsonb),
+    'feedback_metrics', COALESCE(entry->'feedback_metrics', '{}'::jsonb)
+  )
+)
+FROM jsonb_array_elements(workflow_paths) entry
+WHERE workflow_paths IS NOT NULL;
+```
+- 存量 room 不需要重 compile 即可有默认 binding 字段
+- migration 幂等（有字段则 COALESCE 保留）
+
 ---
 
 ## 4. Task 路由完整时序（happy path）
@@ -221,22 +242,33 @@ sequenceDiagram
         Kernel->>Hook: choose(task, bindings)
 
         alt task.input.PathHint 存在
-            Hook->>Hook: bypass, 选 PathHint 指定的 path_id
-            Hook-->>Kernel: verdict=route (by hint)
+            Hook->>Hook: 校验 PathHint 指向的 path_id
+            alt PathHint 不存在
+                Hook-->>Kernel: error hint_path_not_found<br/>Task failed
+            else PathHint.maturity = deprecated
+                Hook->>Hook: 降级到 rule scoring<br/>(warn: hint_deprecated)
+            else
+                Hook-->>Kernel: verdict=route (by hint)
+            end
         else
-            Hook->>Hook: Step 3 Deterministic scoring<br/>score = priority*0.2 + tag_overlap*0.3<br/>+ bayesian_lcb*0.3 + feedback*0.2<br/>- maturity_penalty
+            Hook->>Hook: Deterministic scoring<br/>score = priority*0.2 + tag_overlap*0.3<br/>+ bayesian_lcb*0.3 + feedback*0.2<br/>- maturity_penalty
 
             alt top.score >= 0.7
                 Hook-->>Kernel: verdict=route (rule only)
-            else top.score < 0.7 AND tier != rule
-                Hook->>MW: POST /decide<br/>Bearer JWT, 3s timeout
+            else 0.4 <= top.score < 0.7 AND tier != rule
+                Hook->>MW: POST /decide<br/>Bearer JWT, configurable timeout
                 alt MW 超时/5xx
                     Hook-->>Kernel: verdict=marginal_route (baseline top rule score)
                 else
                     MW-->>Hook: verdict + reasoning
                 end
-            else top.score < 0.7 AND tier = rule
-                Hook-->>Kernel: verdict=marginal_route
+            else 0.4 <= top.score < 0.7 AND tier = rule
+                Hook-->>Kernel: verdict=marginal_route (no_strong_fit warn)
+            else top.score < 0.4 AND tier = rule
+                Hook-->>Kernel: verdict=request_evolution (rule only)
+            else top.score < 0.4 AND tier != rule
+                Hook->>MW: POST /decide (与 0.4-0.7 段共用路径)
+                MW-->>Hook: verdict + reasoning / baseline
             end
         end
 
@@ -454,6 +486,36 @@ flowchart TB
     style F2Auto fill:#d6f5e8
 ```
 
+**config 字段优先级（F1/F2 共存期）**：
+
+| `hibernate_on_request` | `on_request_fallback` | 实际行为 |
+|---|---|---|
+| unset / false | marginal (default) | F1 marginal 兜底 |
+| unset / false | fail | F1 fail |
+| true | 任意值（忽略） | F2 hibernate（`on_request_fallback` 仅在 hibernate=false 时生效）|
+
+- `hibernate_on_request` **优先级高**；置 true 时 `on_request_fallback` 字段被忽略，compiler validator 只 warn 不 error（兼容灰度）
+- F1 ship 时 DB 只有 `on_request_fallback`，`hibernate_on_request` 字段由 F2 migration 新增
+
+---
+
+## 9a. Task 重试时的 hook 触发语义
+
+```mermaid
+flowchart TD
+    Fail[task 执行中失败] --> R{重试策略}
+    R -->|same instance retry<br/>保持 path_id| A[不重走 hook<br/>按原 snapshot.chosen_path_id 重跑]
+    R -->|new task submit<br/>业务层触发| B[当作新 task<br/>重新走 EnterRoom + hook]
+
+    A --> A1[运行时状态保留<br/>避免路由飘]
+    B --> B1[能吃到新 auto_metrics<br/>可走到 evolution 已 resolve 的新 path]
+
+    style A fill:#e8f5ff
+    style B fill:#fff0e8
+```
+
+**F1 锁定**：重试 = 保持原 `chosen_path_id`，**不**因为 auto_metrics 飘了就换路由。若用户希望吃到新路径，业务层 submit 新 task。snapshot 里的 `chosen_path_id` 即是 instance 的身份绑定。
+
 ---
 
 ## 10. F1 实施任务分解（T2-T7）
@@ -535,7 +597,46 @@ sequenceDiagram
 
 ---
 
+## 13. Gemma v0.1 review 后的修订 + 仍待讨论
+
+### v0.2 已修订（6 条）
+
+| # | Gemma finding | 修订 |
+|---|---|---|
+| 1 | §4 sequence 与 §5 决策树低分段不对齐 | §4 sequence 改为与 §5 一致：`< 0.4` 走 request_evolution（rule tier）或 MW（非 rule）|
+| 2 | PathHint 校验回退未定义 | §4 sequence 加 3 分支：path 不存在→fail / deprecated→降级 rule / ok→直 route |
+| 3 | Task 重试时机未定义 | 新增 §9a：重试保持原 path_id 不重走 hook；业务层 submit 新 task 才重走 |
+| 4 | source_task_ids 无截断 | §2 ER 加 cap=50 滚动保留最新（seen_count 不受 cap 影响）|
+| 5 | 存量 migration 缺 | §3 加 migration 017 SQL 示例（jsonb_set 批量填默认字段）|
+| 6 | F1/F2 config 字段优先级冲突 | §9 加优先级表：`hibernate_on_request` 高于 `on_request_fallback` |
+
+### 仍待讨论（2 条 Critical · 开 room 议）
+
+**D-A. JSONB 并发写冲突**
+
+- 现状：`room_definitions.workflow_paths` 是 JSONB 数组，auto_metrics + feedback_metrics 多写入点并发 patch → Postgres 行级锁 + 无原子 increment → Lost Update
+- 候选方案：
+  - A1 **抽独立表** `workflow_path_metrics (room_id, path_id, metric_key, value, updated_at)`，用 INSERT ON CONFLICT DO UPDATE SET value = value + excluded.value 真原子累加
+  - A2 **保留 JSONB + advisory lock** `pg_advisory_xact_lock(hashtext(room_id))` 序列化单 room 写入
+  - A3 **事件流异步累加** Aggregator 不直接 patch，写 append-only `metrics_events` 表，定时 materialize 回 JSONB
+
+**D-B. Meta-worker 3s timeout 对 Gemma 31b 不现实**
+
+- 现状：Gemma 31b structure_intent 实测 ~60s，3s 全部超时 → LLM tier 等于空壳
+- 候选方案：
+  - B1 **调高 timeout** 到 30-60s，但 pre-route hook 阻塞路由入口，tail latency 爆
+  - B2 **异步 decide** hook 立即按 baseline rule_marginal 建 instance，meta-worker 后台补一份 verdict 写 snapshot；若 verdict 建议 request_evolution，事后发 evolution_request
+  - B3 **gap_hash 结果缓存** 同 gap_hash 7 天内只调一次 MW，后续命中直接复用缓存 verdict
+  - B4 **tier 分级 budget** rule tier synchronous / gemma tier async B2 / claude tier synchronous 但只对高优先级 room 开
+
+---
+
 ## Version History
+
+### v0.2 (2026-04-20) — Gemma review 修订
+- Gemma PARTIAL verdict，5 维度审评
+- 修订 6 条明确 bug（§2/§3/§4/§9 + 新增 §9a）
+- 标记 2 条 Critical 进讨论（JSONB 并发 / meta-worker timeout）
 
 ### v0.1 (2026-04-20)
 - 初版 F1 技术方案，12 个 mermaid 图覆盖架构/数据/管线/时序/决策/状态/甘特
