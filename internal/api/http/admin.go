@@ -239,8 +239,21 @@ func (h *adminHandler) listTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	status := r.URL.Query().Get("status")
+	executor := r.URL.Query().Get("executor")
 	limit := queryInt(r, "limit", 50)
 	offset := queryInt(r, "offset", 0)
+
+	// executor=xxx → worker poll path: pinned + unpinned tasks, oldest-first.
+	if executor != "" {
+		tasks, err := h.svc.ListTasksByExecutor(r.Context(), executor, status, limit, offset)
+		if err != nil {
+			writeServiceError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks, "count": len(tasks), "executor": executor})
+		return
+	}
+
 	tasks, err := h.svc.ListTasks(r.Context(), status, limit, offset)
 	if err != nil {
 		writeServiceError(w, err)

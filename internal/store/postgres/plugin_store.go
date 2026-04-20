@@ -128,6 +128,8 @@ func (s *PluginStore) GetTask(ctx context.Context, taskID string) (*service.Task
 		InputPayload:            t.InputPayload,
 		CurrentRevision:         int(t.CurrentRevision),
 		IntentHint:              hint,
+		Executor:                t.Executor.String,
+		ExecutorMode:            t.ExecutorMode.String,
 	}, nil
 }
 

@@ -156,6 +156,8 @@ func (m *mockStore) CreateTask(_ context.Context, req CreateTaskReq) error {
 		IntentHint:       req.IntentHint,
 		RequestedRoomKey: req.RequestedRoomKey,
 		InputPayload:     req.InputPayload,
+		Executor:         req.Executor,
+		ExecutorMode:     req.ExecutorMode,
 	}
 	return nil
 }
@@ -223,6 +225,29 @@ func (m *mockStore) ListRooms(_ context.Context, _, _ int) ([]RoomSummary, error
 }
 func (m *mockStore) ListTasks(_ context.Context, _ string, _, _ int) ([]TaskListItem, error) {
 	return nil, nil
+}
+func (m *mockStore) ListTasksByExecutor(_ context.Context, executor, status string, _, _ int) ([]TaskListItem, error) {
+	var out []TaskListItem
+	for _, t := range m.tasks {
+		if t == nil {
+			continue
+		}
+		// simulate SQL: executor matches OR is NULL/any
+		if t.Executor != "" && t.Executor != "any" && t.Executor != executor {
+			continue
+		}
+		if status != "" && t.Status != status {
+			continue
+		}
+		out = append(out, TaskListItem{
+			TaskID:       t.TaskID,
+			TaskType:     t.TaskType,
+			Status:       t.Status,
+			Executor:     t.Executor,
+			ExecutorMode: t.ExecutorMode,
+		})
+	}
+	return out, nil
 }
 func (m *mockStore) GetTaskDetail(_ context.Context, taskID string) (*TaskDetail, error) {
 	if m.taskDetails != nil {
@@ -1281,4 +1306,83 @@ func TestResetTask_WrongStatus(t *testing.T) {
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("expected ErrConflict for status=created, got: %v", err)
 	}
+}
+
+// --- Executor routing (task #25) ---
+
+func baseCreateReq() CreateTaskReq {
+	return CreateTaskReq{
+		TaskID:         "t-exec-1",
+		TaskType:       "frame_implement",
+		RequesterID:    "trine",
+		IdempotencyKey: "k-exec-1",
+		InputPayload:   raw(`{"x":1}`),
+	}
+}
+
+func TestCreateTask_Executor_ValidClaudeCode(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	req := baseCreateReq()
+	req.Executor = "claude-code"
+	req.ExecutorMode = "preferred"
+	_, err := svc.CreateTask(context.Background(), req)
+	if err != nil {
+		t.Fatalf("unexpected: %v", err)
+	}
+}
+
+func TestCreateTask_Executor_Unknown(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	req := baseCreateReq()
+	req.Executor = "gpt-6-brains-in-a-jar"
+	_, err := svc.CreateTask(context.Background(), req)
+	assertValidationErr(t, err, "executor")
+}
+
+func TestCreateTask_ExecutorMode_UnknownRejected(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	req := baseCreateReq()
+	req.Executor = "claude-code"
+	req.ExecutorMode = "maybe-sorta"
+	_, err := svc.CreateTask(context.Background(), req)
+	assertValidationErr(t, err, "executor_mode")
+}
+
+func TestCreateTask_ExecutorMode_WithoutExecutorRejected(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	req := baseCreateReq()
+	req.ExecutorMode = "required" // but Executor is empty
+	_, err := svc.CreateTask(context.Background(), req)
+	assertValidationErr(t, err, "executor_mode")
+}
+
+func TestListTasksByExecutor_IncludesUnpinned(t *testing.T) {
+	store := newMockStore()
+	store.tasks = map[string]*TaskSummary{
+		"t-pinned":   {TaskID: "t-pinned", TaskType: "x", Status: "accepted", Executor: "claude-code"},
+		"t-unpinned": {TaskID: "t-unpinned", TaskType: "x", Status: "accepted"},
+		"t-other":    {TaskID: "t-other", TaskType: "x", Status: "accepted", Executor: "codex"},
+	}
+	svc := NewAdminService(store)
+
+	items, err := svc.ListTasksByExecutor(context.Background(), "claude-code", "accepted", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, i := range items {
+		seen[i.TaskID] = true
+	}
+	if !seen["t-pinned"] || !seen["t-unpinned"] {
+		t.Fatalf("expected pinned + unpinned, got %v", seen)
+	}
+	if seen["t-other"] {
+		t.Fatalf("should not see codex-pinned task, got %v", seen)
+	}
+}
+
+func TestListTasksByExecutor_EmptyRejected(t *testing.T) {
+	svc := NewAdminService(newMockStore())
+	_, err := svc.ListTasksByExecutor(context.Background(), "", "", 50, 0)
+	assertValidationErr(t, err, "executor")
 }

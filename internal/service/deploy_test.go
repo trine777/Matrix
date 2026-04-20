@@ -160,6 +160,7 @@ func (m *deployMock) AcceptTask(_ context.Context, _, _ string) error           
 func (m *deployMock) ResetTask(_ context.Context, _ ResetTaskParams) (*ResetTaskResult, error) { return &ResetTaskResult{}, nil }
 func (m *deployMock) ListRooms(_ context.Context, _, _ int) ([]RoomSummary, error) { return nil, nil }
 func (m *deployMock) ListTasks(_ context.Context, _ string, _, _ int) ([]TaskListItem, error) { return nil, nil }
+func (m *deployMock) ListTasksByExecutor(_ context.Context, _, _ string, _, _ int) ([]TaskListItem, error) { return nil, nil }
 func (m *deployMock) GetTaskDetail(_ context.Context, _ string) (*TaskDetail, error) { return nil, ErrNotFound }
 
 // === PublishStore ===

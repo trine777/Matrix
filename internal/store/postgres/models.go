@@ -1080,6 +1080,8 @@ type Task struct {
 	InstanceRefs            []string        `json:"instance_refs"`
 	CurrentRevision         int32           `json:"current_revision"`
 	Score                   pgtype.Float8   `json:"score"`
+	Executor                pgtype.Text     `json:"executor"`
+	ExecutorMode            pgtype.Text     `json:"executor_mode"`
 }
 
 type Topic struct {

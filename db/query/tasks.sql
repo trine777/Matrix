@@ -2,9 +2,10 @@
 INSERT INTO tasks (
     task_id, task_type, requester_id, idempotency_key,
     intent_hint, input_payload, requested_room_key,
+    executor, executor_mode,
     status, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7,
+    $1, $2, $3, $4, $5, $6, $7, $8, $9,
     'created', now(), now()
 ) ON CONFLICT (idempotency_key) DO NOTHING
 RETURNING *;
@@ -59,3 +60,13 @@ LIMIT $2 OFFSET $3;
 SELECT * FROM tasks
 ORDER BY created_at DESC
 LIMIT $1 OFFSET $2;
+
+-- name: ListTasksByExecutor :many
+-- Worker poll: returns tasks pinned to this executor + open tasks (NULL
+-- executor or 'any') that no specific agent has claimed. Optional status
+-- filter — pass empty string to ignore.
+SELECT * FROM tasks
+WHERE (executor = $1 OR executor IS NULL OR executor = 'any')
+  AND ($2::text = '' OR status = $2::task_status)
+ORDER BY created_at ASC
+LIMIT $3 OFFSET $4;

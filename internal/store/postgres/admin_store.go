@@ -241,6 +241,8 @@ func (s *AdminStore) CreateTask(ctx context.Context, req service.CreateTaskReq) 
 		IntentHint:       optText(req.IntentHint),
 		InputPayload:     req.InputPayload,
 		RequestedRoomKey: optText(req.RequestedRoomKey),
+		Executor:         optText(req.Executor),
+		ExecutorMode:     optText(req.ExecutorMode),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// ON CONFLICT (idempotency_key) DO NOTHING — idempotent replay.
@@ -549,11 +551,26 @@ func taskRowsToItems(rows []Task) []service.TaskListItem {
 			Status:                  string(t.Status),
 			RequestedRoomKey:        t.RequestedRoomKey.String,
 			MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
+			Executor:                t.Executor.String,
+			ExecutorMode:            t.ExecutorMode.String,
 			CreatedAt:               t.CreatedAt.UTC().Format(time.RFC3339),
 			UpdatedAt:               t.UpdatedAt.UTC().Format(time.RFC3339),
 		}
 	}
 	return out
+}
+
+func (s *AdminStore) ListTasksByExecutor(ctx context.Context, executor, status string, limit, offset int) ([]service.TaskListItem, error) {
+	rows, err := New(s.pool).ListTasksByExecutor(ctx, ListTasksByExecutorParams{
+		Executor: optText(executor),
+		Column2:  status,
+		Limit:    int32(limit),
+		Offset:   int32(offset),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return taskRowsToItems(rows), nil
 }
 
 func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service.TaskDetail, error) {
@@ -625,6 +642,8 @@ func (s *AdminStore) GetTaskDetail(ctx context.Context, taskID string) (*service
 		RequesterID:             t.RequesterID,
 		RequestedRoomKey:        t.RequestedRoomKey.String,
 		MatchedRoomDefinitionID: t.MatchedRoomDefinitionID.String,
+		Executor:                t.Executor.String,
+		ExecutorMode:            t.ExecutorMode.String,
 		CreatedAt:               t.CreatedAt.UTC().Format(time.RFC3339),
 		UpdatedAt:               t.UpdatedAt.UTC().Format(time.RFC3339),
 		Instances:               instItems,
