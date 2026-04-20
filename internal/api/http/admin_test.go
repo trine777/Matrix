@@ -139,6 +139,9 @@ func (s *minimalStore) ListRooms(_ context.Context, _, _ int) ([]service.RoomSum
 func (s *minimalStore) ListTasks(_ context.Context, _ string, _, _ int) ([]service.TaskListItem, error) {
 	return nil, nil
 }
+func (s *minimalStore) ListTasksByExecutor(_ context.Context, _, _ string, _, _ int) ([]service.TaskListItem, error) {
+	return nil, nil
+}
 func (s *minimalStore) GetTaskDetail(_ context.Context, taskID string) (*service.TaskDetail, error) {
 	return nil, service.ErrNotFound
 }
