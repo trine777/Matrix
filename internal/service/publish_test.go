@@ -123,6 +123,7 @@ func (m *mockPublishEnv) AcceptTask(_ context.Context, _, _ string) error       
 func (m *mockPublishEnv) ResetTask(_ context.Context, _ ResetTaskParams) (*ResetTaskResult, error) { return &ResetTaskResult{}, nil }
 func (m *mockPublishEnv) ListRooms(_ context.Context, _, _ int) ([]RoomSummary, error) { return nil, nil }
 func (m *mockPublishEnv) ListTasks(_ context.Context, _ string, _, _ int) ([]TaskListItem, error) { return nil, nil }
+func (m *mockPublishEnv) ListTasksByExecutor(_ context.Context, _, _ string, _, _ int) ([]TaskListItem, error) { return nil, nil }
 func (m *mockPublishEnv) GetTaskDetail(_ context.Context, _ string) (*TaskDetail, error) { return nil, ErrNotFound }
 
 // --- PublishStore interface ---

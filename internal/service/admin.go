@@ -65,6 +65,7 @@ type AdminStore interface {
 	// Query methods.
 	ListRooms(ctx context.Context, limit, offset int) ([]RoomSummary, error)
 	ListTasks(ctx context.Context, status string, limit, offset int) ([]TaskListItem, error)
+	ListTasksByExecutor(ctx context.Context, executor, status string, limit, offset int) ([]TaskListItem, error)
 	GetTaskDetail(ctx context.Context, taskID string) (*TaskDetail, error)
 }
 
@@ -566,6 +567,43 @@ type CreateTaskReq struct {
 	IntentHint       string          `json:"intent_hint,omitempty"`
 	InputPayload     json.RawMessage `json:"input_payload"`
 	RequestedRoomKey string          `json:"requested_room_key,omitempty"`
+
+	// Executor routing: "claude-code" | "codex" | "gemini" | "human" | "any" | "" (=any).
+	// ExecutorMode: "preferred" (soft — foreign agents can claim after grace) or
+	// "required" (hard — enterRoom rejects mismatched agents with 412).
+	// Both optional; blank means "any agent, soft" (back-compat default).
+	Executor     string `json:"executor,omitempty"`
+	ExecutorMode string `json:"executor_mode,omitempty"`
+
+	// Dispatch strategy: "poll" (worker pulls) or "invoke" (Matrix pushes).
+	// Blank == "poll" for back-compat. "invoke" is a reservation — the push
+	// runtime lands in a follow-up PR.
+	Dispatch string `json:"dispatch,omitempty"`
+}
+
+// KnownExecutors is the set of recognised routing targets. Unknown values
+// are rejected at create-task. Adding new values requires no migration.
+var KnownExecutors = map[string]bool{
+	"":            true, // unset
+	"any":         true,
+	"claude-code": true,
+	"codex":       true,
+	"gemini":      true,
+	"human":       true,
+}
+
+// KnownExecutorModes: preferred (soft) or required (hard). Blank == preferred.
+var KnownExecutorModes = map[string]bool{
+	"":          true,
+	"preferred": true,
+	"required":  true,
+}
+
+// KnownDispatchStrategies: "poll" (worker pulls) or "invoke" (Matrix pushes).
+var KnownDispatchStrategies = map[string]bool{
+	"":       true,
+	"poll":   true,
+	"invoke": true,
 }
 
 type CreateTaskResp struct {
@@ -593,6 +631,8 @@ type TaskSummary struct {
 	RequestedRoomKey        string          `json:"-"` // internal: populated by GetTaskByIdempotencyKey
 	InputPayload            json.RawMessage `json:"-"` // internal: populated by GetTaskByIdempotencyKey
 	MatchedRoomDefinitionID string          `json:"matched_room_definition_id,omitempty"`
+	Executor                string          `json:"executor,omitempty"`
+	ExecutorMode            string          `json:"executor_mode,omitempty"`
 }
 
 func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*CreateTaskResp, error) {
@@ -616,6 +656,20 @@ func (s *AdminService) CreateTask(ctx context.Context, req CreateTaskReq) (*Crea
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(req.InputPayload, &obj); err != nil || obj == nil {
 		return nil, validationErr("input_payload", "must be a JSON object")
+	}
+
+	if !KnownExecutors[req.Executor] {
+		return nil, validationErr("executor", "must be one of: claude-code, codex, gemini, human, any")
+	}
+	if !KnownExecutorModes[req.ExecutorMode] {
+		return nil, validationErr("executor_mode", "must be preferred or required")
+	}
+	// executor_mode only meaningful when executor is pinned.
+	if req.ExecutorMode != "" && (req.Executor == "" || req.Executor == "any") {
+		return nil, validationErr("executor_mode", "requires a specific executor")
+	}
+	if !KnownDispatchStrategies[req.Dispatch] {
+		return nil, validationErr("dispatch", "must be poll or invoke")
 	}
 
 	err := s.store.CreateTask(ctx, req)
@@ -728,6 +782,8 @@ type TaskListItem struct {
 	Status                  string `json:"status"`
 	RequestedRoomKey        string `json:"requested_room_key,omitempty"`
 	MatchedRoomDefinitionID string `json:"matched_room_definition_id,omitempty"`
+	Executor                string `json:"executor,omitempty"`
+	ExecutorMode            string `json:"executor_mode,omitempty"`
 	CreatedAt               string `json:"created_at"`
 	UpdatedAt               string `json:"updated_at"`
 }
@@ -762,6 +818,8 @@ type TaskDetail struct {
 	RequesterID             string             `json:"requester_id"`
 	RequestedRoomKey        string             `json:"requested_room_key,omitempty"`
 	MatchedRoomDefinitionID string             `json:"matched_room_definition_id,omitempty"`
+	Executor                string             `json:"executor,omitempty"`
+	ExecutorMode            string             `json:"executor_mode,omitempty"`
 	CreatedAt               string             `json:"created_at"`
 	UpdatedAt               string             `json:"updated_at"`
 	Instances               []TaskInstanceItem `json:"instances"`
@@ -797,6 +855,28 @@ func (s *AdminService) ListTasks(ctx context.Context, status string, limit, offs
 		offset = 0
 	}
 	return s.store.ListTasks(ctx, status, limit, offset)
+}
+
+// ListTasksByExecutor is the worker-facing poll endpoint. Returns tasks whose
+// executor matches `executor`, plus unpinned tasks (executor NULL or "any").
+// Oldest first, so workers pick up FIFO. Status filter optional.
+func (s *AdminService) ListTasksByExecutor(ctx context.Context, executor, status string, limit, offset int) ([]TaskListItem, error) {
+	if executor == "" {
+		return nil, validationErr("executor", "required")
+	}
+	if !KnownExecutors[executor] {
+		return nil, validationErr("executor", "unknown value")
+	}
+	if status != "" && !validTaskStatuses[status] {
+		return nil, validationErr("status", fmt.Sprintf("invalid status %q", status))
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	return s.store.ListTasksByExecutor(ctx, executor, status, limit, offset)
 }
 
 func (s *AdminService) GetTaskDetail(ctx context.Context, taskID string) (*TaskDetail, error) {

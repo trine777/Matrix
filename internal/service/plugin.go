@@ -166,6 +166,8 @@ type TaskInfo struct {
 	InputPayload            json.RawMessage
 	CurrentRevision         int
 	IntentHint              string
+	Executor                string
+	ExecutorMode            string
 }
 
 type InstanceInfo struct {
@@ -360,6 +362,12 @@ type EnterRoomReq struct {
 	EnterRoomRequestID  string `json:"enter_room_request_id"`
 	IntentHint          string `json:"intent_hint,omitempty"`
 	PathHint            string `json:"path_hint,omitempty"`
+
+	// Executor is the agent runtime self-identifying its kind so Matrix can
+	// enforce task.executor_mode='required' routing. Typical values: "claude-code",
+	// "codex", "gemini", "human". Blank means "don't know / any" (accepted for
+	// tasks with no pinned executor; rejected for required-mode tasks).
+	Executor string `json:"executor,omitempty"`
 }
 
 type EnterRoomResp struct {
@@ -1714,6 +1722,17 @@ func (s *PluginService) EnterRoom(ctx context.Context, req EnterRoomReq) (*Enter
 	}
 	if task.MatchedRoomDefinitionID != "" && task.MatchedRoomDefinitionID != req.RoomDefinitionID {
 		return nil, &ValidationError{Field: "room_definition_id", Message: "does not match task's matched_room_definition_id"}
+	}
+
+	// Executor routing gate (task #25): tasks pinned to a specific runtime
+	// with mode='required' reject non-matching executors at enter-room time.
+	if task.ExecutorMode == "required" && task.Executor != "" && task.Executor != "any" {
+		if req.Executor == "" {
+			return nil, &ValidationError{Field: "executor", Message: fmt.Sprintf("task requires executor=%s but agent did not self-declare", task.Executor)}
+		}
+		if req.Executor != task.Executor {
+			return nil, &ValidationError{Field: "executor", Message: fmt.Sprintf("task requires executor=%s, got %s", task.Executor, req.Executor)}
+		}
 	}
 
 	// Room check.

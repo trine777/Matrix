@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/windborneos/matrix/internal/service"
 )
@@ -59,14 +60,19 @@ func (c *LocalMatrixClient) GetArtifact(ctx context.Context, artifactID string) 
 		NodeID:     row.NodeID,
 		Revision:   int(row.ArtifactRevision),
 	}
-	// Best-effort: resolve task_id and task_type from instance.
+	// Best-effort: resolve task_id, task_type, and executor fields from instance.
 	if row.InstanceID != "" {
 		var taskID, taskType string
+		var exec, execMode pgtype.Text
 		_ = c.pool.QueryRow(ctx,
-			`SELECT t.task_id, t.task_type FROM room_instances ri JOIN tasks t ON t.task_id = ri.task_id WHERE ri.instance_id = $1`,
-			row.InstanceID).Scan(&taskID, &taskType)
+			`SELECT t.task_id, t.task_type, t.executor, t.executor_mode
+			 FROM room_instances ri JOIN tasks t ON t.task_id = ri.task_id
+			 WHERE ri.instance_id = $1`,
+			row.InstanceID).Scan(&taskID, &taskType, &exec, &execMode)
 		info.TaskID = taskID
 		info.TaskType = taskType
+		info.TaskExecutor = exec.String
+		info.TaskExecutorMode = execMode.String
 	}
 	return info, nil
 }
@@ -129,6 +135,9 @@ func (c *LocalMatrixClient) CreateAndAcceptTask(ctx context.Context, p service.C
 		IdempotencyKey:   idemKey,
 		InputPayload:     payloadBytes,
 		RequestedRoomKey: optText(p.RequestedRoomKey),
+		Executor:         optText(p.Executor),
+		ExecutorMode:     optText(p.ExecutorMode),
+		Dispatch:         pgtype.Text{}, // flow-created tasks default to poll
 	})
 	if err != nil {
 		// Idempotency key collision — task already exists, return existing task_id.
