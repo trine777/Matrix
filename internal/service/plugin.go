@@ -2266,6 +2266,21 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
 	gatePassed, gateReasons := runStructureGate(artifact, node.OutputRequiredFields)
 
+	// Room-level quality_gates.checks — runs after structure gate so field
+	// presence is established, before process gate. These are the checks
+	// declared in the room manifest that were previously compile-only
+	// metadata; now they actually execute.
+	if gatePassed && artifact != nil && len(room.QualityGates) > 0 {
+		var contentMap map[string]any
+		if err := json.Unmarshal(artifact.Content, &contentMap); err == nil {
+			qgPassed, qgReasons, _ := RunQualityGateChecks(inst.CurrentNode, room.QualityGates, contentMap)
+			if !qgPassed {
+				gatePassed = false
+				gateReasons = append(gateReasons, qgReasons...)
+			}
+		}
+	}
+
 	// Node Gate: process gate + hard rules (Phase 1a)
 	var processGateResult *ProcessGateResult
 	var qualityGateResult *QualityGateResult
