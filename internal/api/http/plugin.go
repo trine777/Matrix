@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/windborneos/matrix/internal/service"
 )
@@ -92,6 +93,13 @@ func (h *pluginHandler) submitArtifact(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	// Attestation cross-check: capture D27 triple from headers so the
+	// service layer can verify the on-body claim matches what headers say.
+	// Service ignores empty headers — keeps back-compat for callers that
+	// didn't set them before attestation gate existed.
+	req.HeaderCallerID = strings.TrimSpace(r.Header.Get("X-Caller-ID"))
+	req.HeaderFramework = strings.TrimSpace(r.Header.Get("X-Framework"))
+	req.HeaderModel = strings.TrimSpace(r.Header.Get("X-Model"))
 	resp, err := h.svc.SubmitArtifact(r.Context(), req)
 	if err != nil {
 		writePluginError(w, err)
