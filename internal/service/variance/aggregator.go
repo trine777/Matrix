@@ -68,13 +68,31 @@ type AggregatorStore interface {
 	// to existing numeric counters; materialized_at is set to `at`.
 	PatchAutoMetrics(ctx context.Context, roomDefID, pathID string, patch AutoMetricsPatch, at time.Time) error
 
-	// ListPending returns up to limit events not yet materialized, grouped by
-	// (room, path). Implementation should use FOR UPDATE SKIP LOCKED so a
-	// second materializer instance does not process the same batch.
-	ListPending(ctx context.Context, limit int) ([]MetricsEvent, error)
+	// MaterializeBatch runs one materialization cycle atomically.
+	//
+	// Contract: implementation MUST execute the select + apply + mark-
+	// materialized sequence inside a single transaction so the
+	// FOR UPDATE SKIP LOCKED row lock covers the whole batch. Otherwise
+	// two materializers can both read the same pending events and apply
+	// duplicate attribution.
+	//
+	// The store selects up to limit pending rows, invokes `apply` with
+	// those events, and if apply returns a patches map, the store commits
+	// the patches (via PatchAutoMetrics equivalent, same tx) plus marks
+	// the events materialized with `at`. An apply error rolls back the tx
+	// and nothing is patched or marked.
+	MaterializeBatch(
+		ctx context.Context,
+		limit int,
+		at time.Time,
+		apply func(events []MetricsEvent) (map[PathKey]AutoMetricsPatch, error),
+	) (processed int, err error)
+}
 
-	// MarkMaterialized sets materialized_at=now on the given event_ids.
-	MarkMaterialized(ctx context.Context, eventIDs []string, at time.Time) error
+// PathKey identifies a (room, path) pair during materialization grouping.
+type PathKey struct {
+	RoomID string
+	PathID string
 }
 
 // MetricsEvent is a row in metrics_events.
@@ -179,30 +197,42 @@ func (a *Aggregator) RecordWorkflowRun(ctx context.Context, out RunOutcome) erro
 	return a.store.Append(ctx, ev)
 }
 
-// MaterializePending drains pending metrics_events in batches, groups by
-// (room, path), computes a single AutoMetricsPatch per group, and updates
-// the room_definitions JSONB cache. Safe to run concurrently with other
-// materializers thanks to FOR UPDATE SKIP LOCKED in ListPending.
+// MaterializePending drains pending metrics_events in one atomic batch.
+// The store's MaterializeBatch holds a single transaction across
+// select + patch + mark so FOR UPDATE SKIP LOCKED actually prevents two
+// materializers from attributing the same events twice.
 //
-// Returns (processedEvents, groupsPatched, error).
+// Returns (processedEvents, groupsPatched, error). groupsPatched is
+// reported via an out-pointer captured from the apply callback because the
+// store only knows event counts, not grouping.
 func (a *Aggregator) MaterializePending(ctx context.Context) (int, int, error) {
 	if !a.eventsBacked {
 		return 0, 0, nil
 	}
-	events, err := a.store.ListPending(ctx, a.maxBatch)
+	var groupsSeen int
+	processed, err := a.store.MaterializeBatch(ctx, a.maxBatch, a.clock().UTC(),
+		func(events []MetricsEvent) (map[PathKey]AutoMetricsPatch, error) {
+			patches := a.groupPatches(events)
+			groupsSeen = len(patches)
+			return patches, nil
+		},
+	)
 	if err != nil {
-		return 0, 0, fmt.Errorf("variance: list pending: %w", err)
+		return 0, 0, fmt.Errorf("variance: materialize batch: %w", err)
 	}
-	if len(events) == 0 {
-		return 0, 0, nil
-	}
+	return processed, groupsSeen, nil
+}
 
-	type key struct{ room, path string }
-	groups := make(map[key]*AutoMetricsPatch, len(events))
-	ids := make([]string, 0, len(events))
+// groupPatches collapses a batch of events into per-(room,path) deltas.
+// Poisoned payloads are skipped — we still want their event_ids marked
+// materialized so the queue drains.
+func (a *Aggregator) groupPatches(events []MetricsEvent) map[PathKey]AutoMetricsPatch {
+	if len(events) == 0 {
+		return nil
+	}
+	groups := make(map[PathKey]*AutoMetricsPatch, len(events))
 	for _, ev := range events {
-		ids = append(ids, ev.EventID)
-		k := key{ev.RoomDefinitionID, ev.PathID}
+		k := PathKey{ev.RoomDefinitionID, ev.PathID}
 		p, ok := groups[k]
 		if !ok {
 			p = &AutoMetricsPatch{}
@@ -210,23 +240,15 @@ func (a *Aggregator) MaterializePending(ctx context.Context) (int, int, error) {
 		}
 		out, err := unmarshalOutcome(ev.Payload)
 		if err != nil {
-			// Poisoned event: skip attribution but keep marking materialized
-			// so the batch terminates. Log upstream.
 			continue
 		}
 		addOutcome(p, out)
 	}
-
-	now := a.clock().UTC()
+	out := make(map[PathKey]AutoMetricsPatch, len(groups))
 	for k, p := range groups {
-		if err := a.store.PatchAutoMetrics(ctx, k.room, k.path, *p, now); err != nil {
-			return 0, 0, fmt.Errorf("variance: patch auto_metrics for %s/%s: %w", k.room, k.path, err)
-		}
+		out[k] = *p
 	}
-	if err := a.store.MarkMaterialized(ctx, ids, now); err != nil {
-		return 0, 0, fmt.Errorf("variance: mark materialized: %w", err)
-	}
-	return len(events), len(groups), nil
+	return out
 }
 
 // patchForOutcome converts a single RunOutcome to the equivalent delta.

@@ -20,19 +20,41 @@ type varianceHandler struct {
 	evolutionRequests *variance.EvolutionRequestService
 }
 
-// RegisterVarianceRoutes mounts F1 routing-governance endpoints.
-// Nil services are left unwired so routes return 501 cleanly.
-func RegisterVarianceRoutes(
-	mux *http.ServeMux,
-	feedback *variance.FeedbackService,
-	er *variance.EvolutionRequestService,
-) {
-	h := &varianceHandler{feedback: feedback, evolutionRequests: er}
+// RegisterVarianceFeedbackRoutes mounts the feedback ingestion endpoint.
+// Nil service = routes return 501. Caller identity comes from the existing
+// plugin D27-triple headers (X-Caller-ID + X-Framework + X-Model), matching
+// how other plugin endpoints authenticate.
+func RegisterVarianceFeedbackRoutes(mux *http.ServeMux, feedback *variance.FeedbackService) {
+	h := &varianceHandler{feedback: feedback}
 	mux.HandleFunc("POST /api/workflow/{room_id}/path/{path_id}/feedback", h.postFeedback)
-	mux.HandleFunc("GET /api/admin/evolution-requests", h.listEvolutionRequests)
-	mux.HandleFunc("GET /api/admin/evolution-requests/{id}", h.getEvolutionRequest)
-	mux.HandleFunc("POST /api/admin/evolution-requests/{id}/resolve", h.resolveEvolutionRequest)
-	mux.HandleFunc("POST /api/admin/evolution-requests/{id}/reject", h.rejectEvolutionRequest)
+}
+
+// RegisterVarianceAdminRoutes mounts the evolution_requests dashboard endpoints.
+// Must be called AFTER JWT middleware is wrapped around the handler so that
+// list/get/resolve/reject require an authenticated user. `adminMW` may be nil
+// in environments without auth wired up (tests), in which case the routes
+// refuse with 503 to prevent accidentally exposing a public admin surface.
+func RegisterVarianceAdminRoutes(
+	mux *http.ServeMux,
+	er *variance.EvolutionRequestService,
+	adminMW func(http.Handler) http.Handler,
+) {
+	h := &varianceHandler{evolutionRequests: er}
+	if adminMW == nil {
+		// Defensive: unwrapped admin routes are a latent auth bypass. Refuse.
+		stub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusServiceUnavailable, "evolution_requests requires admin auth middleware")
+		})
+		mux.Handle("GET /api/admin/evolution-requests", stub)
+		mux.Handle("GET /api/admin/evolution-requests/{id}", stub)
+		mux.Handle("POST /api/admin/evolution-requests/{id}/resolve", stub)
+		mux.Handle("POST /api/admin/evolution-requests/{id}/reject", stub)
+		return
+	}
+	mux.Handle("GET /api/admin/evolution-requests", adminMW(http.HandlerFunc(h.listEvolutionRequests)))
+	mux.Handle("GET /api/admin/evolution-requests/{id}", adminMW(http.HandlerFunc(h.getEvolutionRequest)))
+	mux.Handle("POST /api/admin/evolution-requests/{id}/resolve", adminMW(http.HandlerFunc(h.resolveEvolutionRequest)))
+	mux.Handle("POST /api/admin/evolution-requests/{id}/reject", adminMW(http.HandlerFunc(h.rejectEvolutionRequest)))
 }
 
 type feedbackReq struct {

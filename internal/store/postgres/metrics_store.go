@@ -42,14 +42,34 @@ func (s *MetricsEventsStore) Append(ctx context.Context, ev variance.MetricsEven
 	return nil
 }
 
-// ListPending uses FOR UPDATE SKIP LOCKED so a second materializer instance
-// will not pull the same rows. Ordered by emitted_at to keep time-series
-// grouping meaningful.
-func (s *MetricsEventsStore) ListPending(ctx context.Context, limit int) ([]variance.MetricsEvent, error) {
+// MaterializeBatch is the atomic materialization cycle.
+//
+// A single transaction spans:
+//   1. SELECT FOR UPDATE SKIP LOCKED of up to `limit` pending events
+//   2. Invocation of `apply` to group them into per-(room,path) patches
+//   3. In-tx JSONB patch of each (room, path)'s auto_metrics (advisory lock
+//      on room_id serializes against concurrent direct-patch writers)
+//   4. UPDATE metrics_events SET materialized_at for all selected event_ids
+//
+// Holding the SELECT lock for the whole tx prevents another materializer
+// from re-reading the same pending rows — the original bug Codex surfaced
+// where the lock was released at statement end in autocommit mode.
+func (s *MetricsEventsStore) MaterializeBatch(
+	ctx context.Context,
+	limit int,
+	at time.Time,
+	apply func(events []variance.MetricsEvent) (map[variance.PathKey]variance.AutoMetricsPatch, error),
+) (int, error) {
 	if limit <= 0 {
 		limit = 500
 	}
-	rows, err := s.pool.Query(ctx, `
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("begin materialize tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx, `
 		SELECT event_id, room_definition_id, path_id, event_type, payload, emitted_at, materialized_at
 		FROM metrics_events
 		WHERE materialized_at IS NULL
@@ -58,11 +78,11 @@ func (s *MetricsEventsStore) ListPending(ctx context.Context, limit int) ([]vari
 		FOR UPDATE SKIP LOCKED
 	`, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list pending metrics_events: %w", err)
+		return 0, fmt.Errorf("list pending metrics_events: %w", err)
 	}
-	defer rows.Close()
 
-	var out []variance.MetricsEvent
+	var pending []variance.MetricsEvent
+	ids := make([]string, 0, limit)
 	for rows.Next() {
 		var ev variance.MetricsEvent
 		var payload []byte
@@ -71,36 +91,49 @@ func (s *MetricsEventsStore) ListPending(ctx context.Context, limit int) ([]vari
 			&ev.EventID, &ev.RoomDefinitionID, &ev.PathID,
 			&ev.EventType, &payload, &ev.EmittedAt, &materializedAt,
 		); err != nil {
-			return nil, err
+			rows.Close()
+			return 0, err
 		}
 		ev.Payload = payload
 		ev.MaterializedAt = materializedAt
-		out = append(out, ev)
+		pending = append(pending, ev)
+		ids = append(ids, ev.EventID)
 	}
-	return out, rows.Err()
-}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	if len(pending) == 0 {
+		return 0, tx.Commit(ctx)
+	}
 
-// MarkMaterialized sets materialized_at on all event_ids.
-func (s *MetricsEventsStore) MarkMaterialized(ctx context.Context, ids []string, at time.Time) error {
-	if len(ids) == 0 {
-		return nil
+	patches, err := apply(pending)
+	if err != nil {
+		return 0, err
 	}
-	_, err := s.pool.Exec(ctx, `
+
+	for key, patch := range patches {
+		if err := patchAutoMetricsInTx(ctx, tx, key.RoomID, key.PathID, patch, at); err != nil {
+			return 0, fmt.Errorf("patch auto_metrics for %s/%s: %w", key.RoomID, key.PathID, err)
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
 		UPDATE metrics_events
 		SET materialized_at = $2
 		WHERE event_id = ANY($1::text[])
-	`, ids, at)
-	if err != nil {
-		return fmt.Errorf("mark materialized: %w", err)
+	`, ids, at); err != nil {
+		return 0, fmt.Errorf("mark materialized: %w", err)
 	}
-	return nil
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit materialize tx: %w", err)
+	}
+	return len(pending), nil
 }
 
-// PatchAutoMetrics applies deltas to the matching workflow_paths entry.
-// Holds pg_advisory_xact_lock(hashtext(room_definition_id)) to serialize
-// concurrent writers on the same room (MVP path) / resolve races on shared
-// JSONB updates (events-backed path). Not a deadlock risk because we only
-// acquire one lock per room per txn.
+// PatchAutoMetrics applies deltas to the matching workflow_paths entry
+// in its own transaction — used by the direct-patch (non-events-backed)
+// code path where each finish_node triggers one write.
 func (s *MetricsEventsStore) PatchAutoMetrics(
 	ctx context.Context,
 	roomDefID, pathID string,
@@ -112,14 +145,30 @@ func (s *MetricsEventsStore) PatchAutoMetrics(
 		return fmt.Errorf("begin patch tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := patchAutoMetricsInTx(ctx, tx, roomDefID, pathID, patch, at); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
 
+// patchAutoMetricsInTx is the shared in-transaction patcher. Callable from
+// both PatchAutoMetrics (direct-patch tx) and MaterializeBatch (shared tx).
+// Holds pg_advisory_xact_lock(fnv32(room_id)) to serialize writers on the
+// same room. Single-lock-per-tx == no deadlock risk.
+func patchAutoMetricsInTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	roomDefID, pathID string,
+	patch variance.AutoMetricsPatch,
+	at time.Time,
+) error {
 	lockKey := int64(stableHash32(roomDefID))
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockKey); err != nil {
 		return fmt.Errorf("advisory lock: %w", err)
 	}
 
 	var raw []byte
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 		SELECT workflow_paths::text::bytea
 		FROM room_definitions
 		WHERE room_definition_id = $1
@@ -161,8 +210,6 @@ func (s *MetricsEventsStore) PatchAutoMetrics(
 	mergeNumeric(auto, "unknown_failure_count", patch.UnknownFailDelta)
 
 	if len(patch.DurationSamples) > 0 {
-		// Keep a bounded rolling window of the last N samples so downstream
-		// percentile math doesn't grow unbounded. 500 ≈ 4h at 2 runs/min.
 		const maxSamples = 500
 		samples, _ := auto["duration_ms_samples"].([]interface{})
 		for _, v := range patch.DurationSamples {
@@ -189,7 +236,7 @@ func (s *MetricsEventsStore) PatchAutoMetrics(
 	`, roomDefID, updated); err != nil {
 		return fmt.Errorf("write workflow_paths: %w", err)
 	}
-	return tx.Commit(ctx)
+	return nil
 }
 
 func mergeNumeric(m map[string]interface{}, key string, delta int) {

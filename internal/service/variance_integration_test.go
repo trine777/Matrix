@@ -49,10 +49,12 @@ func (f *fakeAggStore) PatchAutoMetrics(context.Context, string, string, varianc
 	f.patches++
 	return nil
 }
-func (f *fakeAggStore) ListPending(context.Context, int) ([]variance.MetricsEvent, error) {
-	return nil, nil
+func (f *fakeAggStore) MaterializeBatch(
+	context.Context, int, time.Time,
+	func([]variance.MetricsEvent) (map[variance.PathKey]variance.AutoMetricsPatch, error),
+) (int, error) {
+	return 0, nil
 }
-func (f *fakeAggStore) MarkMaterialized(context.Context, []string, time.Time) error { return nil }
 
 // --- helpers ---
 

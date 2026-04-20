@@ -48,36 +48,52 @@ func (f *fakeStore) PatchAutoMetrics(_ context.Context, roomID, pathID string, p
 	return nil
 }
 
-func (f *fakeStore) ListPending(_ context.Context, limit int) ([]MetricsEvent, error) {
+// MaterializeBatch locks + applies + marks atomically (simulated via mu).
+// Mirrors the pg store contract: if apply returns error, nothing is patched
+// and nothing is marked.
+func (f *fakeStore) MaterializeBatch(
+	_ context.Context,
+	limit int,
+	at time.Time,
+	apply func([]MetricsEvent) (map[PathKey]AutoMetricsPatch, error),
+) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failPatch {
+		// Simulate store-level failure (used by existing test case).
+		return 0, errors.New("materialize forced failure")
+	}
 	pending := make([]MetricsEvent, 0, len(f.events))
+	ids := make([]string, 0, len(f.events))
 	for _, ev := range f.events {
 		if ev.MaterializedAt == nil {
 			pending = append(pending, ev)
+			ids = append(ids, ev.EventID)
 			if len(pending) >= limit {
 				break
 			}
 		}
 	}
-	return pending, nil
-}
-
-func (f *fakeStore) MarkMaterialized(_ context.Context, ids []string, at time.Time) error {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	set := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		set[id] = true
+	if len(pending) == 0 {
+		return 0, nil
+	}
+	patches, err := apply(pending)
+	if err != nil {
+		return 0, err
+	}
+	for k, p := range patches {
+		f.patches = append(f.patches, patchCall{k.RoomID, k.PathID, p, at})
 	}
 	for i := range f.events {
-		if set[f.events[i].EventID] {
-			t := at
-			f.events[i].MaterializedAt = &t
+		for _, id := range ids {
+			if f.events[i].EventID == id {
+				t := at
+				f.events[i].MaterializedAt = &t
+			}
 		}
 	}
 	f.markedMaterial = append(f.markedMaterial, ids)
-	return nil
+	return len(pending), nil
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -355,6 +371,40 @@ func TestMaterializePending_PatchErrorStopsBatch(t *testing.T) {
 	}
 	if len(store.markedMaterial) != 0 {
 		t.Error("must not mark materialized when patch failed")
+	}
+}
+
+// Ensures the store-level atomic contract holds: two sequential batches
+// against the same backlog never double-attribute. (Genuine concurrency
+// verification requires the pg integration tests; this unit test guards
+// against the fake store regressing back to a non-atomic model.)
+func TestMaterializePending_BatchIsAtomicMarkAndPatch(t *testing.T) {
+	agg, store := newFixedAggregator(t, true)
+	ctx := context.Background()
+
+	for i := 0; i < 3; i++ {
+		_ = agg.RecordWorkflowRun(ctx, RunOutcome{
+			RoomDefinitionID: "room-a", PathID: "p", Success: true,
+		})
+	}
+	p1, _, err := agg.MaterializePending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1 != 3 {
+		t.Errorf("first batch processed = %d, want 3", p1)
+	}
+	if len(store.patches) != 1 || store.patches[0].Patch.RunsDelta != 3 {
+		t.Errorf("single patch with runs=3 expected, got %+v", store.patches)
+	}
+	// Second batch: queue is now empty, no extra patch should happen.
+	p2, _, err := agg.MaterializePending(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p2 != 0 || len(store.patches) != 1 {
+		t.Errorf("second batch should be no-op; got processed=%d patches=%d",
+			p2, len(store.patches))
 	}
 }
 

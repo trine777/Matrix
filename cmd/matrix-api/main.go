@@ -196,25 +196,31 @@ func main() {
 	}
 
 	// F1 变律 A3/T7 routing-governance endpoints + bridge into plugin layer.
-	// env MATRIX_VARIANCE_FEEDBACK_DISABLED=true disables feedback ingestion.
-	// env MATRIX_VARIANCE_ER_DISABLED=true disables evolution_requests admin CRUD.
-	// env MATRIX_VARIANCE_CHOOSER_ENABLED=true wires the chooser into EnterRoom.
-	// env MATRIX_VARIANCE_METRICS_ENABLED=true wires the aggregator into FinishNode.
+	// ALL F1 flags are opt-in: unset == legacy behavior, no routes registered.
+	//   MATRIX_VARIANCE_FEEDBACK_ENABLED=true  → /api/workflow/.../feedback
+	//   MATRIX_VARIANCE_ER_ENABLED=true        → /api/admin/evolution-requests
+	//   MATRIX_VARIANCE_CHOOSER_ENABLED=true   → plugin.EnterRoom hook
+	//   MATRIX_VARIANCE_METRICS_ENABLED=true   → plugin.FinishNode hook
+	//   MATRIX_METRICS_EVENTS_BACKED=true      → events-backed aggregation
 	// Requires DB; silently skipped when pool is nil.
 	if pool != nil {
 		var fbSvc *variance.FeedbackService
-		if os.Getenv("MATRIX_VARIANCE_FEEDBACK_DISABLED") != "true" {
+		if os.Getenv("MATRIX_VARIANCE_FEEDBACK_ENABLED") == "true" {
 			fbSvc = variance.NewFeedbackService(pgstore.NewFeedbackStore(pool), nil)
+			handler.RegisterVarianceFeedbackRoutes(mux, fbSvc)
+			slog.Info("variance feedback endpoint registered")
 		}
 		var erSvc *variance.EvolutionRequestService
-		if os.Getenv("MATRIX_VARIANCE_ER_DISABLED") != "true" {
+		if os.Getenv("MATRIX_VARIANCE_ER_ENABLED") == "true" {
 			erSvc = variance.NewEvolutionRequestService(pgstore.NewEvolutionRequestStore(pool), nil)
-		}
-		if fbSvc != nil || erSvc != nil {
-			handler.RegisterVarianceRoutes(mux, fbSvc, erSvc)
-			slog.Info("variance routes registered",
-				"feedback", fbSvc != nil,
-				"evolution_requests", erSvc != nil)
+			// Admin routes require JWT middleware — refuse registration if
+			// auth is not configured. Prevents accidental public exposure.
+			if authSvc != nil {
+				handler.RegisterVarianceAdminRoutes(mux, erSvc, handler.JWTAuth(authSvc))
+				slog.Info("variance evolution_requests admin registered (JWT-gated)")
+			} else {
+				slog.Warn("MATRIX_VARIANCE_ER_ENABLED=true but authSvc is nil — admin routes NOT registered")
+			}
 		}
 
 		// Wire the plugin-layer bridge. Chooser and metrics flags are
