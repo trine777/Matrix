@@ -82,6 +82,12 @@ func allRules() []validationRule {
 		{"agent_has_credential", "warning", ruleAgentHasCredential},
 		{"seat_policy_ttl_range", "warning", ruleSeatPolicyTTLRange},
 		{"cell_id_matches_convention", "warning", ruleCellIDMatchesConvention},
+		// F1 变律 A1 — binding field enums + supersedes graph.
+		{"workflow_maturity_enum", "error", ruleWorkflowMaturityEnum},
+		{"workflow_priority_range", "warning", ruleWorkflowPriorityRange},
+		{"workflow_supersedes_exists", "error", ruleWorkflowSupersedesExists},
+		{"evolution_tier_enum", "error", ruleEvolutionTierEnum},
+		{"evolution_on_request_fallback_enum", "error", ruleEvolutionOnRequestFallbackEnum},
 	}
 }
 
@@ -405,6 +411,93 @@ func ruleCellIDMatchesConvention(m *Manifest, _ string) *ValidationResult {
 				fmt.Sprintf("cell_id %q should start with %q", ext.CellID, cellIDPrefix),
 				fmt.Sprintf("extensions[%d].cell_id", ei))
 		}
+	}
+	return nil
+}
+
+// --- F1 变律 A1 rules ---
+
+var validMaturity = map[string]bool{"stable": true, "experimental": true, "deprecated": true}
+var validEvolutionTier = map[string]bool{"rule": true, "gemma": true, "claude": true, "auto": true}
+var validOnRequestFallback = map[string]bool{"fail": true, "marginal": true}
+
+func ruleWorkflowMaturityEnum(m *Manifest, _ string) *ValidationResult {
+	for wi, wf := range m.Workflows {
+		if wf.Maturity == "" {
+			continue
+		}
+		if !validMaturity[wf.Maturity] {
+			return vfail("workflow_maturity_enum", "error",
+				fmt.Sprintf("workflow %q maturity %q must be stable|experimental|deprecated",
+					wf.ID, wf.Maturity),
+				fmt.Sprintf("workflows[%d].maturity", wi))
+		}
+	}
+	return nil
+}
+
+func ruleWorkflowPriorityRange(m *Manifest, _ string) *ValidationResult {
+	for wi, wf := range m.Workflows {
+		if wf.Priority == nil {
+			continue
+		}
+		if *wf.Priority < 0 || *wf.Priority > 100 {
+			return vfail("workflow_priority_range", "warning",
+				fmt.Sprintf("workflow %q priority=%d outside [0,100]", wf.ID, *wf.Priority),
+				fmt.Sprintf("workflows[%d].priority", wi))
+		}
+	}
+	return nil
+}
+
+func ruleWorkflowSupersedesExists(m *Manifest, _ string) *ValidationResult {
+	pathIDs := make(map[string]bool, len(m.Workflows))
+	for _, wf := range m.Workflows {
+		pathIDs[wf.PathID] = true
+	}
+	for wi, wf := range m.Workflows {
+		if wf.Supersedes != "" && !pathIDs[wf.Supersedes] {
+			return vfail("workflow_supersedes_exists", "error",
+				fmt.Sprintf("workflow %q supersedes unknown path_id %q", wf.ID, wf.Supersedes),
+				fmt.Sprintf("workflows[%d].supersedes", wi))
+		}
+		if wf.SupersededBy != "" && !pathIDs[wf.SupersededBy] {
+			return vfail("workflow_supersedes_exists", "error",
+				fmt.Sprintf("workflow %q superseded_by unknown path_id %q", wf.ID, wf.SupersededBy),
+				fmt.Sprintf("workflows[%d].superseded_by", wi))
+		}
+	}
+	return nil
+}
+
+func ruleEvolutionTierEnum(m *Manifest, _ string) *ValidationResult {
+	if m.Room.Evolution == nil {
+		return nil
+	}
+	tier := m.Room.Evolution.ChooserAgentTier
+	if tier == "" {
+		return nil
+	}
+	if !validEvolutionTier[tier] {
+		return vfail("evolution_tier_enum", "error",
+			fmt.Sprintf("evolution.chooser_agent_tier %q must be rule|gemma|claude|auto", tier),
+			"room.evolution.chooser_agent_tier")
+	}
+	return nil
+}
+
+func ruleEvolutionOnRequestFallbackEnum(m *Manifest, _ string) *ValidationResult {
+	if m.Room.Evolution == nil {
+		return nil
+	}
+	fb := m.Room.Evolution.OnRequestFallback
+	if fb == "" {
+		return nil
+	}
+	if !validOnRequestFallback[fb] {
+		return vfail("evolution_on_request_fallback_enum", "error",
+			fmt.Sprintf("evolution.on_request_fallback %q must be fail|marginal", fb),
+			"room.evolution.on_request_fallback")
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -248,14 +249,47 @@ func buildRoomData(room *ResolvedRoom) (map[string]interface{}, error) {
 	}
 
 	// Generate from manifest + resolved data.
+	// F1 变律: each workflow_paths entry carries inlined binding fields.
+	// Defaults fill what the manifest didn't declare so existing manifests keep working.
+	emittedAt := time.Now().UTC().Format(time.RFC3339)
 	wfPaths := make([]map[string]interface{}, len(room.Workflows))
 	for i, wf := range room.Workflows {
-		wfPaths[i] = map[string]interface{}{
+		decl := findWorkflowDecl(m.Workflows, wf.WorkflowID)
+
+		priority := 10
+		if decl != nil && decl.Priority != nil {
+			priority = *decl.Priority
+		}
+
+		maturity := "stable"
+		if decl != nil && decl.Maturity != "" {
+			maturity = decl.Maturity
+		}
+
+		tags := []string{}
+		if decl != nil && len(decl.Tags) > 0 {
+			tags = append(tags, decl.Tags...)
+		}
+
+		entry := map[string]interface{}{
 			"path_id":              wf.PathID,
 			"workflow_template_id": wf.WorkflowID,
 			"label":                slugToTitle(wf.PathID),
 			"is_default":           i == 0,
+			"priority":             priority,
+			"tags":                 tags,
+			"maturity":             maturity,
+			"added_at":             emittedAt,
+			"auto_metrics":         map[string]interface{}{},
+			"feedback_metrics":     map[string]interface{}{},
 		}
+		if decl != nil && decl.Supersedes != "" {
+			entry["supersedes"] = decl.Supersedes
+		}
+		if decl != nil && decl.SupersededBy != "" {
+			entry["superseded_by"] = decl.SupersededBy
+		}
+		wfPaths[i] = entry
 	}
 
 	capBindings := make(map[string]interface{})
@@ -312,7 +346,41 @@ func buildRoomData(room *ResolvedRoom) (map[string]interface{}, error) {
 		rd["review_policy"] = map[string]interface{}{"allowed_reviewers": reviewers}
 	}
 
+	// F1 变律: emit evolution block only when the manifest declared one.
+	// Kernel treats absence as pre_route_enabled=false (legacy routing).
+	if ev := m.Room.Evolution; ev != nil {
+		evMap := map[string]interface{}{
+			"pre_route_enabled": ev.PreRouteEnabled,
+		}
+		if ev.ChooserAgentTier != "" {
+			evMap["chooser_agent_tier"] = ev.ChooserAgentTier
+		}
+		if ev.MetaWorkerURL != "" {
+			evMap["meta_worker_url"] = ev.MetaWorkerURL
+		}
+		if ev.OnRequestFallback != "" {
+			evMap["on_request_fallback"] = ev.OnRequestFallback
+		} else if ev.PreRouteEnabled {
+			evMap["on_request_fallback"] = "marginal"
+		}
+		if ev.HibernateOnRequest {
+			evMap["hibernate_on_request"] = true
+		}
+		rd["evolution"] = evMap
+	}
+
 	return rd, nil
+}
+
+// findWorkflowDecl locates the manifest-level WorkflowDecl matching workflowID.
+// Returns nil when not found (should not happen post-Resolve; defensive).
+func findWorkflowDecl(decls []WorkflowDecl, workflowID string) *WorkflowDecl {
+	for i := range decls {
+		if decls[i].ID == workflowID {
+			return &decls[i]
+		}
+	}
+	return nil
 }
 
 func loadAndEnrichRoomDraft(m Manifest) (map[string]interface{}, error) {
