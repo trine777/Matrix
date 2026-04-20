@@ -123,6 +123,39 @@ func TestFeedback_ClockStampsUTC(t *testing.T) {
 	}
 }
 
+func TestFeedback_TextLengthCap(t *testing.T) {
+	svc, store := fixedFeedbackService(t)
+	oversized := make([]byte, MaxFeedbackTextLen+1)
+	for i := range oversized {
+		oversized[i] = 'x'
+	}
+	in := FeedbackInput{
+		RoomDefinitionID: "r", PathID: "p", CallerID: "c",
+		QualityScore: 0.5, UsefulnessScore: 0.5,
+		Issue: string(oversized),
+	}
+	if err := svc.Record(context.Background(), in); err == nil {
+		t.Error("oversized issue should be rejected")
+	}
+	in.Issue = ""
+	in.Suggestion = string(oversized)
+	if err := svc.Record(context.Background(), in); err == nil {
+		t.Error("oversized suggestion should be rejected")
+	}
+	// Boundary: exactly MaxFeedbackTextLen is allowed.
+	atLimit := make([]byte, MaxFeedbackTextLen)
+	for i := range atLimit {
+		atLimit[i] = 'y'
+	}
+	in.Suggestion = string(atLimit)
+	if err := svc.Record(context.Background(), in); err != nil {
+		t.Errorf("text exactly at cap should pass: %v", err)
+	}
+	if len(store.patches) == 0 {
+		t.Error("at-cap submission should have persisted")
+	}
+}
+
 func TestFeedback_RoundtripsOptionalFields(t *testing.T) {
 	svc, store := fixedFeedbackService(t)
 	in := FeedbackInput{

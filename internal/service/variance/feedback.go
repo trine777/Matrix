@@ -53,6 +53,12 @@ func NewFeedbackService(store FeedbackStore, clock func() time.Time) *FeedbackSe
 	return &FeedbackService{store: store, clock: clock}
 }
 
+// MaxFeedbackTextLen caps each free-text field (issue/suggestion). Anything
+// longer is a DoS risk since the value lands verbatim in the feedback_metrics
+// JSONB on room_definitions — a handful of oversized submissions could
+// balloon the row. 4 KiB per field is generous for human-written context.
+const MaxFeedbackTextLen = 4096
+
 // Record validates and persists a feedback submission.
 func (s *FeedbackService) Record(ctx context.Context, in FeedbackInput) error {
 	if in.RoomDefinitionID == "" {
@@ -70,12 +76,25 @@ func (s *FeedbackService) Record(ctx context.Context, in FeedbackInput) error {
 	if err := validateScore("usefulness_score", in.UsefulnessScore); err != nil {
 		return err
 	}
+	if err := validateTextLen("issue", in.Issue); err != nil {
+		return err
+	}
+	if err := validateTextLen("suggestion", in.Suggestion); err != nil {
+		return err
+	}
 	return s.store.PatchFeedbackMetrics(ctx, in.RoomDefinitionID, in.PathID, in, s.clock().UTC())
 }
 
 func validateScore(field string, v float64) error {
 	if v < 0 || v > 1 {
 		return errors.New("variance: " + field + " must be between 0 and 1")
+	}
+	return nil
+}
+
+func validateTextLen(field, v string) error {
+	if len(v) > MaxFeedbackTextLen {
+		return errors.New("variance: " + field + " exceeds max length 4096")
 	}
 	return nil
 }

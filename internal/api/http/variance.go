@@ -176,18 +176,33 @@ type rejectReq struct {
 	RejectionReason string `json:"rejection_reason"`
 }
 
+// adminCaller resolves the persisted resolved_by identity for admin
+// state changes. JWT middleware in front of these routes populates
+// ctxUserID with the authenticated user_id (middleware.go:73), which is
+// unforgeable. The X-Caller-ID header fallback is retained only for the
+// 503-stub path where middleware isn't wired; it should never be reached
+// in production.
+func adminCaller(r *http.Request) string {
+	if uid := UserIDFromContext(r.Context()); uid != "" {
+		return uid
+	}
+	// Last-resort fallback: this code path only fires in dev/test harnesses
+	// that skip middleware. Production has JWT gating per main.go:225.
+	if v := strings.TrimSpace(r.Header.Get("X-Caller-ID")); v != "" {
+		return v
+	}
+	return strings.TrimSpace(r.Header.Get("X-Agent-ID"))
+}
+
 func (h *varianceHandler) resolveEvolutionRequest(w http.ResponseWriter, r *http.Request) {
 	if h.evolutionRequests == nil {
 		writeError(w, http.StatusNotImplemented, "evolution_requests service not configured")
 		return
 	}
 	id := r.PathValue("id")
-	caller := strings.TrimSpace(r.Header.Get("X-Caller-ID"))
+	caller := adminCaller(r)
 	if caller == "" {
-		caller = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
-	}
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		writeError(w, http.StatusUnauthorized, "no authenticated user (JWT required for admin endpoints)")
 		return
 	}
 	var body resolveReq
@@ -210,12 +225,9 @@ func (h *varianceHandler) rejectEvolutionRequest(w http.ResponseWriter, r *http.
 		return
 	}
 	id := r.PathValue("id")
-	caller := strings.TrimSpace(r.Header.Get("X-Caller-ID"))
+	caller := adminCaller(r)
 	if caller == "" {
-		caller = strings.TrimSpace(r.Header.Get("X-Agent-ID"))
-	}
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+		writeError(w, http.StatusUnauthorized, "no authenticated user (JWT required for admin endpoints)")
 		return
 	}
 	var body rejectReq

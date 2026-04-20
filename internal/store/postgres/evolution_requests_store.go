@@ -28,6 +28,14 @@ func NewEvolutionRequestStore(pool *pgxpool.Pool) *EvolutionRequestStore {
 // (room_definition_id, gap_hash) WHERE status='open' guarantees at most
 // one open row per gap; repeated calls update seen_count + last_seen_at +
 // append to source_task_ids (rolling cap).
+//
+// Race-safety: SELECT FOR UPDATE alone can't lock a row that doesn't yet
+// exist. Without an extra guard, two concurrent ingests for the same
+// (room, gap_hash) both miss the select and both try to INSERT; the
+// partial unique index then rejects the loser with a unique_violation.
+// We take pg_advisory_xact_lock on hash(room_id || '|' || gap_hash)
+// before the select so only one writer is in the critical section per
+// (room, gap). Two-arg form keeps the lock space cheap (two int32s).
 func (s *EvolutionRequestStore) UpsertOpen(
 	ctx context.Context,
 	in variance.UpsertEvolutionRequestInput,
@@ -38,6 +46,16 @@ func (s *EvolutionRequestStore) UpsertOpen(
 		return nil, fmt.Errorf("begin upsert tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Serialize concurrent ingests of the same (room, gap_hash).
+	// pg_advisory_xact_lock(int4, int4) uses 2 x 32-bit keys; the pair
+	// (room_hash, gap_hash) gives good separation across distinct gaps
+	// without globally serializing all ER writes.
+	roomKey := int32(stableHash32(in.RoomDefinitionID))
+	gapKey := int32(stableHash32(in.GapHash))
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1, $2)`, roomKey, gapKey); err != nil {
+		return nil, fmt.Errorf("advisory lock: %w", err)
+	}
 
 	// Try to find an existing open row.
 	row := tx.QueryRow(ctx, `

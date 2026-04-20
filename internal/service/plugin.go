@@ -2559,6 +2559,11 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 
 		case "hard_failure":
 			// R4 + R15: retrying → failed. T6 + S9.
+			// F1 A2: context-fetch hard failure is an external issue
+			// (dependency broken) — record as external_failure so it
+			// doesn't poison the path's design success rate.
+			s.recordWorkflowOutcome(ctx, inst, false, string(variance.FailureExternal),
+				"context_fetch_hard_failure: "+cfResult.Reason)
 			if err := s.store.PersistFinishNode(ctx, FinishNodePersist{
 				Branch:         "retry_failed",
 				InstanceID:     req.InstanceID,
