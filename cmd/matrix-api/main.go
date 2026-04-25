@@ -166,13 +166,13 @@ func main() {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 
-	// Cockpit static UI — served from ./build/ (COPYied in Dockerfile to /app/build/)
-	// Hits /cockpit → serves build/cockpit-sphere-mockup.html
+	// Cockpit static UI — served from ./web/cockpit/ (COPYied in Dockerfile to /app/web/)
+	// Hits /cockpit → serves web/cockpit/cockpit-sphere-mockup.html
 	// The page itself calls GET /api/cockpit on same origin for live data.
 	mux.HandleFunc("GET /cockpit", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFile(w, r, "./build/cockpit-sphere-mockup.html")
+		http.ServeFile(w, r, "./web/cockpit/cockpit-sphere-mockup.html")
 	})
-	mux.Handle("GET /build/", http.StripPrefix("/build/", http.FileServer(http.Dir("./build"))))
+	mux.Handle("GET /web/", http.StripPrefix("/web/", http.FileServer(http.Dir("./web"))))
 
 	handler.RegisterPixelRoutes(mux)
 	handler.RegisterAdminRoutes(mux, adminSvc)

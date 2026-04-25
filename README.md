@@ -29,6 +29,10 @@ Room 内部:
                     Area Flow 自动触发 → 下一个 Room 或 Box
 ```
 
+## 使用方视角
+
+外部接入方 / admin / 集成开发先看：[`docs/USAGE-ARCHITECTURE.md`](./docs/USAGE-ARCHITECTURE.md) — 入口 · 身份 · 干活路 · 议事路 · 布局 · 能力 · 存储 · 观察 · 治理 全链路道路图。
+
 ## Quick Start
 
 ```bash
@@ -147,6 +151,7 @@ docs/                       Design docs, iteration archives
 
 ## Design Docs
 
-- [`docs/v1-design/`](docs/v1-design/) — v1 frozen specs
-- [`docs/POST-V1.md`](docs/POST-V1.md) — post-v1 roadmap
-- [`docs/version-iteration/`](docs/version-iteration/) — iteration archives
+- [`docs/00-VISION.md`](docs/00-VISION.md) — 宪法：核心价值 · 三柱方向 · 5 层骨架
+- [`docs/README.md`](docs/README.md) — 5 层骨架索引（10/20/30/40/50 + `_frozen` / `_iteration` / `_process`）
+- [`docs/USAGE-ARCHITECTURE.md`](docs/USAGE-ARCHITECTURE.md) — 使用方道路图
+- [`docs/DIAGRAMS.md`](docs/DIAGRAMS.md) — 架构图全集
