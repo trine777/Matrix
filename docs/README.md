@@ -1,40 +1,61 @@
-# Docs Index
+# Docs Index · Matrix
 
-Version: `v0.4`
-Date: `2026-03-19`
-Status: `Active Index`
-Owner: `Matrix post-v1`
+Version: `v0.6`
+Date: `2026-04-25`
+Status: `Active Index — 5 层骨架结构（按 00-VISION 宪法组织）`
+Owner: `trine`
 
 ---
 
-## 当前有效入口
+## 入口三件套
 
-1. [`v1-design/`](./v1-design/)
-   - v1 冻结规范（concept + engineering）
+| 文件 | 用途 |
+|---|---|
+| [`00-VISION.md`](./00-VISION.md) | 宪法：核心价值 · 三柱方向 · 5 层骨架 · 不变量 |
+| [`USAGE-ARCHITECTURE.md`](./USAGE-ARCHITECTURE.md) | 使用方道路图：外部怎么开进来、里面怎么走、结果怎么拿 |
+| [`DIAGRAMS.md`](./DIAGRAMS.md) | 架构图全集（mermaid 镜像视图） |
 
-2. [`POST-V1.md`](./POST-V1.md)
-   - post-v1 路线、7 轮迭代汇总、下一阶段方向
+---
 
-3. [`version-iteration/`](./version-iteration/)
-   - post-v1 需求、执行、归档总入口（v0.1-v0.7 已归档）
+## 5 层骨架（详见 [`00-VISION.md`](./00-VISION.md)）
 
-4. [`retro/`](./retro/)
-   - 流程复盘（3 份：需求遗漏、归档边界、PR 范围）
+| 层 | 关注 | 当前文档 |
+|---|---|---|
+| [`10-identity/`](./10-identity/) | **身份**：三元组 / RBAC / 审计链 / ACL | placeholder（D27/D28/D30 待落地） |
+| [`20-protocol/`](./20-protocol/) | **协议**：Room / Skill / Node / Flow / Box · manifest 描述语言 | concept-model · contracts · nail-protocol · system-engineering · api-rules · data-ownership · area · room-compiler |
+| [`30-integration/`](./30-integration/) | **接入**：外部 agent / human 进 Matrix | D21 plugin protocol v2 · D22 elemental MCP · D33 claude-code plugin · cockpit |
+| [`40-governance/`](./40-governance/) | **治理**：质量门 · attestation · routing | D19 intent flow steering · F1 变律 (bianlu-routing) |
+| [`50-evolution/`](./50-evolution/) | **演化**：自编译 · Hibernation · meta-room | F2 化律 (huayu) |
 
-5. [`issues/`](./issues/)
-   - 已知问题追踪
+---
 
-   | Issue | 状态 |
-   |-------|------|
-   | 001 heartbeat-reaper-race | open |
-   | 002 search-tool-integration | open（通用设计有储备，SEO room 未接入） |
-   | 003 task-creation-standardization | closed（v0.5 Task Intake） |
-   | 004 revision-round-context-gap | open |
-   | 005 node-quality-gate | open（重定位为节点放行三门，v0.8 迭代中） |
-   | 006 failed-task-no-recovery-path | open |
-   | 007 seo-room-missing-evidence-node | open |
+## 仓内沉降区（低优先级，Glob 默认可跳过）
 
-## 归档
+| 目录 | 内容 |
+|---|---|
+| [`_frozen/v1-engineering/`](./_frozen/v1-engineering/) | v1 冻结实现细节：state-machines · persistence · plugin-api · review-api · main-chains |
+| [`_iteration/`](./_iteration/) | 当前 sprint 工作区：discussion-room 3×3（runtime 列 active）+ feature-scaffold 模板 |
+| [`_process/`](./_process/) | 流程资料：issues · retro · ops |
 
-1. [`demo-extract/`](./demo-extract/) — 早期 demo 提取文档
-2. [`archive/cluster-spec.yaml`](./archive/cluster-spec.yaml) — 本地异构集群设计（未实现，远期参考）
+---
+
+## 仓外归档
+
+`~/_archive/Matrix-cleanup-2026-04-25/`
+
+| 子目录 | 内容 |
+|---|---|
+| `demo-extract/` | 2026-03 早期 demo 提取（23 文件） |
+| `iteration-archive/` | version-iteration v0.1-v0.9 历史 |
+| `historical-2026-04-25/` | POST-V1 · area v1 3×3 sediment · F1 phase plan · evolution REVIEW v0.1/v0.2 · 各旧 README |
+| `docs-pre-reorg/` | 本次重组前 docs/ 全量快照 |
+
+---
+
+## 不变量
+
+1. 顶层目录与 5 层一一对应——不增、不并、不拆
+2. 新决策按所属层归位（D-编号不再按时间堆）
+3. 3×3 scaffold 是 sprint 工具不是架构——只在 `_iteration/` 出现
+4. 完成 ≠ 归档——已实现的设计按所属层留在主结构里（它就是骨架）
+5. `_` 前缀目录显式低优先级
