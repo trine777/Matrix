@@ -28,6 +28,23 @@ from datetime import datetime
 LANDING_API = os.environ.get("LANDING_API", "https://windborne-landing.fly.dev")
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "windborne-local-dev")
 MATRIX_API = os.environ.get("MATRIX_API", "https://matrix-os.fly.dev")
+
+# D34 admin auth: required for /api/admin/* once prod flips warn → enforce.
+MATRIX_ADMIN_TOKEN = os.environ.get("MATRIX_ADMIN_TOKEN", "")
+MATRIX_CALLER_ID = os.environ.get("MATRIX_CALLER_ID", "agent-poller")
+MATRIX_FRAMEWORK = os.environ.get("MATRIX_FRAMEWORK", "python-httpx")
+MATRIX_MODEL = os.environ.get("MATRIX_MODEL", "n/a")
+
+
+def admin_headers() -> dict:
+    h = {
+        "X-Caller-ID": MATRIX_CALLER_ID,
+        "X-Framework": MATRIX_FRAMEWORK,
+        "X-Model": MATRIX_MODEL,
+    }
+    if MATRIX_ADMIN_TOKEN:
+        h["Authorization"] = f"Bearer {MATRIX_ADMIN_TOKEN}"
+    return h
 KIMI_API_KEY = os.environ.get("KIMI_API_KEY", "")
 POLL_INTERVAL = int(os.environ.get("POLL_INTERVAL", "30"))
 ROOM_ID = os.environ.get("ROOM_ID", "room-seo-engine-v1")
@@ -83,7 +100,7 @@ def create_matrix_task(task_id: str, topic: str, language: str, audience: str,
     if reference_files:
         payload["input_payload"]["reference_files"] = reference_files
 
-    resp = http.post(f"{MATRIX_API}/api/admin/create-task", json=payload)
+    resp = http.post(f"{MATRIX_API}/api/admin/create-task", json=payload, headers=admin_headers())
     if resp.status_code != 200:
         log(f"  Create task failed: {resp.text}")
         return False
@@ -91,6 +108,7 @@ def create_matrix_task(task_id: str, topic: str, language: str, audience: str,
     resp2 = http.post(
         f"{MATRIX_API}/api/admin/accept-task",
         json={"task_id": task_id, "room_definition_id": ROOM_ID},
+        headers=admin_headers(),
     )
     if resp2.status_code != 200:
         log(f"  Accept task failed: {resp2.text}")

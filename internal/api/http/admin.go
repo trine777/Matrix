@@ -16,20 +16,32 @@ type adminHandler struct {
 
 // RegisterAdminRoutes registers the admin endpoints.
 // If svc is nil, all endpoints return 501 Not Implemented.
-func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService) {
+//
+// adminMW is the auth middleware (D34); if nil, routes register a 503 stub
+// to fail-closed against accidental public exposure.
+func RegisterAdminRoutes(mux *http.ServeMux, svc *service.AdminService, adminMW func(http.Handler) http.Handler) {
 	h := &adminHandler{svc: svc}
-	mux.HandleFunc("POST /api/admin/register-skill", h.registerSkill)
-	mux.HandleFunc("POST /api/admin/register-cell", h.registerCell)
-	mux.HandleFunc("POST /api/admin/register-node-template", h.registerNodeTemplate)
-	mux.HandleFunc("POST /api/admin/register-workflow", h.registerWorkflow)
-	mux.HandleFunc("POST /api/admin/register-room", h.registerRoom)
-	mux.HandleFunc("PATCH /api/admin/update-room", h.updateRoom)
-	mux.HandleFunc("POST /api/admin/create-task", h.createTask)
-	mux.HandleFunc("POST /api/admin/accept-task", h.acceptTask)
-	mux.HandleFunc("POST /api/admin/reset-task", h.resetTask)
-	mux.HandleFunc("GET /api/admin/rooms", h.listRooms)
-	mux.HandleFunc("GET /api/admin/tasks", h.listTasks)
-	mux.HandleFunc("GET /api/admin/tasks/{task_id}", h.getTaskDetail)
+	wrap := func(pattern string, fn http.HandlerFunc) {
+		if adminMW == nil {
+			mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeError(w, http.StatusServiceUnavailable, "admin endpoint disabled: no auth middleware configured")
+			}))
+			return
+		}
+		mux.Handle(pattern, adminMW(fn))
+	}
+	wrap("POST /api/admin/register-skill", h.registerSkill)
+	wrap("POST /api/admin/register-cell", h.registerCell)
+	wrap("POST /api/admin/register-node-template", h.registerNodeTemplate)
+	wrap("POST /api/admin/register-workflow", h.registerWorkflow)
+	wrap("POST /api/admin/register-room", h.registerRoom)
+	wrap("PATCH /api/admin/update-room", h.updateRoom)
+	wrap("POST /api/admin/create-task", h.createTask)
+	wrap("POST /api/admin/accept-task", h.acceptTask)
+	wrap("POST /api/admin/reset-task", h.resetTask)
+	wrap("GET /api/admin/rooms", h.listRooms)
+	wrap("GET /api/admin/tasks", h.listTasks)
+	wrap("GET /api/admin/tasks/{task_id}", h.getTaskDetail)
 }
 
 func (h *adminHandler) registerSkill(w http.ResponseWriter, r *http.Request) {

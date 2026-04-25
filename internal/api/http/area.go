@@ -27,13 +27,23 @@ func RegisterAreaRoutes(mux *http.ServeMux, svc *service.AreaService) {
 }
 
 // RegisterAreaAdminRoutes registers the Area admin endpoints.
-func RegisterAreaAdminRoutes(mux *http.ServeMux, svc *service.AreaService) {
+// adminMW is D34 auth middleware; nil → 503 stub for fail-closed.
+func RegisterAreaAdminRoutes(mux *http.ServeMux, svc *service.AreaService, adminMW func(http.Handler) http.Handler) {
 	h := &areaHandler{svc: svc}
-	mux.HandleFunc("POST /api/admin/create-area", h.createArea)
-	mux.HandleFunc("POST /api/admin/set-room-inbound", h.setRoomInbound)
-	mux.HandleFunc("POST /api/admin/grant-plugin-auth", h.grantPluginAuth)
-	mux.HandleFunc("POST /api/area/{area_id}/mount-mcp", h.mountMCP)
-	mux.HandleFunc("POST /api/area/{area_id}/unmount-mcp", h.unmountMCP)
+	wrap := func(pattern string, fn http.HandlerFunc) {
+		if adminMW == nil {
+			mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeError(w, http.StatusServiceUnavailable, "admin endpoint disabled: no auth middleware configured")
+			}))
+			return
+		}
+		mux.Handle(pattern, adminMW(fn))
+	}
+	wrap("POST /api/admin/create-area", h.createArea)
+	wrap("POST /api/admin/set-room-inbound", h.setRoomInbound)
+	wrap("POST /api/admin/grant-plugin-auth", h.grantPluginAuth)
+	wrap("POST /api/area/{area_id}/mount-mcp", h.mountMCP)
+	wrap("POST /api/area/{area_id}/unmount-mcp", h.unmountMCP)
 }
 
 // grantPluginAuth adds (or rotates) an agent's auth_registry row for a room

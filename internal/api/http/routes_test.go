@@ -24,11 +24,13 @@ func setupMux() *http.ServeMux {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 	handler.RegisterPixelRoutes(mux)
-	handler.RegisterAdminRoutes(mux, nil)
+	// Passthrough middleware for general routing smoke tests.
+	passthrough := func(h http.Handler) http.Handler { return h }
+	handler.RegisterAdminRoutes(mux, nil, passthrough)
 	handler.RegisterPluginRoutes(mux, nil)
 	handler.RegisterReviewRoutes(mux, nil)
 	handler.RegisterDeployRoutes(mux, nil, "")
-	handler.RegisterEvolveRoutes(mux, nil)
+	handler.RegisterEvolveRoutes(mux, nil, passthrough)
 	return mux
 }
 

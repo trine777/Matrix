@@ -29,7 +29,9 @@ func newTestServer() http.Handler {
 		w.Write([]byte(`{"status":"ok"}`))
 	})
 	handler.RegisterPixelRoutes(mux)
-	handler.RegisterAdminRoutes(mux, nil)
+	// D34 passthrough: smoke test uses nil services, focuses on routing.
+	passthrough := func(h http.Handler) http.Handler { return h }
+	handler.RegisterAdminRoutes(mux, nil, passthrough)
 	handler.RegisterPluginRoutes(mux, nil)
 	handler.RegisterReviewRoutes(mux, nil)
 	handler.RegisterDeployRoutes(mux, nil, "")

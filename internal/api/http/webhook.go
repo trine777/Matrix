@@ -13,11 +13,19 @@ type webhookHandler struct {
 }
 
 // RegisterWebhookRoutes registers inbound CI/deploy webhook receivers and
-// the read-side endpoint for cross-machine state reconstruction.
-func RegisterWebhookRoutes(mux *http.ServeMux, svc *service.WebhookService) {
+// the read-side admin endpoint for cross-machine state reconstruction.
+// adminMW gates only the /api/admin/* route; the public /api/webhook/github
+// endpoint authenticates via X-Hub-Signature-256 and is not adminMW-gated.
+func RegisterWebhookRoutes(mux *http.ServeMux, svc *service.WebhookService, adminMW func(http.Handler) http.Handler) {
 	h := &webhookHandler{svc: svc}
 	mux.HandleFunc("POST /api/webhook/github", h.github)
-	mux.HandleFunc("GET /api/admin/tasks/{task_id}/webhook-events", h.listByTask)
+	if adminMW == nil {
+		mux.Handle("GET /api/admin/tasks/{task_id}/webhook-events", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			writeError(w, http.StatusServiceUnavailable, "admin endpoint disabled: no auth middleware configured")
+		}))
+		return
+	}
+	mux.Handle("GET /api/admin/tasks/{task_id}/webhook-events", adminMW(http.HandlerFunc(h.listByTask)))
 }
 
 func (h *webhookHandler) github(w http.ResponseWriter, r *http.Request) {
