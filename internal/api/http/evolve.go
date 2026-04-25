@@ -13,11 +13,21 @@ type evolveHandler struct {
 
 // RegisterEvolveRoutes registers the room evolution endpoints.
 // If svc is nil, all endpoints return 501 Not Implemented.
-func RegisterEvolveRoutes(mux *http.ServeMux, svc *service.EvolveService) {
+// adminMW is D34 auth middleware; nil → 503 stub for fail-closed.
+func RegisterEvolveRoutes(mux *http.ServeMux, svc *service.EvolveService, adminMW func(http.Handler) http.Handler) {
 	h := &evolveHandler{svc: svc}
-	mux.HandleFunc("POST /api/admin/room-add-node", h.addNode)
-	mux.HandleFunc("POST /api/admin/room-remove-node", h.removeNode)
-	mux.HandleFunc("POST /api/admin/room-evolve", h.evolve)
+	wrap := func(pattern string, fn http.HandlerFunc) {
+		if adminMW == nil {
+			mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeError(w, http.StatusServiceUnavailable, "admin endpoint disabled: no auth middleware configured")
+			}))
+			return
+		}
+		mux.Handle(pattern, adminMW(fn))
+	}
+	wrap("POST /api/admin/room-add-node", h.addNode)
+	wrap("POST /api/admin/room-remove-node", h.removeNode)
+	wrap("POST /api/admin/room-evolve", h.evolve)
 }
 
 func (h *evolveHandler) addNode(w http.ResponseWriter, r *http.Request) {

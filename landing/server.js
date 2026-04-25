@@ -17,6 +17,23 @@ import { fileURLToPath } from "url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = parseInt(process.env.PORT || "3000", 10);
 const MATRIX_API = process.env.MATRIX_API || "http://localhost:8080";
+// D34 admin auth: Bearer token + D27 triple headers required for /api/admin/*.
+// MATRIX_ADMIN_TOKEN must be set in prod; absent → unauthenticated calls
+// (will 401 once prod flips from warn → enforce mode).
+const MATRIX_ADMIN_TOKEN = process.env.MATRIX_ADMIN_TOKEN || "";
+const MATRIX_CALLER_ID = process.env.MATRIX_CALLER_ID || "landing-server";
+const MATRIX_FRAMEWORK = process.env.MATRIX_FRAMEWORK || "node-fetch";
+const MATRIX_MODEL = process.env.MATRIX_MODEL || "n/a";
+
+function adminHeaders() {
+  return {
+    "Content-Type": "application/json",
+    Authorization: MATRIX_ADMIN_TOKEN ? `Bearer ${MATRIX_ADMIN_TOKEN}` : "",
+    "X-Caller-ID": MATRIX_CALLER_ID,
+    "X-Framework": MATRIX_FRAMEWORK,
+    "X-Model": MATRIX_MODEL,
+  };
+}
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, "data");
 const KIMI_API_KEY = process.env.KIMI_API_KEY || "";
 const KIMI_BASE_URL = "https://api.moonshot.cn/v1";
@@ -162,7 +179,7 @@ async function createMatrixTask(order) {
   // create-task
   const createResp = await fetch(`${MATRIX_API}/api/admin/create-task`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders(),
     body: JSON.stringify({
       task_id: taskId,
       task_type: "seo_content",
@@ -195,7 +212,7 @@ async function createMatrixTask(order) {
   // accept-task
   const acceptResp = await fetch(`${MATRIX_API}/api/admin/accept-task`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders(),
     body: JSON.stringify({
       task_id: taskId,
       room_definition_id: "room-seo-engine-v1",

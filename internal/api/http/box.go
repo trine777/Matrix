@@ -15,10 +15,20 @@ type boxHandler struct {
 }
 
 // RegisterBoxAdminRoutes registers the 2 Box admin endpoints.
-func RegisterBoxAdminRoutes(mux *http.ServeMux, svc *service.BoxService) {
+// adminMW is D34 auth middleware; nil → 503 stub for fail-closed.
+func RegisterBoxAdminRoutes(mux *http.ServeMux, svc *service.BoxService, adminMW func(http.Handler) http.Handler) {
 	h := &boxHandler{svc: svc}
-	mux.HandleFunc("POST /api/admin/create-box", h.createBox)
-	mux.HandleFunc("POST /api/admin/seal-box", h.sealBox)
+	wrap := func(pattern string, fn http.HandlerFunc) {
+		if adminMW == nil {
+			mux.Handle(pattern, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				writeError(w, http.StatusServiceUnavailable, "admin endpoint disabled: no auth middleware configured")
+			}))
+			return
+		}
+		mux.Handle(pattern, adminMW(fn))
+	}
+	wrap("POST /api/admin/create-box", h.createBox)
+	wrap("POST /api/admin/seal-box", h.sealBox)
 }
 
 // RegisterBoxRoutes registers the Box operation endpoints.

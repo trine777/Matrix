@@ -18,6 +18,21 @@ const AGENT_CRED = process.env.AGENT_CRED || "seo-writer-hash";
 const ROOM_ID = process.env.ROOM_ID || "room-seo-engine-v1";
 const LANDING_API = process.env.LANDING_API || "https://windborne-landing.fly.dev";
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+// D34 admin auth: required for /api/admin/* once prod flips warn → enforce.
+const MATRIX_ADMIN_TOKEN = process.env.MATRIX_ADMIN_TOKEN || "";
+const MATRIX_CALLER_ID = process.env.MATRIX_CALLER_ID || "agent-worker";
+const MATRIX_FRAMEWORK = process.env.MATRIX_FRAMEWORK || "node-fetch";
+const MATRIX_MODEL = process.env.MATRIX_MODEL || "n/a";
+function matrixAdminHeaders() {
+  const h = {
+    "Content-Type": "application/json",
+    "X-Caller-ID": MATRIX_CALLER_ID,
+    "X-Framework": MATRIX_FRAMEWORK,
+    "X-Model": MATRIX_MODEL,
+  };
+  if (MATRIX_ADMIN_TOKEN) h["Authorization"] = `Bearer ${MATRIX_ADMIN_TOKEN}`;
+  return h;
+}
 const CONCURRENCY = parseInt(process.env.CONCURRENCY || "2", 10);
 const POLL_INTERVAL = parseInt(process.env.POLL_INTERVAL || "30", 10) * 1000;
 
@@ -394,7 +409,7 @@ async function poll() {
 
         // Create revision task
         const createResp = await fetch(`${MATRIX_API}/api/admin/create-task`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: matrixAdminHeaders(),
           body: JSON.stringify({
             task_id: revTaskId, task_type: "seo_content", requester_id: "agent:poller",
             idempotency_key: `ik-${revTaskId}`,
@@ -408,7 +423,7 @@ async function poll() {
         });
         if (!createResp.ok) continue;
         await fetch(`${MATRIX_API}/api/admin/accept-task`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: matrixAdminHeaders(),
           body: JSON.stringify({ task_id: revTaskId, room_definition_id: ROOM_ID }),
         });
         tasks.push(revTaskId);

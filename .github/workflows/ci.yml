@@ -60,6 +60,18 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: D34 admin-auth coverage guard
+        # Every /api/admin/* route in internal/api/http must register via a
+        # function that takes adminMW; raw mux.HandleFunc("...api/admin/...")
+        # is forbidden — would bypass D34 auth. variance.go's adminMW pattern
+        # is the canonical shape. See docs/10-identity/D34-admin-endpoint-auth.md.
+        run: |
+          set -e
+          if grep -nE 'mux\.HandleFunc\("(GET|POST|PUT|DELETE|PATCH) /api/admin/' internal/api/http/*.go; then
+            echo "::error::Found raw mux.HandleFunc on /api/admin/* — must wrap via adminMW (see D34)"
+            exit 1
+          fi
+
       - name: Test (unit + integration)
         env:
           DATABASE_URL: postgres://matrix:matrix@localhost:5432/matrix_test?sslmode=disable

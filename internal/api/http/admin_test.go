@@ -153,7 +153,10 @@ func (s *minimalStore) UpdateRoom(_ context.Context, _ service.UpdateRoomParams)
 
 func setupAdminMux(svc *service.AdminService) *http.ServeMux {
 	mux := http.NewServeMux()
-	handler.RegisterAdminRoutes(mux, svc)
+	// Passthrough middleware: tests focus on handler behavior, not auth.
+	// Auth middleware is exercised in admin_auth_test.go.
+	passthrough := func(h http.Handler) http.Handler { return h }
+	handler.RegisterAdminRoutes(mux, svc, passthrough)
 	return mux
 }
 

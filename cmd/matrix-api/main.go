@@ -174,25 +174,38 @@ func main() {
 	})
 	mux.Handle("GET /web/", http.StripPrefix("/web/", http.FileServer(http.Dir("./web"))))
 
+	// D34: admin endpoint auth middleware. Built once and reused across all
+	// /api/admin/* routes. AuditStore is best-effort (nil pool → log-only).
+	var adminAuditStore *pgstore.AdminAuditStore
+	if pool != nil {
+		adminAuditStore = pgstore.NewAdminAuditStore(pool)
+	}
+	adminMW := handler.RequireAdminToken(handler.AdminAuthConfig{
+		PrimaryToken: cfg.AdminToken,
+		NextToken:    cfg.AdminTokenNext,
+		Mode:         handler.AdminAuthMode(cfg.AdminAuthMode),
+		AuditStore:   adminAuditStore,
+	})
+
 	handler.RegisterPixelRoutes(mux)
-	handler.RegisterAdminRoutes(mux, adminSvc)
+	handler.RegisterAdminRoutes(mux, adminSvc, adminMW)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
-	handler.RegisterEvolveRoutes(mux, evolveSvc)
+	handler.RegisterEvolveRoutes(mux, evolveSvc, adminMW)
 	if discussionSvc != nil {
 		handler.RegisterDiscussionRoutes(mux, discussionSvc)
 	}
 	if areaSvc != nil {
 		handler.RegisterAreaRoutes(mux, areaSvc)
-		handler.RegisterAreaAdminRoutes(mux, areaSvc)
+		handler.RegisterAreaAdminRoutes(mux, areaSvc, adminMW)
 	}
 	if boxSvc != nil {
 		handler.RegisterBoxRoutes(mux, boxSvc)
-		handler.RegisterBoxAdminRoutes(mux, boxSvc)
+		handler.RegisterBoxAdminRoutes(mux, boxSvc, adminMW)
 	}
 	if webhookSvc != nil {
-		handler.RegisterWebhookRoutes(mux, webhookSvc)
+		handler.RegisterWebhookRoutes(mux, webhookSvc, adminMW)
 	}
 
 	// F1 变律 A3/T7 routing-governance endpoints + bridge into plugin layer.
@@ -341,6 +354,9 @@ type config struct {
 	SeatDefaultTTL  int // seconds, fallback when room seat_policy omits ttl
 	SeatDefaultGrace int // seconds, fallback when room seat_policy omits grace_period
 	DeployToken     string // shared secret for deploy endpoint auth
+	AdminToken      string // D34: shared secret for /api/admin/* Bearer auth
+	AdminTokenNext  string // D34: optional second valid token for zero-downtime rotation
+	AdminAuthMode   string // D34: "warn" | "enforce" — defaults to "enforce"
 }
 
 func loadConfig() config {
@@ -353,6 +369,9 @@ func loadConfig() config {
 		SeatDefaultTTL:   envInt("SEAT_DEFAULT_TTL", 300),
 		SeatDefaultGrace: envInt("SEAT_DEFAULT_GRACE", 30),
 		DeployToken:      os.Getenv("MATRIX_DEPLOY_TOKEN"),
+		AdminToken:       os.Getenv("MATRIX_ADMIN_TOKEN"),
+		AdminTokenNext:   os.Getenv("MATRIX_ADMIN_TOKEN_NEXT"),
+		AdminAuthMode:    envOr("MATRIX_ADMIN_AUTH_MODE", "enforce"),
 	}
 
 	switch envOr("LOG_LEVEL", "info") {

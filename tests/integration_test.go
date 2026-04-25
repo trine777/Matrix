@@ -73,11 +73,14 @@ func setupIntegrationServer(t *testing.T) (*http.ServeMux, *pgxpool.Pool) {
 	evolveSvc := service.NewEvolveService(evolveStore)
 
 	mux := http.NewServeMux()
-	handler.RegisterAdminRoutes(mux, adminSvc)
+	// D34 passthrough: integration tests pre-date admin auth gate; auth is
+	// exercised separately in admin_auth_test.go.
+	passthrough := func(h http.Handler) http.Handler { return h }
+	handler.RegisterAdminRoutes(mux, adminSvc, passthrough)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
 	handler.RegisterDeployRoutes(mux, deploySvc, "integ-test-token")
-	handler.RegisterEvolveRoutes(mux, evolveSvc)
+	handler.RegisterEvolveRoutes(mux, evolveSvc, passthrough)
 
 	return mux, pool
 }
