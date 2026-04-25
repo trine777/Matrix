@@ -10,6 +10,7 @@ RUN apk add --no-cache ca-certificates tzdata python3 py3-yaml postgresql17-clie
 COPY --from=build /matrix-api /usr/local/bin/matrix-api
 COPY scripts/ /app/scripts/
 COPY build/ /app/build/
+COPY web/ /app/web/
 COPY db/migrations/ /app/db/migrations/
 RUN chmod +x /app/scripts/migrate.sh
 WORKDIR /app

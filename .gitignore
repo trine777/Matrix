@@ -26,6 +26,10 @@ backups/
 # Generated output
 output/
 
+# Build artifacts (compile-room output; tracked seo_engine bundle is legacy,
+# kept until P1 — see docs/00-VISION.md L4 governance roadmap)
+build/
+
 # Temp / experiment
 tmp/
 node_modules/
