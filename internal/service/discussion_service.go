@@ -1103,6 +1103,12 @@ type GetSessionResp struct {
 	Speeches         []SpeechInfo           `json:"speeches"`
 	AvailableActions []ActionDef            `json:"available_actions"`
 	Resolution       *ResolutionInfo        `json:"resolution"`
+	// PendingConfirmations exposes the current revision's confirmation rows
+	// during phase >= confirming and pre-resolve so external orchestrators
+	// (FYD M3) can show partial progress without polling /resolve in a loop.
+	// Always present (empty slice when none); reads from discussion_confirmations
+	// at revision = RevisionCount + 1 (where new confirmations are written).
+	PendingConfirmations []ConfirmationInfo `json:"pending_confirmations"`
 	OwnerID          string                 `json:"owner_id"`
 	DiscussionTaskID string                 `json:"discussion_task_id"`
 }
@@ -1140,6 +1146,14 @@ func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID 
 	seats, _ := s.store.GetActiveLeasesForSession(ctx, sessionID)
 	speeches, _ := s.store.GetSpeeches(ctx, sessionID)
 
+	// M3: surface in-flight confirmations for external orchestrators.
+	// Same revision used by Resolve()'s consensus check (line ~1022),
+	// so the count is consistent with what /resolve would see.
+	pendingConfirmations, _ := s.store.GetConfirmations(ctx, sessionID, session.RevisionCount+1)
+	if pendingConfirmations == nil {
+		pendingConfirmations = []ConfirmationInfo{}
+	}
+
 	var resolution *ResolutionInfo
 	if session.Status == "completed" || session.Status == "escalated" {
 		resolution, _ = s.store.GetResolution(ctx, sessionID)
@@ -1160,10 +1174,11 @@ func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID 
 		RevisionCount:    session.RevisionCount,
 		Seats:            seats,
 		Speeches:         speeches,
-		AvailableActions: actions,
-		Resolution:       resolution,
-		OwnerID:          session.OwnerID,
-		DiscussionTaskID: session.TaskID,
+		AvailableActions:     actions,
+		Resolution:           resolution,
+		PendingConfirmations: pendingConfirmations,
+		OwnerID:              session.OwnerID,
+		DiscussionTaskID:     session.TaskID,
 	}, nil
 }
 

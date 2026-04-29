@@ -969,3 +969,169 @@ func TestDiscussion_OwnerResolve_PausedSession(t *testing.T) {
 		t.Fatalf("expected consensus, got %s", res.ResolutionType)
 	}
 }
+
+// --- M3 · GetSession.PendingConfirmations ---
+//
+// FYD M3 ticket: external orchestrators need to see partial confirmations
+// during phase >= confirming and before /resolve, so they don't have to
+// poll /resolve in a tight loop and parse 422 errors. The field must
+// always be present (empty slice when none) — never nil — so JSON
+// consumers don't have to disambiguate "no field" vs "no confirmations".
+
+// setupConfirmingSession brings a session up to phase=confirming with
+// chair + 2 expert leases. Returns store/svc/sessionID/leases.
+func setupConfirmingSession(t *testing.T) (*mockDiscussionStore, *DiscussionService, string, string, string, string) {
+	t.Helper()
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	if _, err := svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-m3", Title: "T", Question: "Q?",
+		ExpectedOutputType: "decision", CallerID: "owner-m3",
+	}); err != nil {
+		t.Fatalf("CreateTopic: %v", err)
+	}
+	confirmResp, err := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "top-m3", RoomDefinitionID: "room-m3", CallerID: "owner-m3",
+	})
+	if err != nil {
+		t.Fatalf("ConfirmTopic: %v", err)
+	}
+	sid := confirmResp.SessionID
+
+	chair, _ := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "chair", AgentID: "a-chair"})
+	exp1, _ := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "expert", AgentID: "a-exp1"})
+	exp2, _ := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "expert", AgentID: "a-exp2"})
+
+	for _, target := range []string{"exploring", "narrowing", "proposing", "confirming"} {
+		if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+			SessionID: sid, LeaseID: chair.LeaseID, TargetPhase: target,
+			CallerID: "a-chair",
+		}); err != nil {
+			t.Fatalf("AdvancePhase ->%s: %v", target, err)
+		}
+	}
+	return store, svc, sid, chair.LeaseID, exp1.LeaseID, exp2.LeaseID
+}
+
+// T1 · session in confirming phase, 0 confirmations → returns []
+func TestDiscussion_PendingConfirmations_T1_EmptyArray(t *testing.T) {
+	_, svc, sid, _, _, _ := setupConfirmingSession(t)
+	resp, err := svc.GetSession(context.Background(), sid, "owner-m3")
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if resp.PendingConfirmations == nil {
+		t.Fatal("PendingConfirmations must be non-nil even when empty (T1 contract)")
+	}
+	if len(resp.PendingConfirmations) != 0 {
+		t.Fatalf("expected 0 confirmations, got %d", len(resp.PendingConfirmations))
+	}
+}
+
+// T2 · session in confirming phase, 2/3 confirmations submitted → returns 2-element array
+func TestDiscussion_PendingConfirmations_T2_PartialProgress(t *testing.T) {
+	_, svc, sid, chairLease, exp1Lease, _ := setupConfirmingSession(t)
+	ctx := context.Background()
+
+	if _, err := svc.SubmitConfirmation(ctx, SubmitConfirmationReq{
+		SessionID: sid, LeaseID: chairLease, Stance: "agree",
+		Reason: "ok", CallerID: "a-chair",
+	}); err != nil {
+		t.Fatalf("chair confirm: %v", err)
+	}
+	if _, err := svc.SubmitConfirmation(ctx, SubmitConfirmationReq{
+		SessionID: sid, LeaseID: exp1Lease, Stance: "agree",
+		Reason: "looks good", CallerID: "a-exp1",
+	}); err != nil {
+		t.Fatalf("expert1 confirm: %v", err)
+	}
+
+	resp, err := svc.GetSession(ctx, sid, "owner-m3")
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if len(resp.PendingConfirmations) != 2 {
+		t.Fatalf("expected 2 confirmations (2 of 3 seats in), got %d", len(resp.PendingConfirmations))
+	}
+	// FYD reads stance/seat_role to render UI; check both present.
+	for _, c := range resp.PendingConfirmations {
+		if c.Stance == "" || c.SeatRole == "" {
+			t.Errorf("confirmation missing stance/role: %+v", c)
+		}
+	}
+}
+
+// T3 · resolved session → array consistent with resolution.SeatConfirmations.
+func TestDiscussion_PendingConfirmations_T3_ConsistentAfterResolve(t *testing.T) {
+	_, svc, sid, chairLease, exp1Lease, exp2Lease := setupConfirmingSession(t)
+	ctx := context.Background()
+
+	for _, p := range []struct{ Lease, Caller string }{
+		{chairLease, "a-chair"}, {exp1Lease, "a-exp1"}, {exp2Lease, "a-exp2"},
+	} {
+		if _, err := svc.SubmitConfirmation(ctx, SubmitConfirmationReq{
+			SessionID: sid, LeaseID: p.Lease, Stance: "agree",
+			Reason: "ok", CallerID: p.Caller,
+		}); err != nil {
+			t.Fatalf("confirm %s: %v", p.Caller, err)
+		}
+	}
+
+	if _, err := svc.Resolve(ctx, sid, chairLease); err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+
+	resp, err := svc.GetSession(ctx, sid, "owner-m3")
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if len(resp.PendingConfirmations) != 3 {
+		t.Fatalf("post-resolve PendingConfirmations should still expose the 3 rows, got %d",
+			len(resp.PendingConfirmations))
+	}
+	if resp.Resolution == nil {
+		t.Fatal("expected Resolution populated post-resolve")
+	}
+}
+
+// T4 · phases before confirming → empty array (no error, idempotent semantics).
+func TestDiscussion_PendingConfirmations_T4_EarlyPhasesEmpty(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+
+	svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "top-m3-early", Title: "T", Question: "Q?",
+		ExpectedOutputType: "decision", CallerID: "owner-m3",
+	})
+	confirmResp, _ := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "top-m3-early", RoomDefinitionID: "room-m3", CallerID: "owner-m3",
+	})
+	sid := confirmResp.SessionID
+	svc.JoinSeat(ctx, JoinSeatReq{SessionID: sid, SeatRole: "chair", AgentID: "a-chair"})
+
+	// Phases: framing → exploring → narrowing. Each must return [].
+	chair, _ := store.GetActiveLeasesForSession(ctx, sid)
+	chairLease := chair[0].LeaseID
+
+	for _, phase := range []string{"exploring", "narrowing"} {
+		if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+			SessionID: sid, LeaseID: chairLease, TargetPhase: phase,
+			CallerID: "a-chair",
+		}); err != nil {
+			t.Fatalf("advance to %s: %v", phase, err)
+		}
+		resp, err := svc.GetSession(ctx, sid, "owner-m3")
+		if err != nil {
+			t.Fatalf("GetSession in phase %s: %v", phase, err)
+		}
+		if resp.PendingConfirmations == nil {
+			t.Fatalf("phase=%s: PendingConfirmations is nil, must be empty slice", phase)
+		}
+		if len(resp.PendingConfirmations) != 0 {
+			t.Fatalf("phase=%s: expected 0 confirmations, got %d", phase, len(resp.PendingConfirmations))
+		}
+	}
+}
