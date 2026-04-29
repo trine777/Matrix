@@ -81,6 +81,15 @@ POST /api/auth/logout                 (cookie required)
 
 GET  /api/auth/me                     (cookie required)
   → 返回 {user_id, email, display_name}
+
+# D36 P1 — agent registry view (cookie required)
+
+GET  /api/agents/mine
+  → 返回 {user_id, email, agents:[{agent_id, capabilities, rooms:[...]}]}
+
+POST /api/agents/grant                body: {agent_id, room_definition_id, credential_hash}
+  → 自助把 agent_id 注册到 room；写 auth_registry.owner_user_id = me
+  → 与 /api/admin/grant-plugin-auth 区别：本端点不需要 area 拥有，但仅写 owner=me
 ```
 
 ### 4.3 现有端点行为
@@ -90,7 +99,18 @@ GET  /api/auth/me                     (cookie required)
 - `/api/auth/bootstrap` 保持不变
 - 新加 middleware `getUserFromCookie(r)` 优先于 `parseJWT(r)`，两者返回同一 `*UserInfo` 给 handler
 
-### 4.4 Discussion Room 接入（同 PR）
+### 4.4 Agent ↔ user 归属（migration 024）
+
+```sql
+ALTER TABLE agent_lineages ADD COLUMN owner_user_id TEXT REFERENCES users;
+ALTER TABLE auth_registry  ADD COLUMN owner_user_id TEXT REFERENCES users;
+```
+
+NULL = 系统/legacy agent（不出现在 /api/agents/mine）。新写入由
+`/api/agents/grant` 自动 stamp 为当前 user。Trine 的现存 agent 上线后通过一次性
+SQL 反填即可 (`UPDATE auth_registry SET owner_user_id='usr-trine' WHERE ...`)。
+
+### 4.5 Discussion Room 接入（同 PR）
 
 ```sql
 ALTER TABLE topics              ADD COLUMN created_by_user_id TEXT REFERENCES users;
@@ -159,6 +179,33 @@ FYD 自己拥有:
 - [ ] 邮件实际能到（Resend test mode → 真 mode）
 - [ ] rate limit 抓得住暴力请求
 - [ ] logout 后 session 立即失效（DB 校验）
+- [ ] `/api/agents/grant` 写入后 `/api/agents/mine` 能立刻看到该 agent
+- [ ] 反填 trine 现存 agent 后 `/api/agents/mine` 列出真实数据
+
+## 8.1 端到端 curl quickstart（test env）
+
+```bash
+BASE=https://discussion.matrix-os-test.fly.dev   # 或 matrix-os-test.fly.dev
+
+# 1. 请求 magic link
+curl -X POST $BASE/api/auth/magic-link-request \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"trine@example.com"}'
+
+# 2. 看 fly logs / 邮件，拿 token，verify
+curl -c cookie.txt "$BASE/api/auth/magic-link-verify?token=<TOKEN>"
+
+# 3. 验证身份
+curl -b cookie.txt $BASE/api/auth/me
+
+# 4. 注册一个 agent
+curl -b cookie.txt -X POST $BASE/api/agents/grant \
+  -H 'Content-Type: application/json' \
+  -d '{"agent_id":"sage","room_definition_id":"room-discussion-v1","credential_hash":"<sha256-hex>"}'
+
+# 5. 查看自己的 agent registry
+curl -b cookie.txt $BASE/api/agents/mine
+```
 
 ---
 

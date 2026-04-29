@@ -45,6 +45,7 @@ func main() {
 	var boxSvc *service.BoxService
 	var authSvc *service.AuthService
 	var sessionSvc *service.SessionService
+	var agentRegSvc *service.AgentRegistryService
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
@@ -137,6 +138,10 @@ func main() {
 		sessionSvc = service.NewSessionService(authUserStore, sessionStore, emailer, service.SessionConfig{
 			AppURL: os.Getenv("MATRIX_APP_URL"),
 		})
+
+		// D36 P1: per-user agent registry view.
+		agentRegStore := pgstore.NewAgentRegistryStore(pool)
+		agentRegSvc = service.NewAgentRegistryService(agentRegStore)
 
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
@@ -288,6 +293,9 @@ func main() {
 			mux.Handle("POST /api/auth/magic-link-request",
 				rl.Limit(5, handler.ByIP, mlReq))
 		}
+
+		// D36 P1: per-user agent registry view (cookie-authenticated).
+		handler.RegisterAgentRegistryRoutes(mux, agentRegSvc, sessionSvc)
 
 		// JWT-protected (rate limit → JWT → handler)
 		mux.Handle("POST /api/tokens", rl.Limit(30, handler.ByUser, jwtMW(http.HandlerFunc(handler.TokenCreateHandler(tokenSvc)))))
