@@ -205,7 +205,90 @@ curl -b cookie.txt -X POST $BASE/api/agents/grant \
 
 # 5. 查看自己的 agent registry
 curl -b cookie.txt $BASE/api/agents/mine
+
+# 6. 撤销某 agent 在某 room 的 grant
+curl -b cookie.txt -X POST $BASE/api/agents/revoke \
+  -H 'Content-Type: application/json' \
+  -d '{"agent_id":"sage","room_definition_id":"room-discussion-v1"}'
 ```
+
+## 8.2 浏览器 UI（不用 curl）
+
+`GET /agents` 是单页 HTML（vanilla JS，无 React 依赖）：
+
+- 未登录 → email 输入框 → magic-link → 收邮件点链接
+- 已登录 → 表格列出所有 agent + 每 agent 的 rooms / status
+- "Grant" 表单内置 SHA-256 hash（输入 raw credential 浏览器加密）
+- 每行 "Revoke" 按钮 + logout
+
+部署到 test env 后直接访问 `https://matrix-os-test.fly.dev/agents`。
+
+## 8.3 Python SDK quickstart（FYD / Stoa daemon 复制即用）
+
+```python
+import hashlib
+import requests
+
+BASE = "https://matrix-os-test.fly.dev"
+
+class MatrixAuth:
+    """Cookie-based session client. Replace BASE with prod after L1 validation."""
+    def __init__(self):
+        self.s = requests.Session()
+
+    def request_magic_link(self, email):
+        r = self.s.post(f"{BASE}/api/auth/magic-link-request", json={"email": email})
+        r.raise_for_status()
+
+    def verify(self, token):
+        # Returns set-cookie automatically into self.s.
+        r = self.s.get(f"{BASE}/api/auth/magic-link-verify",
+                       params={"token": token},
+                       allow_redirects=False)
+        r.raise_for_status()
+        return r.json()  # {user_id, email, expires_at, created}
+
+    def me(self):
+        r = self.s.get(f"{BASE}/api/auth/me")
+        r.raise_for_status()
+        return r.json()
+
+    def list_agents(self):
+        r = self.s.get(f"{BASE}/api/agents/mine")
+        r.raise_for_status()
+        return r.json()["agents"]
+
+    def grant_agent(self, agent_id, room_id, raw_credential):
+        cred_hash = hashlib.sha256(raw_credential.encode()).hexdigest()
+        r = self.s.post(f"{BASE}/api/agents/grant", json={
+            "agent_id": agent_id,
+            "room_definition_id": room_id,
+            "credential_hash": cred_hash,
+        })
+        r.raise_for_status()
+        return r.json()
+
+    def revoke_agent(self, agent_id, room_id):
+        r = self.s.post(f"{BASE}/api/agents/revoke", json={
+            "agent_id": agent_id,
+            "room_definition_id": room_id,
+        })
+        r.raise_for_status()
+        return r.json()
+
+
+# Example: trine onboards 5 Stoa daemons
+auth = MatrixAuth()
+auth.request_magic_link("trine@example.com")
+# … click email link, copy ?token=… into next call
+auth.verify("<TOKEN>")
+
+for daemon in ["sage", "hammer", "compass", "horizon", "iron"]:
+    auth.grant_agent(daemon, "room-stoa-meeting-v1", "stoa-shared-secret")
+print(auth.list_agents())
+```
+
+**Note for FYD**: 现有 `matrix_client.py` 可以扩展这几个方法，sessions 维持靠 `requests.Session` 自动 cookie。daemon 进程不直接走 cookie；走 `POST /api/tokens` 拿 agent token 后用 `Authorization: Bearer <agent-token>` 调 plugin endpoint（见 §11）。
 
 ---
 

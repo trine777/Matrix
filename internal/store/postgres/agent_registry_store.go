@@ -87,6 +87,25 @@ func (s *AgentRegistryStore) ListAgentsByOwner(ctx context.Context, userID strin
 	return out, nil
 }
 
+// RevokeOwnedAgent flips status='revoked' + revoked_at on the matching
+// (agent_id, room_definition_id) row, but only when owner_user_id matches.
+// Returns false (not error) when no row matched — keeps the API idempotent.
+func (s *AgentRegistryStore) RevokeOwnedAgent(ctx context.Context, p service.RevokeOwnedAgentParams) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE auth_registry
+		   SET status = 'revoked',
+		       revoked_at = now()
+		 WHERE agent_id = $1
+		   AND room_definition_id = $2
+		   AND owner_user_id = $3
+		   AND status = 'active'`,
+		p.AgentID, p.RoomDefinitionID, p.UserID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
 // GrantOwnedAgent upserts auth_registry stamping owner_user_id.
 // Returns "granted" on first INSERT, "updated" on credential/status rotation.
 func (s *AgentRegistryStore) GrantOwnedAgent(ctx context.Context, p service.GrantOwnedAgentParams) (string, error) {

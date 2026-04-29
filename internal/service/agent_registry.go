@@ -19,6 +19,11 @@ type AgentRegistryStore interface {
 	// GrantOwnedAgent upserts an auth_registry row stamped with owner_user_id.
 	// Called by the cookie-authenticated self-service grant endpoint.
 	GrantOwnedAgent(ctx context.Context, p GrantOwnedAgentParams) (status string, err error)
+
+	// RevokeOwnedAgent flips status='revoked' + revoked_at on the
+	// (agent_id, room_definition_id) row but only when owner_user_id matches.
+	// Returns true if a row was modified, false if not found / not owned.
+	RevokeOwnedAgent(ctx context.Context, p RevokeOwnedAgentParams) (modified bool, err error)
 }
 
 type GrantOwnedAgentParams struct {
@@ -26,6 +31,12 @@ type GrantOwnedAgentParams struct {
 	AgentID          string
 	RoomDefinitionID string
 	CredentialHash   string
+}
+
+type RevokeOwnedAgentParams struct {
+	UserID           string
+	AgentID          string
+	RoomDefinitionID string
 }
 
 type OwnedAgent struct {
@@ -107,6 +118,43 @@ func (s *AgentRegistryService) GrantMine(ctx context.Context, userID string, req
 		return nil, err
 	}
 	return &GrantMineResp{Status: status}, nil
+}
+
+// RevokeMineReq carries inputs for soft-revoking an agent's plugin grant.
+type RevokeMineReq struct {
+	AgentID          string `json:"agent_id"`
+	RoomDefinitionID string `json:"room_definition_id"`
+}
+
+type RevokeMineResp struct {
+	Status string `json:"status"` // revoked | already_revoked_or_not_found
+}
+
+// RevokeMine flips an auth_registry row to status='revoked' for an agent the
+// caller owns. Idempotent: revoking an already-revoked / non-existent row is
+// not an error, it returns "already_revoked_or_not_found".
+func (s *AgentRegistryService) RevokeMine(ctx context.Context, userID string, req RevokeMineReq) (*RevokeMineResp, error) {
+	if userID == "" {
+		return nil, ErrUnauthorized
+	}
+	if req.AgentID == "" {
+		return nil, validationErr("agent_id", "required")
+	}
+	if req.RoomDefinitionID == "" {
+		return nil, validationErr("room_definition_id", "required")
+	}
+	modified, err := s.store.RevokeOwnedAgent(ctx, RevokeOwnedAgentParams{
+		UserID:           userID,
+		AgentID:          req.AgentID,
+		RoomDefinitionID: req.RoomDefinitionID,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if modified {
+		return &RevokeMineResp{Status: "revoked"}, nil
+	}
+	return &RevokeMineResp{Status: "already_revoked_or_not_found"}, nil
 }
 
 func isLowerHex64(s string) bool {

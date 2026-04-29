@@ -30,6 +30,7 @@ func RegisterAgentRegistryRoutes(mux *http.ServeMux, svc *service.AgentRegistryS
 	h := &agentRegistryHandler{svc: svc, sessionSvc: sessionSvc}
 	mux.HandleFunc("GET /api/agents/mine", h.listMine)
 	mux.HandleFunc("POST /api/agents/grant", h.grantMine)
+	mux.HandleFunc("POST /api/agents/revoke", h.revokeMine)
 }
 
 func (h *agentRegistryHandler) listMine(w http.ResponseWriter, r *http.Request) {
@@ -48,6 +49,30 @@ func (h *agentRegistryHandler) listMine(w http.ResponseWriter, r *http.Request) 
 		"email":   user.Email,
 		"agents":  agents,
 	})
+}
+
+func (h *agentRegistryHandler) revokeMine(w http.ResponseWriter, r *http.Request) {
+	user, err := userFromCookie(r, h.sessionSvc)
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "not signed in")
+		return
+	}
+	var req service.RevokeMineReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.RevokeMine(r.Context(), user.UserID, req)
+	if err != nil {
+		var ve *service.ValidationError
+		if errors.As(err, &ve) {
+			writeError(w, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "revoke failed")
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (h *agentRegistryHandler) grantMine(w http.ResponseWriter, r *http.Request) {

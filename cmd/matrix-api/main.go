@@ -191,6 +191,11 @@ func main() {
 	// Cockpit static UI — served from ./web/cockpit/ (COPYied in Dockerfile to /app/web/)
 	// Hits /cockpit → serves web/cockpit/cockpit-sphere-mockup.html
 	// The page itself calls GET /api/cockpit on same origin for live data.
+	// D36 P1: agent registry single-page UI.
+	mux.HandleFunc("GET /agents", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "./web/agents.html")
+	})
+
 	mux.HandleFunc("GET /cockpit", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "./web/cockpit/cockpit-sphere-mockup.html")
 	})
