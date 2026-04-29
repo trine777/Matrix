@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	handler "github.com/windborneos/matrix/internal/api/http"
+	"github.com/windborneos/matrix/internal/email"
 	"github.com/windborneos/matrix/internal/service"
 	"github.com/windborneos/matrix/internal/service/variance"
 	pgstore "github.com/windborneos/matrix/internal/store/postgres"
@@ -43,6 +44,7 @@ func main() {
 	var areaSvc *service.AreaService
 	var boxSvc *service.BoxService
 	var authSvc *service.AuthService
+	var sessionSvc *service.SessionService
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
@@ -120,6 +122,21 @@ func main() {
 		authSvc = service.NewAuthService(authUserStore, []byte(jwtSecret))
 		tokenSvc = service.NewTokenService(tokenStore)
 		auditSvc = service.NewAuditService(auditStore)
+
+		// D36: magic-link login + DB-backed sessions.
+		// Empty RESEND_API_KEY → log-only emailer (test/dev).
+		sessionStore := pgstore.NewSessionStore(pool)
+		var emailer service.Emailer = email.LogEmailer{}
+		if k := os.Getenv("RESEND_API_KEY"); k != "" {
+			from := os.Getenv("RESEND_FROM")
+			if from == "" {
+				from = "Matrix <auth@matrix-os.fly.dev>"
+			}
+			emailer = email.NewResendEmailer(k, from)
+		}
+		sessionSvc = service.NewSessionService(authUserStore, sessionStore, emailer, service.SessionConfig{
+			AppURL: os.Getenv("MATRIX_APP_URL"),
+		})
 
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
@@ -261,6 +278,16 @@ func main() {
 		handler.RegisterAuthRoutes(mux, authSvc) // register/login/bootstrap — rate limited inside handler
 		mux.Handle("POST /api/auth/register", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthRegisterHandler(authSvc))))
 		mux.Handle("POST /api/auth/login", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthLoginHandler(authSvc))))
+
+		// D36: magic-link login + DB session cookie.
+		// Rate limit magic-link request to 5/hour per IP (anti-enum + abuse).
+		if sessionSvc != nil {
+			handler.RegisterSessionRoutes(mux, sessionSvc)
+			// Override request endpoint with stricter rate limit.
+			mlReq := http.HandlerFunc(handler.SessionMagicLinkRequestHandler(sessionSvc))
+			mux.Handle("POST /api/auth/magic-link-request",
+				rl.Limit(5, handler.ByIP, mlReq))
+		}
 
 		// JWT-protected (rate limit → JWT → handler)
 		mux.Handle("POST /api/tokens", rl.Limit(30, handler.ByUser, jwtMW(http.HandlerFunc(handler.TokenCreateHandler(tokenSvc)))))
