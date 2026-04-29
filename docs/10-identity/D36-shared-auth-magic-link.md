@@ -113,8 +113,10 @@ SQL 反填即可 (`UPDATE auth_registry SET owner_user_id='usr-trine' WHERE ...`
 ### 4.5 Discussion Room 接入（同 PR）
 
 ```sql
-ALTER TABLE topics              ADD COLUMN created_by_user_id TEXT REFERENCES users;
-ALTER TABLE discussion_sessions ADD COLUMN visibility TEXT DEFAULT 'public';
+ALTER TABLE topics ADD COLUMN created_by_user_id TEXT REFERENCES users;
+ALTER TABLE topics ADD COLUMN visibility         TEXT DEFAULT 'public';
+-- 注：discussion session 实际存 room_instances（session_type='discussion'），
+-- 所以 visibility 落在 topic 上（一个 topic 的所有 instance 共享可见性）。
 ```
 
 - create-topic：要求 cookie；强制写 created_by_user_id

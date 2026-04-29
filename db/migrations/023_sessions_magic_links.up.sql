@@ -52,13 +52,21 @@ CREATE INDEX IF NOT EXISTS idx_magic_link_alive
     WHERE used_at IS NULL;
 
 -- 3. Discussion room L1 readiness columns (forward-compat for D37 tenant).
---    Existing rows default to public + NULL creator (system-seeded sessions).
+--    Discussion sessions live in room_instances with session_type='discussion';
+--    visibility is set per-topic so all instances of the same topic share it
+--    (rare to want different visibility within one topic's lifecycle).
 ALTER TABLE topics
     ADD COLUMN IF NOT EXISTS created_by_user_id TEXT REFERENCES users(user_id);
 
-ALTER TABLE discussion_sessions
-    ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'public'
+ALTER TABLE topics
+    ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'public';
+
+DO $$ BEGIN
+    ALTER TABLE topics ADD CONSTRAINT topics_visibility_chk
         CHECK (visibility IN ('public', 'private'));
+EXCEPTION
+    WHEN duplicate_object THEN NULL;
+END $$;
 
 CREATE INDEX IF NOT EXISTS idx_topics_creator
     ON topics (created_by_user_id, created_at DESC)
