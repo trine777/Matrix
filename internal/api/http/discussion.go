@@ -79,9 +79,9 @@ func agentID(r *http.Request) string {
 }
 
 func (h *discussionHandler) createTopic(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID or X-Agent-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (cookie or X-Caller-ID)")
 		return
 	}
 	var req service.CreateTopicReq
@@ -89,7 +89,7 @@ func (h *discussionHandler) createTopic(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = caller
+	req.CallerID = cc.callerID
 	resp, err := h.svc.CreateTopic(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -99,9 +99,9 @@ func (h *discussionHandler) createTopic(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *discussionHandler) confirmTopic(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (cookie or X-Caller-ID)")
 		return
 	}
 	var req service.ConfirmTopicReq
@@ -109,7 +109,7 @@ func (h *discussionHandler) confirmTopic(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = caller
+	req.CallerID = cc.callerID
 	resp, err := h.svc.ConfirmTopic(r.Context(), req)
 	if err != nil {
 		slog.Error("confirm-topic failed", "error", err, "topic_id", req.TopicID)
@@ -185,12 +185,10 @@ func (h *discussionHandler) speak(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *discussionHandler) advancePhase(w http.ResponseWriter, r *http.Request) {
-	// D32: advance-phase is typically chair; chair is an agent. Prefer X-Agent-ID.
-	// The service layer also permits topic-owner override (D32 fix #5), and the
-	// owner is identified via X-Caller-ID semantics.
-	agent := agentID(r)
-	if agent == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+	// advance-phase is typically chair; service layer also permits owner override.
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Agent-ID)")
 		return
 	}
 	var req service.AdvancePhaseReq
@@ -198,7 +196,7 @@ func (h *discussionHandler) advancePhase(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = agent
+	req.CallerID = cc.callerID
 	resp, err := h.svc.AdvancePhase(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -249,9 +247,9 @@ func (h *discussionHandler) batchSubmitConfirmation(w http.ResponseWriter, r *ht
 }
 
 func (h *discussionHandler) ownerAction(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (cookie or X-Caller-ID)")
 		return
 	}
 	var req service.OwnerActionReq
@@ -259,7 +257,7 @@ func (h *discussionHandler) ownerAction(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = caller
+	req.CallerID = cc.callerID
 	resp, err := h.svc.OwnerAction(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -269,9 +267,9 @@ func (h *discussionHandler) ownerAction(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *discussionHandler) getSession(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing authentication")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Caller-ID)")
 		return
 	}
 	sessionID := r.URL.Query().Get("session_id")
@@ -285,9 +283,9 @@ func (h *discussionHandler) getSession(w http.ResponseWriter, r *http.Request) {
 		err  error
 	)
 	if withContent {
-		resp, err = h.svc.GetSessionWithContent(r.Context(), sessionID, caller)
+		resp, err = h.svc.GetSessionWithContent(r.Context(), sessionID, cc.callerID)
 	} else {
-		resp, err = h.svc.GetSession(r.Context(), sessionID, caller)
+		resp, err = h.svc.GetSession(r.Context(), sessionID, cc.callerID)
 	}
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -297,13 +295,13 @@ func (h *discussionHandler) getSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *discussionHandler) listTopics(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (cookie or X-Caller-ID)")
 		return
 	}
 	confirmedOnly := r.URL.Query().Get("confirmed") == "true"
-	topics, err := h.svc.ListTopics(r.Context(), caller, confirmedOnly)
+	topics, err := h.svc.ListTopics(r.Context(), cc.callerID, confirmedOnly)
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -312,11 +310,12 @@ func (h *discussionHandler) listTopics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *discussionHandler) resolve(w http.ResponseWriter, r *http.Request) {
-	caller := callerID(r)
-	if caller == "" {
-		writeError(w, http.StatusUnauthorized, "missing authentication")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Caller-ID)")
 		return
 	}
+	_ = cc // identity is recorded by service via lease validation; not directly used here
 	var req struct {
 		SessionID string `json:"session_id"`
 		LeaseID   string `json:"lease_id"`
