@@ -8,11 +8,25 @@ import (
 
 // DiscussionService implements Discussion Room business logic.
 type DiscussionService struct {
-	store DiscussionStore
+	store      DiscussionStore
+	pdfExtract PDFExtractor // injectable so tests don't need poppler installed
 }
+
+// PDFExtractor extracts plain text from a PDF byte buffer. Production wires
+// pdf.ExtractText (poppler shell-out); tests can swap in a stub.
+type PDFExtractor func(ctx context.Context, pdfBytes []byte) (string, error)
 
 func NewDiscussionService(store DiscussionStore) *DiscussionService {
 	return &DiscussionService{store: store}
+}
+
+// WithPDFExtractor returns the service configured to use the given extractor.
+// Production passes pdf.ExtractText; the default is a no-op extractor that
+// always returns empty (intentionally inert so tests fail loudly if the
+// production wiring forgets to install one).
+func (s *DiscussionService) WithPDFExtractor(extract PDFExtractor) *DiscussionService {
+	s.pdfExtract = extract
+	return s
 }
 
 // --- Phase transition rules ---

@@ -83,6 +83,10 @@ type DiscussionStore interface {
 	// are invalidated. The link's attachment_id and ordinal stay stable so
 	// the UI doesn't have to re-render position.
 	ReplaceDiscussionAttachment(ctx context.Context, p ReplaceAttachmentParams) (*AttachmentInfo, error)
+	// GetAttachmentBlob returns the original bytes for a PDF/binary
+	// attachment. Returns ErrNotFound when the attachment is markdown-only
+	// (no blob row).
+	GetAttachmentBlob(ctx context.Context, attachmentID string) (*AttachmentBlob, error)
 }
 
 // CreateAttachmentParams · service-layer DTO for an upload.
@@ -96,6 +100,24 @@ type CreateAttachmentParams struct {
 	Content          string // markdown body (≤ MaxAttachmentBytes enforced in service)
 	UploadedBy       string // caller_id of the topic owner who uploaded it
 	UploadedByUserID string // optional; populated from session cookie when present
+	// SourceFormat describes what the owner actually uploaded:
+	//   "markdown" — owner pasted/typed; Content is the literal body
+	//   "pdf"      — owner uploaded a PDF; Content is the extracted text
+	//                (possibly a warning banner if extraction returned empty),
+	//                and Blob carries the original bytes for audit.
+	SourceFormat string
+	// Blob is the original PDF bytes when SourceFormat=="pdf". Empty for markdown.
+	Blob *AttachmentBlob
+}
+
+// AttachmentBlob is the original-bytes carrier for non-markdown uploads.
+// Validated and size-capped at the service layer (see MaxPDFBytes).
+type AttachmentBlob struct {
+	MimeType         string
+	OriginalFilename string
+	SizeBytes        int64
+	SHA256           string
+	Bytes            []byte
 }
 
 // ReplaceAttachmentParams · service-layer DTO for an in-place content update.

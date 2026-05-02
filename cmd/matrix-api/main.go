@@ -14,6 +14,7 @@ import (
 
 	handler "github.com/windborneos/matrix/internal/api/http"
 	"github.com/windborneos/matrix/internal/email"
+	"github.com/windborneos/matrix/internal/pdf"
 	"github.com/windborneos/matrix/internal/service"
 	"github.com/windborneos/matrix/internal/service/variance"
 	pgstore "github.com/windborneos/matrix/internal/store/postgres"
@@ -91,7 +92,7 @@ func main() {
 		evolveSvc = service.NewEvolveService(evolveStore)
 
 		discussionStore := pgstore.NewDiscussionStore(pool, repo)
-		discussionSvc = service.NewDiscussionService(discussionStore)
+		discussionSvc = service.NewDiscussionService(discussionStore).WithPDFExtractor(pdf.ExtractText)
 
 		areaStore := pgstore.NewAreaStore(pool, repo)
 		localMatrixClient := pgstore.NewLocalMatrixClient(pool, repo)

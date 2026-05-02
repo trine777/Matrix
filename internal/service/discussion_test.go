@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -29,6 +30,7 @@ type mockDiscussionStore struct {
 	// D35 attachment fixtures.
 	attachments       map[string][]*AttachmentInfo // session_id -> ordered list
 	attachmentContent map[string]string            // attachment_id -> markdown
+	attachmentBlobs   map[string]*AttachmentBlob   // attachment_id -> original PDF bytes (PDF uploads only)
 	attachmentReads   map[attachmentReadKey]struct{}
 	speakers          map[string]map[string]struct{} // session_id -> set(agent_id)
 }
@@ -404,19 +406,40 @@ func (m *mockDiscussionStore) CreateDiscussionAttachment(_ context.Context, p Cr
 	if m.attachmentContent == nil {
 		m.attachmentContent = make(map[string]string)
 	}
+	if m.attachmentBlobs == nil {
+		m.attachmentBlobs = make(map[string]*AttachmentBlob)
+	}
+	format := "markdown"
+	if p.SourceFormat == "pdf" {
+		format = "pdf"
+	}
 	att := &AttachmentInfo{
 		AttachmentID: p.AttachmentID,
 		SessionID:    p.SessionID,
 		ItemID:       "box-itm-" + p.AttachmentID,
 		Ordinal:      p.Ordinal,
 		Title:        p.Title,
-		Format:       "markdown",
+		Format:       format,
 		ContentHash:  fmt.Sprintf("h-%s", p.AttachmentID),
 		UploadedBy:   p.UploadedBy,
 	}
 	m.attachments[p.SessionID] = append(m.attachments[p.SessionID], att)
 	m.attachmentContent[p.AttachmentID] = p.Content
+	if p.Blob != nil {
+		blobCopy := *p.Blob
+		m.attachmentBlobs[p.AttachmentID] = &blobCopy
+	}
 	return att, nil
+}
+
+func (m *mockDiscussionStore) GetAttachmentBlob(_ context.Context, attachmentID string) (*AttachmentBlob, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b, ok := m.attachmentBlobs[attachmentID]; ok {
+		cp := *b
+		return &cp, nil
+	}
+	return nil, ErrNotFound
 }
 
 func (m *mockDiscussionStore) ListDiscussionAttachments(_ context.Context, sessionID string) ([]AttachmentInfo, error) {
@@ -1606,6 +1629,178 @@ func TestDiscussionAttach_OwnerExemptFromReadGate(t *testing.T) {
 // errorsAs delegates to errors.As; named locally to keep test call sites short.
 func errorsAs(err error, target any) bool {
 	return errors.As(err, target)
+}
+
+// stubExtractor returns a deterministic string for tests; nil to simulate
+// "not configured" path.
+func stubExtractor(out string) PDFExtractor {
+	return func(_ context.Context, _ []byte) (string, error) {
+		return out, nil
+	}
+}
+
+// fakePDFBytes builds a minimal byte sequence that passes the magic-byte
+// sniff at the HTTP layer + matches the extractor stub. The actual content
+// is irrelevant since the service uses the injected extractor, not poppler.
+func fakePDFBytes(filler string) []byte {
+	return append([]byte("%PDF-1.4\n"), []byte(filler)...)
+}
+
+// --- PDF attachment tests (D35 v1.1) ---
+
+func TestDiscussionAttach_PDF_HappyPath(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("Heading\n\nBody paragraph one.\nBody paragraph two."))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	att, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID:        sessionID,
+		Title:            "Q4 plan",
+		OriginalFilename: "q4-plan.pdf",
+		MimeType:         "application/pdf",
+		Bytes:            fakePDFBytes("ignored-payload"),
+		CallerID:         "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("AttachPDF: %v", err)
+	}
+	if att.Format != "pdf" {
+		t.Fatalf("expected format=pdf, got %q", att.Format)
+	}
+	if att.Ordinal != 1 {
+		t.Fatalf("expected ordinal=1, got %d", att.Ordinal)
+	}
+
+	// Content the agent will receive should be the extracted text wrapped
+	// in a code fence.
+	got, err := svc.GetAttachmentContent(ctx, att.AttachmentID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetAttachmentContent: %v", err)
+	}
+	if !strings.Contains(got, "Body paragraph one") {
+		t.Fatalf("extracted text missing from content: %q", got)
+	}
+
+	// Original PDF bytes should be retrievable via the blob path.
+	blob, err := svc.GetAttachmentBlob(ctx, att.AttachmentID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetAttachmentBlob: %v", err)
+	}
+	if blob.OriginalFilename != "q4-plan.pdf" {
+		t.Fatalf("filename round-trip: %q", blob.OriginalFilename)
+	}
+	if !bytes2HasPrefix(blob.Bytes, "%PDF-") {
+		t.Fatalf("blob bytes missing magic header")
+	}
+}
+
+func TestDiscussionAttach_PDF_EmptyExtractionWarns(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("   \n\t  ")) // whitespace-only
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	att, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "scanned", MimeType: "application/pdf",
+		Bytes: fakePDFBytes("scanned"), CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("AttachPDF should accept empty extraction: %v", err)
+	}
+
+	got, err := svc.GetAttachmentContent(ctx, att.AttachmentID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetAttachmentContent: %v", err)
+	}
+	if !strings.Contains(got, "PDF text extraction returned empty") {
+		t.Fatalf("expected warning banner, got: %q", got)
+	}
+}
+
+func TestDiscussionAttach_PDF_SizeCap(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("ignored"))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	huge := make([]byte, MaxPDFBytes+1)
+	copy(huge, []byte("%PDF-1.4\n"))
+
+	_, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "huge", MimeType: "application/pdf",
+		Bytes: huge, CallerID: "owner-1",
+	})
+	if err == nil {
+		t.Fatalf("expected size-cap error")
+	}
+	var ve *ValidationError
+	if !errorsAs(err, &ve) {
+		t.Fatalf("expected ValidationError, got %T (%v)", err, err)
+	}
+}
+
+func TestDiscussionAttach_PDF_NonOwnerRejected(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("text"))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	_, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "x", MimeType: "application/pdf",
+		Bytes: fakePDFBytes("x"), CallerID: "agent-expert",
+	})
+	if err != ErrForbidden {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+}
+
+func TestDiscussionAttach_PDF_FormatDistinguishedInList(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("pdf body"))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	// Mix one markdown + one PDF on the same session.
+	if _, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "md", Content: "# md", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("attach md: %v", err)
+	}
+	if _, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "pdf", MimeType: "application/pdf",
+		Bytes: fakePDFBytes("body"), CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("attach pdf: %v", err)
+	}
+
+	atts, err := svc.ListAttachments(ctx, sessionID, "owner-1", false)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(atts) != 2 {
+		t.Fatalf("expected 2 attachments, got %d", len(atts))
+	}
+	gotMd, gotPDF := false, false
+	for _, a := range atts {
+		switch a.Format {
+		case "markdown":
+			gotMd = true
+		case "pdf":
+			gotPDF = true
+		}
+	}
+	if !gotMd || !gotPDF {
+		t.Fatalf("expected one of each format, got %+v", atts)
+	}
+}
+
+// bytes2HasPrefix avoids pulling bytes import into the discussion test file.
+func bytes2HasPrefix(buf []byte, prefix string) bool {
+	if len(buf) < len(prefix) {
+		return false
+	}
+	return string(buf[:len(prefix)]) == prefix
 }
 
 // --- D35 follow-up tests ---

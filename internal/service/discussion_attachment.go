@@ -2,9 +2,22 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
+
+// MaxPDFBytes caps a single PDF upload. 10 MB covers ~95% of business
+// briefs; anything larger should be split or pre-trimmed by the owner.
+const MaxPDFBytes = 10 * 1024 * 1024
+
+// PDFEmptyExtractionBanner is the placeholder content used when
+// pdftotext returns an empty string (typical for scanned/image-only PDFs).
+// Per D35 v1.1 spec we accept-with-warning rather than reject so the
+// owner can decide whether to OCR-and-reupload or proceed.
+const PDFEmptyExtractionBanner = "**[PDF text extraction returned empty — agents may not be able to read this brief. " +
+	"If this is a scanned PDF, please OCR it and re-upload as markdown or extract a text version.]**"
 
 // MustReadError is returned by Speak/SubmitConfirmation when the caller
 // has not yet acknowledged reading every briefing attachment. Mapped to
@@ -133,6 +146,126 @@ func (s *DiscussionService) AttachFile(ctx context.Context, req AttachFileReq) (
 		Content:          req.Content,
 		UploadedBy:       req.CallerID,
 		UploadedByUserID: req.UserID,
+	})
+}
+
+// --- AttachPDF ---
+
+type AttachPDFReq struct {
+	SessionID        string
+	Title            string
+	OriginalFilename string
+	MimeType         string // expected: application/pdf
+	Bytes            []byte
+	CallerID         string
+	UserID           string // optional, from cookie
+}
+
+// AttachPDF runs pdftotext on the uploaded bytes synchronously, producing
+// markdown content that satisfies the existing read-gate path (agents are
+// non-LLM workers that consume structured text, not raw PDFs). The
+// original bytes are persisted alongside for audit + human re-download.
+//
+// Empty extraction (scanned/image-only PDF) is accepted with a warning
+// banner per D35 v1.1 product call.
+func (s *DiscussionService) AttachPDF(ctx context.Context, req AttachPDFReq) (*AttachmentInfo, error) {
+	if req.SessionID == "" {
+		return nil, validationErr("session_id", "required")
+	}
+	if req.Title == "" {
+		return nil, validationErr("title", "required")
+	}
+	if req.MimeType != "application/pdf" {
+		return nil, validationErr("mime_type", "must be application/pdf")
+	}
+	if len(req.Bytes) == 0 {
+		return nil, validationErr("content", "empty file")
+	}
+	if int64(len(req.Bytes)) > MaxPDFBytes {
+		return nil, &ValidationError{
+			Field:   "content",
+			Message: fmt.Sprintf("file size %d bytes exceeds 10MiB limit", len(req.Bytes)),
+		}
+	}
+	if req.CallerID == "" {
+		return nil, ErrUnauthorized
+	}
+
+	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session.OwnerID != req.CallerID {
+		return nil, ErrForbidden
+	}
+	if session.CurrentPhase != "framing" && session.CurrentPhase != "exploring" {
+		return nil, &ValidationError{
+			Field:   "phase",
+			Message: "attachments locked: only allowed during framing or exploring",
+		}
+	}
+
+	count, err := s.store.CountDiscussionAttachments(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if count >= MaxAttachmentsPerSession {
+		return nil, &ValidationError{
+			Field:   "attachments",
+			Message: "limit reached: maximum 3 attachments per session",
+		}
+	}
+
+	// Sync extraction. Empty result is benign per the spec; non-nil err
+	// (timeout, malformed PDF, missing binary) is fatal. The extractor is
+	// injected so tests don't need poppler installed.
+	if s.pdfExtract == nil {
+		return nil, fmt.Errorf("pdf extractor not configured (call WithPDFExtractor)")
+	}
+	extracted, err := s.pdfExtract(ctx, req.Bytes)
+	if err != nil {
+		return nil, &ValidationError{
+			Field:   "content",
+			Message: fmt.Sprintf("PDF extraction failed: %v", err),
+		}
+	}
+	content := strings.TrimSpace(extracted)
+	if content == "" {
+		content = PDFEmptyExtractionBanner
+	} else {
+		// Wrap in a markdown code fence so pdftotext's whitespace-laden
+		// layout survives downstream rendering verbatim. Agents that need
+		// the raw plaintext can strip the fence trivially.
+		content = "```pdf-extract\n" + extracted + "\n```"
+	}
+
+	ordinal, err := s.store.NextAttachmentOrdinal(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+
+	hashSum := sha256.Sum256(req.Bytes)
+	filename := req.OriginalFilename
+	if filename == "" {
+		filename = fmt.Sprintf("brief-%d.pdf", ordinal)
+	}
+
+	return s.store.CreateDiscussionAttachment(ctx, CreateAttachmentParams{
+		AttachmentID:     generateID("att-"),
+		SessionID:        req.SessionID,
+		Ordinal:          ordinal,
+		Title:            req.Title,
+		Content:          content,
+		UploadedBy:       req.CallerID,
+		UploadedByUserID: req.UserID,
+		SourceFormat:     "pdf",
+		Blob: &AttachmentBlob{
+			MimeType:         req.MimeType,
+			OriginalFilename: filename,
+			SizeBytes:        int64(len(req.Bytes)),
+			SHA256:           hex.EncodeToString(hashSum[:]),
+			Bytes:            req.Bytes,
+		},
 	})
 }
 
@@ -301,6 +434,26 @@ func (s *DiscussionService) hydrateContent(ctx context.Context, atts []Attachmen
 			atts[i].Content = c
 		}
 	}
+}
+
+// GetAttachmentBlob returns the original PDF bytes if this attachment was
+// uploaded as a binary; ErrNotFound if it's a markdown-only attachment.
+// Visibility rules match GetAttachmentContent.
+func (s *DiscussionService) GetAttachmentBlob(ctx context.Context, attachmentID, callerID string) (*AttachmentBlob, error) {
+	if attachmentID == "" {
+		return nil, validationErr("attachment_id", "required")
+	}
+	if callerID == "" {
+		return nil, ErrUnauthorized
+	}
+	att, err := s.store.GetDiscussionAttachment(ctx, attachmentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkSessionVisibility(ctx, att.SessionID, callerID); err != nil {
+		return nil, err
+	}
+	return s.store.GetAttachmentBlob(ctx, attachmentID)
 }
 
 func (s *DiscussionService) GetAttachmentContent(ctx context.Context, attachmentID, callerID string) (string, error) {
