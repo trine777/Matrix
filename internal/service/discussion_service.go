@@ -425,6 +425,20 @@ func (s *DiscussionService) Speak(ctx context.Context, req SpeakReq) (*SpeechInf
 		return nil, &ValidationError{Field: "phase", Message: fmt.Sprintf("speak not allowed in phase %s (allowed: exploring, narrowing, confirming)", phase)}
 	}
 
+	// D35 attachment read-gate: every other agent must ack-read all briefing
+	// materials before their first speak. The topic owner is exempt — they
+	// authored the materials.
+	if session.OwnerID != lease.AgentID {
+		unread, _ := s.store.ListUnreadAttachments(ctx, req.SessionID, lease.AgentID)
+		if len(unread) > 0 {
+			ids := make([]string, len(unread))
+			for i, a := range unread {
+				ids[i] = a.AttachmentID
+			}
+			return nil, &MustReadError{Unread: ids}
+		}
+	}
+
 	return s.store.CreateSpeech(ctx, CreateSpeechParams{
 		SpeechID:    generateID("sp-"),
 		SessionID:   req.SessionID,
@@ -1109,6 +1123,13 @@ type GetSessionResp struct {
 	// Always present (empty slice when none); reads from discussion_confirmations
 	// at revision = RevisionCount + 1 (where new confirmations are written).
 	PendingConfirmations []ConfirmationInfo `json:"pending_confirmations"`
+	// Attachments lists every briefing material on the session (D35).
+	// UnreadAttachments lists items the *caller* still owes an ack-read on
+	// — empty for the topic owner (always exempt) and for callers who have
+	// already ack'd everything. Speak returns 409 while UnreadAttachments
+	// is non-empty for the caller.
+	Attachments         []AttachmentInfo   `json:"attachments"`
+	UnreadAttachments   []AttachmentInfo   `json:"unread_attachments"`
 	OwnerID          string                 `json:"owner_id"`
 	DiscussionTaskID string                 `json:"discussion_task_id"`
 }
@@ -1154,6 +1175,20 @@ func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID 
 		pendingConfirmations = []ConfirmationInfo{}
 	}
 
+	// D35: list attachments + caller-specific unread set.
+	attachments, _ := s.store.ListDiscussionAttachments(ctx, sessionID)
+	if attachments == nil {
+		attachments = []AttachmentInfo{}
+	}
+	unreadAttachments := []AttachmentInfo{}
+	if callerID != "" && callerID != session.OwnerID {
+		// Only non-owners have a read obligation — owner authored the briefs.
+		ua, _ := s.store.ListUnreadAttachments(ctx, sessionID, callerID)
+		if ua != nil {
+			unreadAttachments = ua
+		}
+	}
+
 	var resolution *ResolutionInfo
 	if session.Status == "completed" || session.Status == "escalated" {
 		resolution, _ = s.store.GetResolution(ctx, sessionID)
@@ -1177,6 +1212,8 @@ func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID 
 		AvailableActions:     actions,
 		Resolution:           resolution,
 		PendingConfirmations: pendingConfirmations,
+		Attachments:          attachments,
+		UnreadAttachments:    unreadAttachments,
 		OwnerID:              session.OwnerID,
 		DiscussionTaskID:     session.TaskID,
 	}, nil

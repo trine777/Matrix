@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -30,6 +31,13 @@ func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService
 	// naturally alongside other ops ("advance", "speak", "status").
 	mux.HandleFunc("GET /api/discussion/status", h.getSession)
 	mux.HandleFunc("GET /api/discussion/list-topics", h.listTopics)
+
+	// D35: briefing materials (≤3, owner-uploaded, hard read-gate before speak).
+	mux.HandleFunc("POST /api/discussion/attach", h.attach)
+	mux.HandleFunc("DELETE /api/discussion/attach/{attachment_id}", h.deleteAttach)
+	mux.HandleFunc("POST /api/discussion/acknowledge-read", h.acknowledgeRead)
+	mux.HandleFunc("GET /api/discussion/attachments", h.listAttachments)
+	mux.HandleFunc("GET /api/discussion/attachment/{attachment_id}", h.getAttachmentContent)
 }
 
 // callerID extracts the caller/owner identity from request headers.
@@ -293,8 +301,124 @@ func (h *discussionHandler) resolve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// --- D35: attachments ---
+
+func (h *discussionHandler) attach(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+		return
+	}
+	var req service.AttachFileReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.CallerID = caller
+	att, err := h.svc.AttachFile(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, att)
+}
+
+func (h *discussionHandler) deleteAttach(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+		return
+	}
+	attachmentID := r.PathValue("attachment_id")
+	sessionID := r.URL.Query().Get("session_id")
+	if attachmentID == "" || sessionID == "" {
+		writeError(w, http.StatusBadRequest, "attachment_id and session_id required")
+		return
+	}
+	if err := h.svc.DeleteAttachment(r.Context(), service.DeleteAttachmentReq{
+		SessionID:    sessionID,
+		AttachmentID: attachmentID,
+		CallerID:     caller,
+	}); err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *discussionHandler) acknowledgeRead(w http.ResponseWriter, r *http.Request) {
+	// Acknowledgements are made by seat-holding agents — prefer X-Agent-ID.
+	agent := agentID(r)
+	if agent == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+		return
+	}
+	var req service.AcknowledgeReadReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.CallerID = agent
+	if err := h.svc.AcknowledgeRead(r.Context(), req); err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (h *discussionHandler) listAttachments(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing authentication")
+		return
+	}
+	sessionID := r.URL.Query().Get("session_id")
+	if sessionID == "" {
+		writeError(w, http.StatusBadRequest, "session_id required")
+		return
+	}
+	atts, err := h.svc.ListAttachments(r.Context(), sessionID, caller)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, atts)
+}
+
+func (h *discussionHandler) getAttachmentContent(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing authentication")
+		return
+	}
+	attachmentID := r.PathValue("attachment_id")
+	if attachmentID == "" {
+		writeError(w, http.StatusBadRequest, "attachment_id required")
+		return
+	}
+	content, err := h.svc.GetAttachmentContent(r.Context(), attachmentID, caller)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(content))
+}
+
 // writeDiscussionError maps service errors to HTTP status codes.
-// Reuses the same pattern as writePluginError.
+// Reuses the same pattern as writePluginError, plus D35 MustReadError → 409
+// with a structured body listing the attachments still owed an ack.
 func writeDiscussionError(w http.ResponseWriter, err error) {
+	var mre *service.MustReadError
+	if errors.As(err, &mre) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"error":  "must_read_attachments",
+			"unread": mre.Unread,
+		})
+		return
+	}
 	writePluginError(w, err) // Same error mapping — uses ValidationError, ErrForbidden, etc.
 }
