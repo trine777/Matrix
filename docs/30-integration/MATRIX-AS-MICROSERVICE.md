@@ -666,3 +666,126 @@ an `X-Deprecation` response header. To migrate:
 
 Legacy support will not be removed without a deprecation window and
 release notes.
+
+---
+
+## 11. Runtime — what's behind the API
+
+> Structured per the NailForge `design_doc_forge` 3×3 matrix
+> (kernel/product/appearance × construction/engineering/runtime). §1–§10
+> covered kernel/engineering rows; the three subsections below close the
+> runtime row so callers know what's deployed under the URL they hit.
+
+### 11.1 Runtime construction — what's in the box
+
+```
+Matrix process              fly.io / nrt region (single node v1)
+  ├─ matrix-api Go binary   (cmd/matrix-api, statically built, alpine)
+  ├─ poppler-utils          for pdftotext (D35 v1.1)
+  ├─ postgresql17-client    for migrate.sh
+  └─ python3 + pyyaml       for W1 validator
+        ↓
+Postgres 16+                volume vol_vje0ngnyg9e6kkz4 (5d snapshots)
+  └─ schema_migrations      tracks applied migrations 001..031
+```
+
+**Migration sequence** (relevant since v1):
+
+| File | What it adds | Required by |
+|---|---|---|
+| `001`–`021` | core: rooms / sessions / artifacts / boxes / D27 triple / etc. | base |
+| `022_admin_access_log` | admin endpoint audit | D34 admin auth |
+| `023_sessions_magic_links` | sessions + magic_link_tokens + topics.{visibility, created_by_user_id} | D36 |
+| `024_agent_owner` | agent_lineages.owner_user_id + auth_registry.owner_user_id | D36 P1 |
+| `025_discussion_attachments` | + uq_box_consumers_discussion_read | D35 |
+| `026_attachment_uploader_user` | discussion_attachments.uploaded_by_user_id | D35 follow-up |
+| `027_attachment_blobs` | bytea blob storage for PDF | D35 v1.1 |
+| `028_my_agents` | agent_lineages.{display_name, default_seat_role, agent_secret_hash} | "我的 Agent" PR #53 |
+| `029_agent_system_prompt` | agent_lineages.system_prompt | actions feed PR #54 |
+| `030_users_auth_provider` | users.auth_provider | Google exchange PR #55 |
+| `031_service_tokens` | service_tokens table | FYD trusted-proxy PR #56 |
+
+Migrations are **idempotent and applied automatically by `release_command`
+on every `fly deploy`**. Hot-applied; no maintenance window.
+
+App callers don't run migrations — Matrix team does. App's only concern:
+**don't pin to a Matrix version older than 031** if you depend on
+`svc_xxx` + `X-On-Behalf-Of` (PR #56 features).
+
+### 11.2 Runtime product — deploy, rollback, downtime contract
+
+**Deploy cadence**: rolling on every merge to main. CI runs full test
+suite + W1 validator + admission gate; on green, Fly.io picks up the
+new image.
+
+**Rollback procedure** (Matrix-side; happens within minutes):
+
+```bash
+fly releases -a matrix-os                   # find previous good
+fly releases rollback <release_id> -a matrix-os
+```
+
+DB migrations are pure-additive — rollback to a release that doesn't
+read the new column is safe. Schema-incompatible rollbacks (rare) get
+flagged in the PR description with a rollback note.
+
+**App-side behavior during Matrix downtime / latency spike**:
+
+| Matrix state | App should | Rationale |
+|---|---|---|
+| 5xx for < 30s | retry once, then surface "session sync delayed" | likely deploy in progress |
+| 5xx > 30s | mark sessions as "offline-readonly", read-only mode | Matrix is degraded; don't lose user work |
+| 401 invalid svc token | page on-call (token rotation needed) | secret leak or admin revoked |
+| 429 rate limit | exponential backoff + UI "we're busy, try again" | hot user / abuse |
+| 200 latency p95 > 1s | log only; user-visible latency budget OK | normal variation |
+
+App should **NEVER fail user actions silently** because Matrix is slow.
+Matrix is allowed to be slow; the user-facing UI must surface that.
+
+**Maintenance windows**: announced ≥48h in advance via the same Slack
+channel as escalation. Sandbox stays up during prod maintenance for
+testing rollback fixes.
+
+### 11.3 Runtime appearance — what FYD can observe
+
+**Logs**: structured JSON via `fly logs -a matrix-os`. Every authenticated
+request emits:
+
+```json
+{
+  "time": "...", "level": "INFO",
+  "msg": "request.handled",
+  "method": "POST", "path": "/api/discussion/create-topic",
+  "caller_id": "u01HX...",          // service-token namespace value
+  "service_name": "fyd",            // when svc auth used
+  "status": 201, "ms": 87
+}
+```
+
+**Audit table** (`admin_access_log`): every admin endpoint call. FYD will
+get a scoped audit query API in the next sprint (§7 gap row, ~1 week).
+
+**SLO numbers** (target, not contract):
+
+| Metric | Target | What FYD sees |
+|---|---|---|
+| Availability | 99% / month | sandbox + prod URL `/health` returns `{"status":"ok"}` |
+| p95 latency (most endpoints) | < 500ms | normal API speed |
+| p95 latency (PDF attach + LLM-backed gates) | < 2s | obviously slower |
+| Deploy → restored | < 5 min | rolling restart |
+| DB volume snapshot | every 24h | 5-day retention; `fly volumes snapshots list` |
+
+**Health check endpoint**: `GET /health` returns 200 + `{"status":"ok"}`
+when DB pool is up. FYD should hit this from their uptime monitor.
+
+**Escalation path** (when something looks wrong):
+
+1. Hit `/health`. 200 → it's something else; check audit log.
+2. Hit a known-stable endpoint with FYD's sandbox token + a test
+   `X-On-Behalf-Of`. 4xx → token / namespace issue. 5xx → Matrix issue.
+3. If still unclear, ping trine in the same Slack channel as integration support (§11).
+
+> Rationale for this section: FYD's first production incident shouldn't
+> be the first time anyone discusses runtime expectations. The
+> kernel/engineering/runtime split (NailForge design_doc_forge) makes
+> this gap visible — every design doc must close all 9 cells.

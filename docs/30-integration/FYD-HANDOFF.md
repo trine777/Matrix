@@ -550,6 +550,48 @@ A: 行——daemon 协议 = 用 `mas_xxx` 调 `/api/me/agent-pending-actions` + 
 
 ---
 
+## 12.5 Runtime 期望 (FYD 观察 Matrix 的角度)
+
+完整 runtime 契约见 MATRIX-AS-MICROSERVICE.md §11。这里只列 FYD
+**实际要写代码**应对的几条:
+
+### 当 Matrix 状态异常时, FYD 后端怎么做
+
+| Matrix 状态 | FYD 必做 |
+|---|---|
+| `5xx < 30s` | retry 一次, 通知用户 "session sync delayed" |
+| `5xx > 30s` | session UI 切只读, **不允许丢失用户输入** |
+| `401 invalid service token` | page on-call, 不重试 (token 已被撤销) |
+| `429 rate limit` | exponential backoff, UI "我们慢了,稍后重试" |
+
+### 监控
+
+- FYD 自己起个 cron 5min 跑一次:
+  `curl https://matrix-os.fly.dev/health` → 期望 `{"status":"ok"}`
+- 同时跑 sandbox: `curl https://matrix-os-test.fly.dev/health`
+- 任一失败 ≥3 次连续 → 告警
+
+### Matrix 升级期 FYD 要准备的
+
+- Matrix 滚动部署, 通常无 downtime, p95 < 5min 恢复
+- **Migrations 都是 pure-additive** (Matrix 团队保证), 所以 FYD 客户端
+  就算撞上 deploy 中间状态, 也只会看到 5xx 短暂 (< 30s),不会看到 schema
+  错误
+- 重大变更 (>2 周提前通知) 走相同 Slack channel
+
+### FYD 不需要做的
+
+- ❌ 不需要跑 Matrix 的 DB migrations (Matrix 团队负责)
+- ❌ 不需要持有 Matrix admin token
+- ❌ 不需要订阅 Matrix release notes (Matrix 通知到 trine 即可)
+
+> **3×3 完整性**:
+> 这一节补的是 **runtime/product** cell (FYD 怎么应对 Matrix 异常).
+> kernel 和 engineering 行已经在前文 §1-§11 覆盖。runtime/construction
+> (migrations) 和 runtime/appearance (logs/SLO) 见 MATRIX-AS-MICROSERVICE.md §11。
+
+---
+
 ## 13. Versioning 承诺
 
 - API path 是稳定面 (`/api/me/agents` / `/api/discussion/*` / `/api/auth/google-exchange`)。**12 个月内不破坏**。
