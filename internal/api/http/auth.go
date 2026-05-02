@@ -35,6 +35,18 @@ func AuthLoginHandler(svc *service.AuthService) func(http.ResponseWriter, *http.
 	return h.login
 }
 
+// AuthGoogleExchangeHandler returns the Google id_token exchange handler.
+// External shell apps that already have a Google OAuth flow POST the
+// id_token here and get back a Matrix JWT they can use for all subsequent
+// /api/me/* and /api/discussion/* calls (Bearer header).
+//
+// Disabled at startup time when GOOGLE_OAUTH_ALLOWED_AUDIENCES is empty
+// (the service-layer call returns ErrGoogleAuthDisabled → 403).
+func AuthGoogleExchangeHandler(svc *service.AuthService) func(http.ResponseWriter, *http.Request) {
+	h := &authHandler{svc: svc}
+	return h.googleExchange
+}
+
 func (h *authHandler) register(w http.ResponseWriter, r *http.Request) {
 	var req service.RegisterReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -89,6 +101,20 @@ func (h *authHandler) bootstrap(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+func (h *authHandler) googleExchange(w http.ResponseWriter, r *http.Request) {
+	var req service.ExchangeGoogleTokenReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	resp, err := h.svc.ExchangeGoogleToken(r.Context(), req)
+	if err != nil {
+		writeAuthError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 func writeAuthError(w http.ResponseWriter, err error) {
 	var ve *service.ValidationError
 	if errors.As(err, &ve) {
@@ -105,6 +131,18 @@ func writeAuthError(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, service.ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if errors.Is(err, service.ErrGoogleAuthDisabled) {
+		writeError(w, http.StatusServiceUnavailable, "google authentication not configured")
+		return
+	}
+	if errors.Is(err, service.ErrGoogleEmailNotVerified) {
+		writeError(w, http.StatusUnauthorized, "google account email not verified")
+		return
+	}
+	if errors.Is(err, service.ErrGoogleAudienceNotAllowed) {
+		writeError(w, http.StatusUnauthorized, "id_token audience not allowed")
 		return
 	}
 	writeError(w, http.StatusInternalServerError, "internal error")
