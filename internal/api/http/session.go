@@ -183,6 +183,62 @@ func UserFromCookie(r *http.Request, svc *service.SessionService) (*service.User
 	return userFromCookie(r, svc)
 }
 
+// userFromAuth is the unified user-identity resolver for endpoints that
+// allow cookie / Bearer JWT / service-token auth.
+//
+// Priority:
+//   1. matrix_session cookie         (browsers, same-domain)
+//   2. Authorization: Bearer svc_xxx + X-On-Behalf-Of  (trusted proxy → end user)
+//   3. Authorization: Bearer <Matrix JWT>              (shell app post-login)
+//
+// Service-token + on-behalf-of returns a UserInfo whose UserID is the
+// service's claimed end-user identifier (FYD's u01HX...) — this is the
+// caller_id Matrix records on resources. The on-behalf-of value must
+// match the service's pre-registered caller_pattern; mismatch is 403.
+//
+// authSvc and svcTokenSvc may each be nil; cookie auth alone still works.
+func userFromAuth(r *http.Request, sessionSvc *service.SessionService, authSvc *service.AuthService, svcTokenSvc *service.ServiceTokenService) (*service.UserInfo, error) {
+	if u, err := userFromCookie(r, sessionSvc); err == nil && u != nil {
+		return u, nil
+	}
+	auth := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(auth, prefix) {
+		return nil, service.ErrUnauthorized
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
+	if raw == "" {
+		return nil, service.ErrUnauthorized
+	}
+	// Service token (trusted-proxy path) — distinguished by svc_ prefix.
+	if svcTokenSvc != nil && service.IsServiceToken(raw) {
+		st, err := svcTokenSvc.VerifyRaw(r.Context(), raw)
+		if err != nil {
+			return nil, service.ErrUnauthorized
+		}
+		onBehalf := strings.TrimSpace(r.Header.Get("X-On-Behalf-Of"))
+		if onBehalf == "" {
+			return nil, service.ErrUnauthorized
+		}
+		if !st.MatchesCaller(onBehalf) {
+			return nil, service.ErrForbidden
+		}
+		return &service.UserInfo{UserID: onBehalf}, nil
+	}
+	// Matrix JWT.
+	if authSvc == nil {
+		return nil, service.ErrUnauthorized
+	}
+	claims, err := authSvc.ParseJWT(raw)
+	if err != nil {
+		return nil, service.ErrUnauthorized
+	}
+	return &service.UserInfo{
+		UserID: claims.UserID,
+		Email:  claims.Email,
+	}, nil
+}
+
 // isSecureRequest reports whether the request arrived over HTTPS, accounting
 // for Fly's TLS terminator (X-Forwarded-Proto=https) and prod env hint.
 func isSecureRequest(r *http.Request) bool {

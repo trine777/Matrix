@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -48,6 +49,7 @@ func main() {
 	var sessionSvc *service.SessionService
 	var agentRegSvc *service.AgentRegistryService
 	var myAgentSvc *service.MyAgentService
+	var svcTokenSvc *service.ServiceTokenService
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
@@ -126,6 +128,22 @@ func main() {
 		tokenSvc = service.NewTokenService(tokenStore)
 		auditSvc = service.NewAuditService(auditStore)
 
+		// L1 product: Google id_token exchange. Disabled until
+		// GOOGLE_OAUTH_ALLOWED_AUDIENCES is set (comma-separated client_ids
+		// of the shell apps that may obtain Matrix JWTs via Google).
+		if rawAud := strings.TrimSpace(os.Getenv("GOOGLE_OAUTH_ALLOWED_AUDIENCES")); rawAud != "" {
+			auds := []string{}
+			for _, a := range strings.Split(rawAud, ",") {
+				if a = strings.TrimSpace(a); a != "" {
+					auds = append(auds, a)
+				}
+			}
+			if len(auds) > 0 {
+				authSvc.SetGoogleValidator(service.NewGoogleIDTokenValidator(), auds)
+				slog.Info("google oauth exchange enabled", "audiences", len(auds))
+			}
+		}
+
 		// D36: magic-link login + DB-backed sessions.
 		// Empty RESEND_API_KEY → log-only emailer (test/dev).
 		sessionStore := pgstore.NewSessionStore(pool)
@@ -148,6 +166,11 @@ func main() {
 		// L1 product: "我的 Agent" (user-owned identities + secret auth).
 		myAgentStore := pgstore.NewMyAgentStore(pool)
 		myAgentSvc = service.NewMyAgentService(myAgentStore)
+
+		// L1 product: service tokens for trusted-proxy integrations
+		// (FYD, other shell backends).
+		svcTokenStore := pgstore.NewServiceTokenStore(pool)
+		svcTokenSvc = service.NewServiceTokenService(svcTokenStore)
 
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
@@ -222,12 +245,13 @@ func main() {
 
 	handler.RegisterPixelRoutes(mux)
 	handler.RegisterAdminRoutes(mux, adminSvc, adminMW)
+	handler.RegisterServiceTokenAdminRoutes(mux, svcTokenSvc, adminMW)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 	handler.RegisterEvolveRoutes(mux, evolveSvc, adminMW)
 	if discussionSvc != nil {
-		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc, myAgentSvc)
+		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc, myAgentSvc, authSvc, svcTokenSvc)
 	}
 	if areaSvc != nil {
 		handler.RegisterAreaRoutes(mux, areaSvc)
@@ -307,6 +331,7 @@ func main() {
 		handler.RegisterAuthRoutes(mux, authSvc) // register/login/bootstrap — rate limited inside handler
 		mux.Handle("POST /api/auth/register", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthRegisterHandler(authSvc))))
 		mux.Handle("POST /api/auth/login", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthLoginHandler(authSvc))))
+		mux.Handle("POST /api/auth/google-exchange", rl.Limit(20, handler.ByIP, http.HandlerFunc(handler.AuthGoogleExchangeHandler(authSvc))))
 
 		// D36: magic-link login + DB session cookie.
 		// Rate limit magic-link request to 5/hour per IP (anti-enum + abuse).
@@ -322,7 +347,7 @@ func main() {
 		handler.RegisterAgentRegistryRoutes(mux, agentRegSvc, sessionSvc)
 
 		// L1 product: "我的 Agent" CRUD (cookie-authenticated).
-		handler.RegisterMyAgentRoutes(mux, myAgentSvc, sessionSvc)
+		handler.RegisterMyAgentRoutes(mux, myAgentSvc, sessionSvc, authSvc, svcTokenSvc)
 
 		// JWT-protected (rate limit → JWT → handler)
 		mux.Handle("POST /api/tokens", rl.Limit(30, handler.ByUser, jwtMW(http.HandlerFunc(handler.TokenCreateHandler(tokenSvc)))))

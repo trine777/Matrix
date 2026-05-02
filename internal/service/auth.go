@@ -26,6 +26,9 @@ type CreateUserParams struct {
 	Email        string
 	PasswordHash string
 	DisplayName  string
+	// AuthProvider records how this user signed up. Defaults to 'password'
+	// in the migration; auto-provisioned Google users get 'google' instead.
+	AuthProvider string
 }
 
 type UserInfo struct {
@@ -105,8 +108,10 @@ var (
 
 // AuthService handles user registration, login, and JWT management.
 type AuthService struct {
-	store     AuthStore
-	jwtSecret []byte
+	store           AuthStore
+	jwtSecret       []byte
+	googleValidator GoogleIDTokenValidator
+	googleAudiences []string
 }
 
 // NewAuthService creates an AuthService.
