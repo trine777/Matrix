@@ -64,6 +64,41 @@ type DiscussionStore interface {
 	// Idempotency
 	CheckIdempotency(ctx context.Context, key, bodyHash string) (*IdempotencyHit, error)
 	RecordIdempotency(ctx context.Context, key, endpoint, bodyHash string, response json.RawMessage, statusCode int) error
+
+	// Attachments (D35)
+	CreateDiscussionAttachment(ctx context.Context, p CreateAttachmentParams) (*AttachmentInfo, error)
+	ListDiscussionAttachments(ctx context.Context, sessionID string) ([]AttachmentInfo, error)
+	GetDiscussionAttachment(ctx context.Context, attachmentID string) (*AttachmentInfo, error)
+	GetAttachmentContent(ctx context.Context, attachmentID string) (string, error)
+	DeleteDiscussionAttachment(ctx context.Context, sessionID, attachmentID string) error
+	CountDiscussionAttachments(ctx context.Context, sessionID string) (int, error)
+	NextAttachmentOrdinal(ctx context.Context, sessionID string) (int, error)
+	RecordAttachmentRead(ctx context.Context, attachmentID, agentID string) error
+	ListUnreadAttachments(ctx context.Context, sessionID, agentID string) ([]AttachmentInfo, error)
+}
+
+// CreateAttachmentParams · service-layer DTO for an upload.
+// The store is responsible for lazy-creating the per-session box and the
+// underlying box_item; the service only supplies user-facing fields.
+type CreateAttachmentParams struct {
+	AttachmentID string
+	SessionID    string
+	Ordinal      int
+	Title        string
+	Content      string // markdown body (≤ MaxAttachmentBytes enforced in service)
+	UploadedBy   string // caller_id of the topic owner who uploaded it
+}
+
+type AttachmentInfo struct {
+	AttachmentID string    `json:"attachment_id"`
+	SessionID    string    `json:"session_id"`
+	ItemID       string    `json:"item_id"`
+	Ordinal      int       `json:"ordinal"`
+	Title        string    `json:"title"`
+	Format       string    `json:"format"`
+	ContentHash  string    `json:"content_hash"`
+	UploadedBy   string    `json:"uploaded_by"`
+	UploadedAt   time.Time `json:"uploaded_at"`
 }
 
 // --- DTO types for DiscussionStore ---

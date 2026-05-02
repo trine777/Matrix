@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -24,6 +25,11 @@ type mockDiscussionStore struct {
 	roleCount       map[string]int // session:role -> count
 
 	transitions []DiscussionTransition
+
+	// D35 attachment fixtures.
+	attachments       map[string][]*AttachmentInfo // session_id -> ordered list
+	attachmentContent map[string]string            // attachment_id -> markdown
+	attachmentReads   map[attachmentReadKey]struct{}
 }
 
 func newMockDiscussionStore() *mockDiscussionStore {
@@ -368,6 +374,141 @@ func (m *mockDiscussionStore) CheckIdempotency(_ context.Context, key, _ string)
 
 func (m *mockDiscussionStore) RecordIdempotency(_ context.Context, _, _, _ string, _ json.RawMessage, _ int) error {
 	return nil
+}
+
+// --- Attachment mock surface (D35) ---
+//
+// Stored on the mock so attachment-related tests don't need a separate fixture.
+
+func (m *mockDiscussionStore) attachmentBucket(sessionID string) []*AttachmentInfo {
+	if m.attachments == nil {
+		return nil
+	}
+	return m.attachments[sessionID]
+}
+
+func (m *mockDiscussionStore) CreateDiscussionAttachment(_ context.Context, p CreateAttachmentParams) (*AttachmentInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attachments == nil {
+		m.attachments = make(map[string][]*AttachmentInfo)
+	}
+	if m.attachmentContent == nil {
+		m.attachmentContent = make(map[string]string)
+	}
+	att := &AttachmentInfo{
+		AttachmentID: p.AttachmentID,
+		SessionID:    p.SessionID,
+		ItemID:       "box-itm-" + p.AttachmentID,
+		Ordinal:      p.Ordinal,
+		Title:        p.Title,
+		Format:       "markdown",
+		ContentHash:  fmt.Sprintf("h-%s", p.AttachmentID),
+		UploadedBy:   p.UploadedBy,
+	}
+	m.attachments[p.SessionID] = append(m.attachments[p.SessionID], att)
+	m.attachmentContent[p.AttachmentID] = p.Content
+	return att, nil
+}
+
+func (m *mockDiscussionStore) ListDiscussionAttachments(_ context.Context, sessionID string) ([]AttachmentInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bucket := m.attachmentBucket(sessionID)
+	out := make([]AttachmentInfo, 0, len(bucket))
+	for _, a := range bucket {
+		out = append(out, *a)
+	}
+	return out, nil
+}
+
+func (m *mockDiscussionStore) GetDiscussionAttachment(_ context.Context, attachmentID string) (*AttachmentInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, bucket := range m.attachments {
+		for _, a := range bucket {
+			if a.AttachmentID == attachmentID {
+				cp := *a
+				return &cp, nil
+			}
+		}
+	}
+	return nil, ErrNotFound
+}
+
+func (m *mockDiscussionStore) GetAttachmentContent(_ context.Context, attachmentID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.attachmentContent[attachmentID]; ok {
+		return c, nil
+	}
+	return "", ErrNotFound
+}
+
+func (m *mockDiscussionStore) DeleteDiscussionAttachment(_ context.Context, sessionID, attachmentID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bucket := m.attachments[sessionID]
+	for i, a := range bucket {
+		if a.AttachmentID == attachmentID {
+			m.attachments[sessionID] = append(bucket[:i], bucket[i+1:]...)
+			delete(m.attachmentContent, attachmentID)
+			// Drop any reads tied to this item.
+			for k := range m.attachmentReads {
+				if k.attachmentID == attachmentID {
+					delete(m.attachmentReads, k)
+				}
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (m *mockDiscussionStore) CountDiscussionAttachments(_ context.Context, sessionID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.attachments[sessionID]), nil
+}
+
+func (m *mockDiscussionStore) NextAttachmentOrdinal(_ context.Context, sessionID string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	maxOrd := 0
+	for _, a := range m.attachments[sessionID] {
+		if a.Ordinal > maxOrd {
+			maxOrd = a.Ordinal
+		}
+	}
+	return maxOrd + 1, nil
+}
+
+func (m *mockDiscussionStore) RecordAttachmentRead(_ context.Context, attachmentID, agentID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.attachmentReads == nil {
+		m.attachmentReads = make(map[attachmentReadKey]struct{})
+	}
+	m.attachmentReads[attachmentReadKey{attachmentID, agentID}] = struct{}{}
+	return nil
+}
+
+func (m *mockDiscussionStore) ListUnreadAttachments(_ context.Context, sessionID, agentID string) ([]AttachmentInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bucket := m.attachmentBucket(sessionID)
+	out := []AttachmentInfo{}
+	for _, a := range bucket {
+		if _, ok := m.attachmentReads[attachmentReadKey{a.AttachmentID, agentID}]; !ok {
+			out = append(out, *a)
+		}
+	}
+	return out, nil
+}
+
+type attachmentReadKey struct {
+	attachmentID string
+	agentID      string
 }
 
 // --- Tests ---
@@ -1134,4 +1275,293 @@ func TestDiscussion_PendingConfirmations_T4_EarlyPhasesEmpty(t *testing.T) {
 			t.Fatalf("phase=%s: expected 0 confirmations, got %d", phase, len(resp.PendingConfirmations))
 		}
 	}
+}
+
+// --- D35: attachment tests ---
+
+// Boots a discussion to a chosen phase with chair + expert seats and returns
+// the IDs needed for attachment tests. The owner is "owner-1".
+func bootDiscussionToPhase(t *testing.T, svc *DiscussionService, store *mockDiscussionStore, phase string) (sessionID, chairLease, expertLease string) {
+	t.Helper()
+	ctx := context.Background()
+
+	if _, err := svc.CreateTopic(ctx, CreateTopicReq{
+		TopicID: "att-top", Title: "T", Question: "Q?",
+		ExpectedOutputType: "discussion", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("CreateTopic: %v", err)
+	}
+	confirm, err := svc.ConfirmTopic(ctx, ConfirmTopicReq{
+		TopicID: "att-top", RoomDefinitionID: "room-1", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("ConfirmTopic: %v", err)
+	}
+	sessionID = confirm.SessionID
+
+	chair, err := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sessionID, SeatRole: "chair", AgentID: "agent-chair"})
+	if err != nil {
+		t.Fatalf("JoinSeat chair: %v", err)
+	}
+	expert, err := svc.JoinSeat(ctx, JoinSeatReq{SessionID: sessionID, SeatRole: "expert", AgentID: "agent-expert"})
+	if err != nil {
+		t.Fatalf("JoinSeat expert: %v", err)
+	}
+	chairLease = chair.LeaseID
+	expertLease = expert.LeaseID
+
+	// Walk forward as needed. framing -> exploring -> narrowing -> proposing -> confirming.
+	target := phase
+	current := "framing"
+	stops := []string{"exploring", "narrowing", "proposing", "confirming"}
+	if target == current {
+		return
+	}
+	for _, p := range stops {
+		if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+			SessionID: sessionID, LeaseID: chairLease, TargetPhase: p, CallerID: "agent-chair",
+		}); err != nil {
+			t.Fatalf("AdvancePhase ->%s: %v", p, err)
+		}
+		current = p
+		if current == target {
+			break
+		}
+	}
+	return
+}
+
+func TestDiscussionAttach_OwnerCanUploadUpToThree(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+	ctx := context.Background()
+
+	for i := 1; i <= 3; i++ {
+		att, err := svc.AttachFile(ctx, AttachFileReq{
+			SessionID: sessionID, Title: fmt.Sprintf("brief-%d", i),
+			Content: fmt.Sprintf("# Brief %d\n\nContent.", i), CallerID: "owner-1",
+		})
+		if err != nil {
+			t.Fatalf("attach %d: %v", i, err)
+		}
+		if att.Ordinal != i {
+			t.Fatalf("attach %d: ordinal want %d got %d", i, i, att.Ordinal)
+		}
+	}
+
+	// Fourth must be rejected.
+	_, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "brief-4", Content: "# 4", CallerID: "owner-1",
+	})
+	if err == nil {
+		t.Fatalf("expected limit-reached error on 4th attach")
+	}
+	var ve *ValidationError
+	if !errorsAs(err, &ve) {
+		t.Fatalf("expected ValidationError, got %T (%v)", err, err)
+	}
+}
+
+func TestDiscussionAttach_NonOwnerRejected(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	_, err := svc.AttachFile(context.Background(), AttachFileReq{
+		SessionID: sessionID, Title: "x", Content: "y", CallerID: "agent-expert",
+	})
+	if err != ErrForbidden {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+}
+
+func TestDiscussionAttach_LockedAfterExploring(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	// In narrowing: past exploring, upload window closed.
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "narrowing")
+
+	_, err := svc.AttachFile(context.Background(), AttachFileReq{
+		SessionID: sessionID, Title: "late", Content: "late", CallerID: "owner-1",
+	})
+	if err == nil {
+		t.Fatalf("expected phase-locked error")
+	}
+}
+
+func TestDiscussionAttach_DeleteOnlyInFraming(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+	ctx := context.Background()
+
+	att, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "t", Content: "c", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+
+	// Delete in framing — ok.
+	if err := svc.DeleteAttachment(ctx, DeleteAttachmentReq{
+		SessionID: sessionID, AttachmentID: att.AttachmentID, CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("delete in framing: %v", err)
+	}
+
+	// Re-upload, advance past framing, delete should fail.
+	att2, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "t2", Content: "c2", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("re-attach: %v", err)
+	}
+	// Find chair lease id from store fixtures.
+	var chairLeaseID string
+	for id, l := range store.leases {
+		if l.SessionID == sessionID && l.SeatRole == "chair" {
+			chairLeaseID = id
+			break
+		}
+	}
+	if _, err := svc.AdvancePhase(context.Background(), AdvancePhaseReq{
+		SessionID: sessionID, LeaseID: chairLeaseID, TargetPhase: "exploring", CallerID: "agent-chair",
+	}); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	err = svc.DeleteAttachment(ctx, DeleteAttachmentReq{
+		SessionID: sessionID, AttachmentID: att2.AttachmentID, CallerID: "owner-1",
+	})
+	if err == nil {
+		t.Fatalf("expected delete-locked error after framing")
+	}
+}
+
+func TestDiscussionAttach_SpeakBlockedUntilAck(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, expertLease := bootDiscussionToPhase(t, svc, store, "framing")
+
+	// Owner uploads two briefs while still in framing.
+	a1, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "brief-1", Content: "# 1", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach 1: %v", err)
+	}
+	a2, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "brief-2", Content: "# 2", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach 2: %v", err)
+	}
+
+	// Advance to exploring so speak is allowed phase-wise.
+	var chairLeaseID string
+	for id, l := range store.leases {
+		if l.SessionID == sessionID && l.SeatRole == "chair" {
+			chairLeaseID = id
+			break
+		}
+	}
+	if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sessionID, LeaseID: chairLeaseID, TargetPhase: "exploring", CallerID: "agent-chair",
+	}); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+
+	// Expert tries to speak — blocked by 2 unread.
+	_, err = svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "go", CallerID: "agent-expert",
+	})
+	var mre *MustReadError
+	if !errorsAs(err, &mre) {
+		t.Fatalf("expected MustReadError, got %T (%v)", err, err)
+	}
+	if len(mre.Unread) != 2 {
+		t.Fatalf("expected 2 unread, got %d", len(mre.Unread))
+	}
+
+	// Ack only one — still blocked.
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("ack 1: %v", err)
+	}
+	_, err = svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "go", CallerID: "agent-expert",
+	})
+	if !errorsAs(err, &mre) {
+		t.Fatalf("expected MustReadError after partial ack, got %v", err)
+	}
+	if len(mre.Unread) != 1 {
+		t.Fatalf("expected 1 unread after one ack, got %d", len(mre.Unread))
+	}
+
+	// Ack the second — speak now allowed.
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a2.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("ack 2: %v", err)
+	}
+	if _, err := svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "now I can speak", CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("speak after full ack: %v", err)
+	}
+}
+
+func TestDiscussionAttach_OwnerExemptFromReadGate(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	if _, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "b", Content: "# b", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+
+	// Owner joins as a seat to speak — typical when running a chair-self pattern.
+	ownerSeat, err := svc.JoinSeat(ctx, JoinSeatReq{
+		SessionID: sessionID, SeatRole: "observer", AgentID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("JoinSeat owner: %v", err)
+	}
+	// Find chair lease and advance to exploring.
+	var chairLeaseID string
+	for id, l := range store.leases {
+		if l.SessionID == sessionID && l.SeatRole == "chair" {
+			chairLeaseID = id
+			break
+		}
+	}
+	if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sessionID, LeaseID: chairLeaseID, TargetPhase: "exploring", CallerID: "agent-chair",
+	}); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+
+	// Owner speaks without ack — observer powers may not include speak; if so
+	// the test only validates the read-gate path. We bail when the seat lacks
+	// 'speak' so we don't accidentally test the wrong assertion.
+	if _, err := svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: ownerSeat.LeaseID, Content: "owner speaks", CallerID: "owner-1",
+	}); err != nil {
+		var mre *MustReadError
+		if errorsAs(err, &mre) {
+			t.Fatalf("owner unexpectedly hit read-gate: %v", err)
+		}
+		// Other errors (like seat power) are fine — we only assert that the
+		// owner is never blocked by MustReadError.
+	}
+}
+
+// errorsAs delegates to errors.As; named locally to keep test call sites short.
+func errorsAs(err error, target any) bool {
+	return errors.As(err, target)
 }
