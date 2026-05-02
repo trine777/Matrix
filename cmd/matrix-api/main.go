@@ -49,6 +49,7 @@ func main() {
 	var sessionSvc *service.SessionService
 	var agentRegSvc *service.AgentRegistryService
 	var myAgentSvc *service.MyAgentService
+	var svcTokenSvc *service.ServiceTokenService
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
@@ -166,6 +167,11 @@ func main() {
 		myAgentStore := pgstore.NewMyAgentStore(pool)
 		myAgentSvc = service.NewMyAgentService(myAgentStore)
 
+		// L1 product: service tokens for trusted-proxy integrations
+		// (FYD, other shell backends).
+		svcTokenStore := pgstore.NewServiceTokenStore(pool)
+		svcTokenSvc = service.NewServiceTokenService(svcTokenStore)
+
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
 
@@ -239,12 +245,13 @@ func main() {
 
 	handler.RegisterPixelRoutes(mux)
 	handler.RegisterAdminRoutes(mux, adminSvc, adminMW)
+	handler.RegisterServiceTokenAdminRoutes(mux, svcTokenSvc, adminMW)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
 	handler.RegisterReviewRoutes(mux, reviewSvc)
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 	handler.RegisterEvolveRoutes(mux, evolveSvc, adminMW)
 	if discussionSvc != nil {
-		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc, myAgentSvc, authSvc)
+		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc, myAgentSvc, authSvc, svcTokenSvc)
 	}
 	if areaSvc != nil {
 		handler.RegisterAreaRoutes(mux, areaSvc)
@@ -340,7 +347,7 @@ func main() {
 		handler.RegisterAgentRegistryRoutes(mux, agentRegSvc, sessionSvc)
 
 		// L1 product: "我的 Agent" CRUD (cookie-authenticated).
-		handler.RegisterMyAgentRoutes(mux, myAgentSvc, sessionSvc, authSvc)
+		handler.RegisterMyAgentRoutes(mux, myAgentSvc, sessionSvc, authSvc, svcTokenSvc)
 
 		// JWT-protected (rate limit → JWT → handler)
 		mux.Handle("POST /api/tokens", rl.Limit(30, handler.ByUser, jwtMW(http.HandlerFunc(handler.TokenCreateHandler(tokenSvc)))))
