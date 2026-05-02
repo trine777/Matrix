@@ -221,7 +221,7 @@ func main() {
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 	handler.RegisterEvolveRoutes(mux, evolveSvc, adminMW)
 	if discussionSvc != nil {
-		handler.RegisterDiscussionRoutes(mux, discussionSvc)
+		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc)
 	}
 	if areaSvc != nil {
 		handler.RegisterAreaRoutes(mux, areaSvc)
