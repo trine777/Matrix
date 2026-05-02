@@ -23,17 +23,20 @@ import (
 type myAgentHandler struct {
 	svc        *service.MyAgentService
 	sessionSvc *service.SessionService
+	authSvc    *service.AuthService // optional; enables Authorization: Bearer <Matrix JWT> path
 }
 
 // RegisterMyAgentRoutes wires the cookie-authenticated agent endpoints
 // plus the AgentSecret-authenticated pending-actions feed.
-// Both services are required; pass nil to skip wiring (e.g. in tests
-// without sessions).
-func RegisterMyAgentRoutes(mux *http.ServeMux, svc *service.MyAgentService, sessionSvc *service.SessionService) {
+// svc + sessionSvc are required; authSvc is optional — when non-nil it
+// enables the Authorization: Bearer <Matrix JWT> path for cross-domain
+// shell-app integrations (Google exchange returns a JWT; the shell
+// presents it here instead of needing cookie support).
+func RegisterMyAgentRoutes(mux *http.ServeMux, svc *service.MyAgentService, sessionSvc *service.SessionService, authSvc *service.AuthService) {
 	if svc == nil || sessionSvc == nil {
 		return
 	}
-	h := &myAgentHandler{svc: svc, sessionSvc: sessionSvc}
+	h := &myAgentHandler{svc: svc, sessionSvc: sessionSvc, authSvc: authSvc}
 	mux.HandleFunc("POST /api/me/agents", h.create)
 	mux.HandleFunc("GET /api/me/agents", h.list)
 	mux.HandleFunc("PATCH /api/me/agents/{agent_id}", h.update)
@@ -42,7 +45,7 @@ func RegisterMyAgentRoutes(mux *http.ServeMux, svc *service.MyAgentService, sess
 }
 
 func (h *myAgentHandler) create(w http.ResponseWriter, r *http.Request) {
-	user, err := userFromCookie(r, h.sessionSvc)
+	user, err := userFromAuth(r, h.sessionSvc, h.authSvc)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not signed in")
 		return
@@ -61,7 +64,7 @@ func (h *myAgentHandler) create(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *myAgentHandler) list(w http.ResponseWriter, r *http.Request) {
-	user, err := userFromCookie(r, h.sessionSvc)
+	user, err := userFromAuth(r, h.sessionSvc, h.authSvc)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not signed in")
 		return
@@ -77,7 +80,7 @@ func (h *myAgentHandler) list(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *myAgentHandler) update(w http.ResponseWriter, r *http.Request) {
-	user, err := userFromCookie(r, h.sessionSvc)
+	user, err := userFromAuth(r, h.sessionSvc, h.authSvc)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not signed in")
 		return
@@ -101,7 +104,7 @@ func (h *myAgentHandler) update(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *myAgentHandler) delete(w http.ResponseWriter, r *http.Request) {
-	user, err := userFromCookie(r, h.sessionSvc)
+	user, err := userFromAuth(r, h.sessionSvc, h.authSvc)
 	if err != nil {
 		writeError(w, http.StatusUnauthorized, "not signed in")
 		return

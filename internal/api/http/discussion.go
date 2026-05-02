@@ -14,16 +14,17 @@ import (
 
 type discussionHandler struct {
 	svc        *service.DiscussionService
-	sessionSvc *service.SessionService // optional; used to resolve cookie → user_id on attach
-	agentSvc   *service.MyAgentService // optional; used to resolve AgentSecret → agent_id + seat role
+	sessionSvc *service.SessionService // optional; resolves cookie → user_id
+	agentSvc   *service.MyAgentService // optional; resolves AgentSecret → agent_id + seat role
+	authSvc    *service.AuthService    // optional; resolves Bearer JWT → user_id (shell apps)
 }
 
 // RegisterDiscussionRoutes registers the Discussion Room API endpoints.
-// sessionSvc and agentSvc may be nil when those auth paths aren't wired
-// (e.g. legacy callers); the X-Caller-ID / X-Agent-ID legacy fallback
-// always works regardless.
-func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService, sessionSvc *service.SessionService, agentSvc *service.MyAgentService) {
-	h := &discussionHandler{svc: svc, sessionSvc: sessionSvc, agentSvc: agentSvc}
+// sessionSvc, agentSvc, authSvc may all be nil when those auth paths
+// aren't wired (e.g. legacy callers); the X-Caller-ID / X-Agent-ID
+// legacy fallback always works regardless.
+func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService, sessionSvc *service.SessionService, agentSvc *service.MyAgentService, authSvc *service.AuthService) {
+	h := &discussionHandler{svc: svc, sessionSvc: sessionSvc, agentSvc: agentSvc, authSvc: authSvc}
 	mux.HandleFunc("POST /api/discussion/create-topic", h.createTopic)
 	mux.HandleFunc("POST /api/discussion/confirm-topic", h.confirmTopic)
 	mux.HandleFunc("POST /api/discussion/join-seat", h.joinSeat)

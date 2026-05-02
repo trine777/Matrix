@@ -183,6 +183,42 @@ func UserFromCookie(r *http.Request, svc *service.SessionService) (*service.User
 	return userFromCookie(r, svc)
 }
 
+// userFromAuth is the unified user-identity resolver for endpoints that
+// allow either a cookie session OR a Bearer Matrix-JWT.
+//
+// Priority:
+//   1. matrix_session cookie  (browsers, same-domain)
+//   2. Authorization: Bearer  (shell apps, cross-domain — JWT issued by
+//                              /api/auth/login or /api/auth/google-exchange)
+//
+// authSvc may be nil; in that case only cookie auth is consulted, which
+// matches pre-Google behavior.
+func userFromAuth(r *http.Request, sessionSvc *service.SessionService, authSvc *service.AuthService) (*service.UserInfo, error) {
+	if u, err := userFromCookie(r, sessionSvc); err == nil && u != nil {
+		return u, nil
+	}
+	if authSvc == nil {
+		return nil, service.ErrUnauthorized
+	}
+	auth := r.Header.Get("Authorization")
+	const prefix = "Bearer "
+	if !strings.HasPrefix(auth, prefix) {
+		return nil, service.ErrUnauthorized
+	}
+	raw := strings.TrimSpace(strings.TrimPrefix(auth, prefix))
+	if raw == "" {
+		return nil, service.ErrUnauthorized
+	}
+	claims, err := authSvc.ParseJWT(raw)
+	if err != nil {
+		return nil, service.ErrUnauthorized
+	}
+	return &service.UserInfo{
+		UserID: claims.UserID,
+		Email:  claims.Email,
+	}, nil
+}
+
 // isSecureRequest reports whether the request arrived over HTTPS, accounting
 // for Fly's TLS terminator (X-Forwarded-Proto=https) and prod env hint.
 func isSecureRequest(r *http.Request) bool {

@@ -22,9 +22,13 @@ func NewAuthUserStore(pool Pool) *AuthUserStore {
 
 func (s *AuthUserStore) CreateUser(ctx context.Context, p service.CreateUserParams) (*service.UserInfo, error) {
 	id := genID("usr-")
+	provider := p.AuthProvider
+	if provider == "" {
+		provider = "password"
+	}
 	_, err := s.pool.Exec(ctx,
-		`INSERT INTO users (user_id, email, password_hash, display_name) VALUES ($1, $2, $3, $4)`,
-		id, p.Email, p.PasswordHash, p.DisplayName,
+		`INSERT INTO users (user_id, email, password_hash, display_name, auth_provider) VALUES ($1, $2, $3, $4, $5)`,
+		id, p.Email, p.PasswordHash, p.DisplayName, provider,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
