@@ -1,8 +1,11 @@
 package http
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 
@@ -10,12 +13,14 @@ import (
 )
 
 type discussionHandler struct {
-	svc *service.DiscussionService
+	svc        *service.DiscussionService
+	sessionSvc *service.SessionService // optional; used to resolve cookie → user_id on attach
 }
 
 // RegisterDiscussionRoutes registers the Discussion Room API endpoints.
-func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService) {
-	h := &discussionHandler{svc: svc}
+// sessionSvc may be nil when D36 cookie auth isn't wired (legacy callers).
+func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService, sessionSvc *service.SessionService) {
+	h := &discussionHandler{svc: svc, sessionSvc: sessionSvc}
 	mux.HandleFunc("POST /api/discussion/create-topic", h.createTopic)
 	mux.HandleFunc("POST /api/discussion/confirm-topic", h.confirmTopic)
 	mux.HandleFunc("POST /api/discussion/join-seat", h.joinSeat)
@@ -34,10 +39,14 @@ func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService
 
 	// D35: briefing materials (≤3, owner-uploaded, hard read-gate before speak).
 	mux.HandleFunc("POST /api/discussion/attach", h.attach)
+	mux.HandleFunc("PUT /api/discussion/attach/{attachment_id}", h.updateAttach)
 	mux.HandleFunc("DELETE /api/discussion/attach/{attachment_id}", h.deleteAttach)
 	mux.HandleFunc("POST /api/discussion/acknowledge-read", h.acknowledgeRead)
 	mux.HandleFunc("GET /api/discussion/attachments", h.listAttachments)
 	mux.HandleFunc("GET /api/discussion/attachment/{attachment_id}", h.getAttachmentContent)
+	// v1.1: multipart upload for PDF + human-friendly raw download.
+	mux.HandleFunc("POST /api/discussion/attach-file", h.attachFile)
+	mux.HandleFunc("GET /api/discussion/attachment/{attachment_id}/raw", h.getAttachmentRaw)
 }
 
 // callerID extracts the caller/owner identity from request headers.
@@ -252,7 +261,16 @@ func (h *discussionHandler) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "session_id query param required")
 		return
 	}
-	resp, err := h.svc.GetSession(r.Context(), sessionID, caller)
+	withContent := r.URL.Query().Get("with_content") == "true"
+	var (
+		resp *service.GetSessionResp
+		err  error
+	)
+	if withContent {
+		resp, err = h.svc.GetSessionWithContent(r.Context(), sessionID, caller)
+	} else {
+		resp, err = h.svc.GetSession(r.Context(), sessionID, caller)
+	}
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -315,7 +333,160 @@ func (h *discussionHandler) attach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.CallerID = caller
+	// Best-effort: if a D36 session cookie is present and resolves, stamp the
+	// uploader's user_id so admin views can attribute the upload to a real
+	// human. Failures here are non-fatal; the caller string still records who.
+	if h.sessionSvc != nil {
+		if u, err := userFromCookie(r, h.sessionSvc); err == nil && u != nil {
+			req.UserID = u.UserID
+		}
+	}
 	att, err := h.svc.AttachFile(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, att)
+}
+
+// attachFile handles PDF (and future binary) uploads via multipart-form.
+// Form fields: session_id, title, file. 10 MB max body, sniffed magic bytes
+// confirm PDF before extraction runs. The handler is the only entry point
+// that buffers the entire body in memory; everything else streams.
+func (h *discussionHandler) attachFile(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+		return
+	}
+	// Cap the read at MaxPDFBytes + a small slack for multipart framing.
+	r.Body = http.MaxBytesReader(w, r.Body, service.MaxPDFBytes+1<<16)
+	if err := r.ParseMultipartForm(int64(service.MaxPDFBytes)); err != nil {
+		writeError(w, http.StatusRequestEntityTooLarge, "file too large or malformed multipart form")
+		return
+	}
+	sessionID := r.FormValue("session_id")
+	title := r.FormValue("title")
+	if sessionID == "" || title == "" {
+		writeError(w, http.StatusBadRequest, "session_id and title required")
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "file field required")
+		return
+	}
+	defer file.Close()
+
+	buf := bytes.NewBuffer(nil)
+	if _, err := io.Copy(buf, io.LimitReader(file, service.MaxPDFBytes+1)); err != nil {
+		writeError(w, http.StatusInternalServerError, "read failed")
+		return
+	}
+	if buf.Len() > service.MaxPDFBytes {
+		writeError(w, http.StatusRequestEntityTooLarge, "file exceeds 10MiB limit")
+		return
+	}
+
+	// Verify it's a real PDF — magic bytes "%PDF-" — instead of trusting
+	// the client's content-type. Cheap and prevents random binary being
+	// fed to pdftotext.
+	bodyBytes := buf.Bytes()
+	if len(bodyBytes) < 5 || string(bodyBytes[:5]) != "%PDF-" {
+		writeError(w, http.StatusUnsupportedMediaType, "only PDF uploads are supported (magic bytes mismatch)")
+		return
+	}
+	mime := header.Header.Get("Content-Type")
+	if mime == "" {
+		mime = "application/pdf"
+	}
+
+	req := service.AttachPDFReq{
+		SessionID:        sessionID,
+		Title:            title,
+		OriginalFilename: header.Filename,
+		MimeType:         "application/pdf", // canonical; ignore client claim
+		Bytes:            bodyBytes,
+		CallerID:         caller,
+	}
+	_ = mime
+	if h.sessionSvc != nil {
+		if u, err := userFromCookie(r, h.sessionSvc); err == nil && u != nil {
+			req.UserID = u.UserID
+		}
+	}
+	att, err := h.svc.AttachPDF(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, att)
+}
+
+// getAttachmentRaw streams back the original PDF bytes. Used by the
+// human-facing UI download button; agents should keep using
+// GET /attachment/{id} for the extracted markdown.
+func (h *discussionHandler) getAttachmentRaw(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing authentication")
+		return
+	}
+	attachmentID := r.PathValue("attachment_id")
+	if attachmentID == "" {
+		writeError(w, http.StatusBadRequest, "attachment_id required")
+		return
+	}
+	blob, err := h.svc.GetAttachmentBlob(r.Context(), attachmentID, caller)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", blob.MimeType)
+	w.Header().Set("Content-Length", fmt.Sprintf("%d", blob.SizeBytes))
+	w.Header().Set("Content-Disposition", `attachment; filename="`+sanitizeFilename(blob.OriginalFilename)+`"`)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(blob.Bytes)
+}
+
+// sanitizeFilename strips characters that would break the
+// Content-Disposition header (newlines, quotes). Conservative — drops
+// anything not in [A-Za-z0-9._-].
+func sanitizeFilename(name string) string {
+	if name == "" {
+		return "attachment.pdf"
+	}
+	out := make([]byte, 0, len(name))
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' {
+			out = append(out, c)
+		} else {
+			out = append(out, '_')
+		}
+	}
+	return string(out)
+}
+
+func (h *discussionHandler) updateAttach(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+		return
+	}
+	attachmentID := r.PathValue("attachment_id")
+	if attachmentID == "" {
+		writeError(w, http.StatusBadRequest, "attachment_id required")
+		return
+	}
+	var req service.UpdateAttachmentReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.AttachmentID = attachmentID
+	req.CallerID = caller
+	att, err := h.svc.UpdateAttachment(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -377,7 +548,8 @@ func (h *discussionHandler) listAttachments(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "session_id required")
 		return
 	}
-	atts, err := h.svc.ListAttachments(r.Context(), sessionID, caller)
+	withContent := r.URL.Query().Get("with_content") == "true"
+	atts, err := h.svc.ListAttachments(r.Context(), sessionID, caller, withContent)
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -408,15 +580,19 @@ func (h *discussionHandler) getAttachmentContent(w http.ResponseWriter, r *http.
 
 // writeDiscussionError maps service errors to HTTP status codes.
 // Reuses the same pattern as writePluginError, plus D35 MustReadError → 409
-// with a structured body listing the attachments still owed an ack.
+// with a structured body. The body uses the consistent `{error, details}`
+// envelope so plugin error parsers can keep matching on `error` and only
+// dive into `details` when needed.
 func writeDiscussionError(w http.ResponseWriter, err error) {
 	var mre *service.MustReadError
 	if errors.As(err, &mre) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error":  "must_read_attachments",
-			"unread": mre.Unread,
+			"error": "must_read_attachments",
+			"details": map[string]any{
+				"unread": mre.Unread,
+			},
 		})
 		return
 	}

@@ -75,18 +75,61 @@ type DiscussionStore interface {
 	NextAttachmentOrdinal(ctx context.Context, sessionID string) (int, error)
 	RecordAttachmentRead(ctx context.Context, attachmentID, agentID string) error
 	ListUnreadAttachments(ctx context.Context, sessionID, agentID string) ([]AttachmentInfo, error)
+	// HasAgentSpoken returns true if this agent has at least one speech in the
+	// session (used to gate first-speak-only attachment reads).
+	HasAgentSpoken(ctx context.Context, sessionID, agentID string) (bool, error)
+	// ReplaceDiscussionAttachment swaps the underlying box_item content for an
+	// existing attachment, soft-deleting the old item so that all prior reads
+	// are invalidated. The link's attachment_id and ordinal stay stable so
+	// the UI doesn't have to re-render position.
+	ReplaceDiscussionAttachment(ctx context.Context, p ReplaceAttachmentParams) (*AttachmentInfo, error)
+	// GetAttachmentBlob returns the original bytes for a PDF/binary
+	// attachment. Returns ErrNotFound when the attachment is markdown-only
+	// (no blob row).
+	GetAttachmentBlob(ctx context.Context, attachmentID string) (*AttachmentBlob, error)
 }
 
 // CreateAttachmentParams · service-layer DTO for an upload.
 // The store is responsible for lazy-creating the per-session box and the
 // underlying box_item; the service only supplies user-facing fields.
 type CreateAttachmentParams struct {
+	AttachmentID     string
+	SessionID        string
+	Ordinal          int
+	Title            string
+	Content          string // markdown body (≤ MaxAttachmentBytes enforced in service)
+	UploadedBy       string // caller_id of the topic owner who uploaded it
+	UploadedByUserID string // optional; populated from session cookie when present
+	// SourceFormat describes what the owner actually uploaded:
+	//   "markdown" — owner pasted/typed; Content is the literal body
+	//   "pdf"      — owner uploaded a PDF; Content is the extracted text
+	//                (possibly a warning banner if extraction returned empty),
+	//                and Blob carries the original bytes for audit.
+	SourceFormat string
+	// Blob is the original PDF bytes when SourceFormat=="pdf". Empty for markdown.
+	Blob *AttachmentBlob
+}
+
+// AttachmentBlob is the original-bytes carrier for non-markdown uploads.
+// Validated and size-capped at the service layer (see MaxPDFBytes).
+type AttachmentBlob struct {
+	MimeType         string
+	OriginalFilename string
+	SizeBytes        int64
+	SHA256           string
+	Bytes            []byte
+}
+
+// ReplaceAttachmentParams · service-layer DTO for an in-place content update.
+// The link row stays (same AttachmentID + Ordinal); only the underlying
+// box_item is rewritten. All prior reads are invalidated by virtue of the
+// new item_id, forcing every non-owner agent to re-ack.
+type ReplaceAttachmentParams struct {
 	AttachmentID string
 	SessionID    string
-	Ordinal      int
 	Title        string
-	Content      string // markdown body (≤ MaxAttachmentBytes enforced in service)
-	UploadedBy   string // caller_id of the topic owner who uploaded it
+	Content      string
+	UpdatedBy    string
 }
 
 type AttachmentInfo struct {
@@ -99,6 +142,10 @@ type AttachmentInfo struct {
 	ContentHash  string    `json:"content_hash"`
 	UploadedBy   string    `json:"uploaded_by"`
 	UploadedAt   time.Time `json:"uploaded_at"`
+	// Content is populated only when callers ask for ?with_content=true
+	// on get-session or list-attachments. Keeps the small-payload default
+	// fast and the inline-content path one round-trip cheaper for agents.
+	Content string `json:"content,omitempty"`
 }
 
 // --- DTO types for DiscussionStore ---

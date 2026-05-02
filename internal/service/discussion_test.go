@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -29,7 +30,9 @@ type mockDiscussionStore struct {
 	// D35 attachment fixtures.
 	attachments       map[string][]*AttachmentInfo // session_id -> ordered list
 	attachmentContent map[string]string            // attachment_id -> markdown
+	attachmentBlobs   map[string]*AttachmentBlob   // attachment_id -> original PDF bytes (PDF uploads only)
 	attachmentReads   map[attachmentReadKey]struct{}
+	speakers          map[string]map[string]struct{} // session_id -> set(agent_id)
 }
 
 func newMockDiscussionStore() *mockDiscussionStore {
@@ -225,6 +228,13 @@ func (m *mockDiscussionStore) CreateSpeech(_ context.Context, p CreateSpeechPara
 		Phase: p.Phase, Round: p.Round, Content: p.Content,
 	}
 	m.speeches[p.SessionID] = append(m.speeches[p.SessionID], sp)
+	if m.speakers == nil {
+		m.speakers = make(map[string]map[string]struct{})
+	}
+	if m.speakers[p.SessionID] == nil {
+		m.speakers[p.SessionID] = make(map[string]struct{})
+	}
+	m.speakers[p.SessionID][lease.AgentID] = struct{}{}
 	return &sp, nil
 }
 
@@ -396,19 +406,40 @@ func (m *mockDiscussionStore) CreateDiscussionAttachment(_ context.Context, p Cr
 	if m.attachmentContent == nil {
 		m.attachmentContent = make(map[string]string)
 	}
+	if m.attachmentBlobs == nil {
+		m.attachmentBlobs = make(map[string]*AttachmentBlob)
+	}
+	format := "markdown"
+	if p.SourceFormat == "pdf" {
+		format = "pdf"
+	}
 	att := &AttachmentInfo{
 		AttachmentID: p.AttachmentID,
 		SessionID:    p.SessionID,
 		ItemID:       "box-itm-" + p.AttachmentID,
 		Ordinal:      p.Ordinal,
 		Title:        p.Title,
-		Format:       "markdown",
+		Format:       format,
 		ContentHash:  fmt.Sprintf("h-%s", p.AttachmentID),
 		UploadedBy:   p.UploadedBy,
 	}
 	m.attachments[p.SessionID] = append(m.attachments[p.SessionID], att)
 	m.attachmentContent[p.AttachmentID] = p.Content
+	if p.Blob != nil {
+		blobCopy := *p.Blob
+		m.attachmentBlobs[p.AttachmentID] = &blobCopy
+	}
 	return att, nil
+}
+
+func (m *mockDiscussionStore) GetAttachmentBlob(_ context.Context, attachmentID string) (*AttachmentBlob, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b, ok := m.attachmentBlobs[attachmentID]; ok {
+		cp := *b
+		return &cp, nil
+	}
+	return nil, ErrNotFound
 }
 
 func (m *mockDiscussionStore) ListDiscussionAttachments(_ context.Context, sessionID string) ([]AttachmentInfo, error) {
@@ -491,6 +522,40 @@ func (m *mockDiscussionStore) RecordAttachmentRead(_ context.Context, attachment
 	}
 	m.attachmentReads[attachmentReadKey{attachmentID, agentID}] = struct{}{}
 	return nil
+}
+
+func (m *mockDiscussionStore) HasAgentSpoken(_ context.Context, sessionID, agentID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bucket, ok := m.speakers[sessionID]; ok {
+		_, has := bucket[agentID]
+		return has, nil
+	}
+	return false, nil
+}
+
+func (m *mockDiscussionStore) ReplaceDiscussionAttachment(_ context.Context, p ReplaceAttachmentParams) (*AttachmentInfo, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bucket := m.attachments[p.SessionID]
+	for _, a := range bucket {
+		if a.AttachmentID == p.AttachmentID {
+			a.Title = p.Title
+			a.ContentHash = fmt.Sprintf("h2-%s-%d", p.AttachmentID, len(p.Content))
+			m.attachmentContent[p.AttachmentID] = p.Content
+			// Invalidate every prior read of this attachment — the test
+			// store keys reads by attachment_id, so a swap is logically
+			// the same as deleting all read records and starting over.
+			for k := range m.attachmentReads {
+				if k.attachmentID == p.AttachmentID {
+					delete(m.attachmentReads, k)
+				}
+			}
+			cp := *a
+			return &cp, nil
+		}
+	}
+	return nil, ErrNotFound
 }
 
 func (m *mockDiscussionStore) ListUnreadAttachments(_ context.Context, sessionID, agentID string) ([]AttachmentInfo, error) {
@@ -1564,4 +1629,447 @@ func TestDiscussionAttach_OwnerExemptFromReadGate(t *testing.T) {
 // errorsAs delegates to errors.As; named locally to keep test call sites short.
 func errorsAs(err error, target any) bool {
 	return errors.As(err, target)
+}
+
+// stubExtractor returns a deterministic string for tests; nil to simulate
+// "not configured" path.
+func stubExtractor(out string) PDFExtractor {
+	return func(_ context.Context, _ []byte) (string, error) {
+		return out, nil
+	}
+}
+
+// fakePDFBytes builds a minimal byte sequence that passes the magic-byte
+// sniff at the HTTP layer + matches the extractor stub. The actual content
+// is irrelevant since the service uses the injected extractor, not poppler.
+func fakePDFBytes(filler string) []byte {
+	return append([]byte("%PDF-1.4\n"), []byte(filler)...)
+}
+
+// --- PDF attachment tests (D35 v1.1) ---
+
+func TestDiscussionAttach_PDF_HappyPath(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("Heading\n\nBody paragraph one.\nBody paragraph two."))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	att, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID:        sessionID,
+		Title:            "Q4 plan",
+		OriginalFilename: "q4-plan.pdf",
+		MimeType:         "application/pdf",
+		Bytes:            fakePDFBytes("ignored-payload"),
+		CallerID:         "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("AttachPDF: %v", err)
+	}
+	if att.Format != "pdf" {
+		t.Fatalf("expected format=pdf, got %q", att.Format)
+	}
+	if att.Ordinal != 1 {
+		t.Fatalf("expected ordinal=1, got %d", att.Ordinal)
+	}
+
+	// Content the agent will receive should be the extracted text wrapped
+	// in a code fence.
+	got, err := svc.GetAttachmentContent(ctx, att.AttachmentID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetAttachmentContent: %v", err)
+	}
+	if !strings.Contains(got, "Body paragraph one") {
+		t.Fatalf("extracted text missing from content: %q", got)
+	}
+
+	// Original PDF bytes should be retrievable via the blob path.
+	blob, err := svc.GetAttachmentBlob(ctx, att.AttachmentID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetAttachmentBlob: %v", err)
+	}
+	if blob.OriginalFilename != "q4-plan.pdf" {
+		t.Fatalf("filename round-trip: %q", blob.OriginalFilename)
+	}
+	if !bytes2HasPrefix(blob.Bytes, "%PDF-") {
+		t.Fatalf("blob bytes missing magic header")
+	}
+}
+
+func TestDiscussionAttach_PDF_EmptyExtractionWarns(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("   \n\t  ")) // whitespace-only
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	att, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "scanned", MimeType: "application/pdf",
+		Bytes: fakePDFBytes("scanned"), CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("AttachPDF should accept empty extraction: %v", err)
+	}
+
+	got, err := svc.GetAttachmentContent(ctx, att.AttachmentID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetAttachmentContent: %v", err)
+	}
+	if !strings.Contains(got, "PDF text extraction returned empty") {
+		t.Fatalf("expected warning banner, got: %q", got)
+	}
+}
+
+func TestDiscussionAttach_PDF_SizeCap(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("ignored"))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	huge := make([]byte, MaxPDFBytes+1)
+	copy(huge, []byte("%PDF-1.4\n"))
+
+	_, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "huge", MimeType: "application/pdf",
+		Bytes: huge, CallerID: "owner-1",
+	})
+	if err == nil {
+		t.Fatalf("expected size-cap error")
+	}
+	var ve *ValidationError
+	if !errorsAs(err, &ve) {
+		t.Fatalf("expected ValidationError, got %T (%v)", err, err)
+	}
+}
+
+func TestDiscussionAttach_PDF_NonOwnerRejected(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("text"))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	_, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "x", MimeType: "application/pdf",
+		Bytes: fakePDFBytes("x"), CallerID: "agent-expert",
+	})
+	if err != ErrForbidden {
+		t.Fatalf("expected ErrForbidden, got %v", err)
+	}
+}
+
+func TestDiscussionAttach_PDF_FormatDistinguishedInList(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store).WithPDFExtractor(stubExtractor("pdf body"))
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	// Mix one markdown + one PDF on the same session.
+	if _, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "md", Content: "# md", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("attach md: %v", err)
+	}
+	if _, err := svc.AttachPDF(ctx, AttachPDFReq{
+		SessionID: sessionID, Title: "pdf", MimeType: "application/pdf",
+		Bytes: fakePDFBytes("body"), CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("attach pdf: %v", err)
+	}
+
+	atts, err := svc.ListAttachments(ctx, sessionID, "owner-1", false)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(atts) != 2 {
+		t.Fatalf("expected 2 attachments, got %d", len(atts))
+	}
+	gotMd, gotPDF := false, false
+	for _, a := range atts {
+		switch a.Format {
+		case "markdown":
+			gotMd = true
+		case "pdf":
+			gotPDF = true
+		}
+	}
+	if !gotMd || !gotPDF {
+		t.Fatalf("expected one of each format, got %+v", atts)
+	}
+}
+
+// bytes2HasPrefix avoids pulling bytes import into the discussion test file.
+func bytes2HasPrefix(buf []byte, prefix string) bool {
+	if len(buf) < len(prefix) {
+		return false
+	}
+	return string(buf[:len(prefix)]) == prefix
+}
+
+// --- D35 follow-up tests ---
+
+// findChairLease returns the chair lease id for a session by walking the
+// mock store's lease registry.
+func findChairLease(t *testing.T, store *mockDiscussionStore, sessionID string) string {
+	t.Helper()
+	for id, l := range store.leases {
+		if l.SessionID == sessionID && l.SeatRole == "chair" {
+			return id
+		}
+	}
+	t.Fatalf("chair lease not found for session %s", sessionID)
+	return ""
+}
+
+// TestDiscussionAttach_MidSessionUploadDoesntBlockActiveSpeaker covers P0-3:
+// once an agent has spoken at least once, mid-session uploads should not
+// retroactively force a 409 on their next speak.
+func TestDiscussionAttach_MidSessionUploadDoesntBlockActiveSpeaker(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, expertLease := bootDiscussionToPhase(t, svc, store, "framing")
+
+	// One brief uploaded before the discussion starts.
+	a1, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "brief-1", Content: "# 1", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach 1: %v", err)
+	}
+
+	// Move to exploring.
+	chair := findChairLease(t, store, sessionID)
+	if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sessionID, LeaseID: chair, TargetPhase: "exploring", CallerID: "agent-chair",
+	}); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+
+	// Expert ack-reads brief 1, then speaks.
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("ack 1: %v", err)
+	}
+	if _, err := svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "first take", CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("first speak: %v", err)
+	}
+
+	// Owner uploads a second brief mid-discussion. This is a phase=exploring
+	// upload, allowed by the rules.
+	if _, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "brief-2", Content: "# 2", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("mid-session attach: %v", err)
+	}
+
+	// Expert speaks again — must NOT be blocked by the new unread brief.
+	if _, err := svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "second take", CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("second speak should not 409 after mid-session upload: %v", err)
+	}
+}
+
+// TestDiscussionAttach_VoteRequiresReadEvenAfterSpeak covers P1-6: voting
+// is high-stakes and always requires every brief read, even from an agent
+// who has spoken.
+func TestDiscussionAttach_VoteRequiresReadEvenAfterSpeak(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, expertLease := bootDiscussionToPhase(t, svc, store, "framing")
+
+	// 1 brief, expert acks + speaks.
+	a1, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "b1", Content: "# 1", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	chair := findChairLease(t, store, sessionID)
+	if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sessionID, LeaseID: chair, TargetPhase: "exploring", CallerID: "agent-chair",
+	}); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("ack: %v", err)
+	}
+	if _, err := svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "x", CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("speak: %v", err)
+	}
+
+	// Owner adds a second brief and we walk to confirming. Expert has not
+	// ack'd brief-2 yet — but they HAVE spoken, so future speaks are exempt.
+	a2, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "b2", Content: "# 2", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach 2: %v", err)
+	}
+	for _, p := range []string{"narrowing", "proposing", "confirming"} {
+		if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+			SessionID: sessionID, LeaseID: chair, TargetPhase: p, CallerID: "agent-chair",
+		}); err != nil {
+			t.Fatalf("advance ->%s: %v", p, err)
+		}
+	}
+
+	// Now expert tries to vote — must 409 because brief-2 unread.
+	_, err = svc.SubmitConfirmation(ctx, SubmitConfirmationReq{
+		SessionID: sessionID, LeaseID: expertLease, Stance: "agree", Reason: "lgtm",
+		CallerID: "agent-expert",
+	})
+	var mre *MustReadError
+	if !errorsAs(err, &mre) {
+		t.Fatalf("vote should 409 on unread brief, got: %v", err)
+	}
+	if len(mre.Unread) != 1 || mre.Unread[0] != a2.AttachmentID {
+		t.Fatalf("expected unread=[%s], got %v", a2.AttachmentID, mre.Unread)
+	}
+
+	// Ack and retry — vote now succeeds.
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a2.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("ack b2: %v", err)
+	}
+	if _, err := svc.SubmitConfirmation(ctx, SubmitConfirmationReq{
+		SessionID: sessionID, LeaseID: expertLease, Stance: "agree", Reason: "lgtm",
+		CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("vote after ack: %v", err)
+	}
+}
+
+// TestDiscussionAttach_UpdateInvalidatesReads covers P1-4: replacing
+// content rewrites the underlying box_item so prior reads no longer apply.
+// Mock implementation drops reads on Replace, mirroring the postgres
+// behavior where the new item_id has zero box_consumers entries.
+func TestDiscussionAttach_UpdateInvalidatesReads(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, expertLease := bootDiscussionToPhase(t, svc, store, "framing")
+
+	a1, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "v1", Content: "# v1", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	chair := findChairLease(t, store, sessionID)
+	if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+		SessionID: sessionID, LeaseID: chair, TargetPhase: "exploring", CallerID: "agent-chair",
+	}); err != nil {
+		t.Fatalf("advance: %v", err)
+	}
+
+	// Expert acks v1.
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("ack v1: %v", err)
+	}
+
+	// Owner pushes v2 — same attachment_id, new content.
+	if _, err := svc.UpdateAttachment(ctx, UpdateAttachmentReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID,
+		Title: "v2", Content: "# v2 (updated)", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+
+	// Expert tries to speak — must be blocked because v2 has no ack yet.
+	_, err = svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "x", CallerID: "agent-expert",
+	})
+	var mre *MustReadError
+	if !errorsAs(err, &mre) {
+		t.Fatalf("speak should 409 after content update, got: %v", err)
+	}
+
+	// Re-ack and retry.
+	if err := svc.AcknowledgeRead(ctx, AcknowledgeReadReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID, LeaseID: expertLease, CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("re-ack: %v", err)
+	}
+	if _, err := svc.Speak(ctx, SpeakReq{
+		SessionID: sessionID, LeaseID: expertLease, Content: "x", CallerID: "agent-expert",
+	}); err != nil {
+		t.Fatalf("speak after re-ack: %v", err)
+	}
+}
+
+// TestDiscussionAttach_UpdateLockedAfterExploring covers the upload-window
+// boundary for updates: same as AttachFile, only framing/exploring.
+func TestDiscussionAttach_UpdateLockedAfterExploring(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	a1, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "x", Content: "x", CallerID: "owner-1",
+	})
+	if err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+	chair := findChairLease(t, store, sessionID)
+	for _, p := range []string{"exploring", "narrowing"} {
+		if _, err := svc.AdvancePhase(ctx, AdvancePhaseReq{
+			SessionID: sessionID, LeaseID: chair, TargetPhase: p, CallerID: "agent-chair",
+		}); err != nil {
+			t.Fatalf("advance ->%s: %v", p, err)
+		}
+	}
+
+	_, err = svc.UpdateAttachment(ctx, UpdateAttachmentReq{
+		SessionID: sessionID, AttachmentID: a1.AttachmentID,
+		Title: "y", Content: "y", CallerID: "owner-1",
+	})
+	if err == nil {
+		t.Fatalf("expected phase-locked update error in narrowing")
+	}
+}
+
+// TestDiscussionAttach_GetSessionWithContent covers P2-7 inline content.
+func TestDiscussionAttach_GetSessionWithContent(t *testing.T) {
+	store := newMockDiscussionStore()
+	svc := NewDiscussionService(store)
+	ctx := context.Background()
+	sessionID, _, _ := bootDiscussionToPhase(t, svc, store, "framing")
+
+	if _, err := svc.AttachFile(ctx, AttachFileReq{
+		SessionID: sessionID, Title: "b", Content: "# inline-body", CallerID: "owner-1",
+	}); err != nil {
+		t.Fatalf("attach: %v", err)
+	}
+
+	// Plain GetSession — content omitted (small-payload default).
+	plain, err := svc.GetSession(ctx, sessionID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetSession: %v", err)
+	}
+	if len(plain.Attachments) != 1 {
+		t.Fatalf("expected 1 attachment, got %d", len(plain.Attachments))
+	}
+	if plain.Attachments[0].Content != "" {
+		t.Fatalf("plain get-session should not inline content, got %q", plain.Attachments[0].Content)
+	}
+
+	// with_content path — content inlined.
+	hot, err := svc.GetSessionWithContent(ctx, sessionID, "owner-1")
+	if err != nil {
+		t.Fatalf("GetSessionWithContent: %v", err)
+	}
+	if hot.Attachments[0].Content != "# inline-body" {
+		t.Fatalf("expected inlined body, got %q", hot.Attachments[0].Content)
+	}
 }

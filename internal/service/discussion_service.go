@@ -8,11 +8,25 @@ import (
 
 // DiscussionService implements Discussion Room business logic.
 type DiscussionService struct {
-	store DiscussionStore
+	store      DiscussionStore
+	pdfExtract PDFExtractor // injectable so tests don't need poppler installed
 }
+
+// PDFExtractor extracts plain text from a PDF byte buffer. Production wires
+// pdf.ExtractText (poppler shell-out); tests can swap in a stub.
+type PDFExtractor func(ctx context.Context, pdfBytes []byte) (string, error)
 
 func NewDiscussionService(store DiscussionStore) *DiscussionService {
 	return &DiscussionService{store: store}
+}
+
+// WithPDFExtractor returns the service configured to use the given extractor.
+// Production passes pdf.ExtractText; the default is a no-op extractor that
+// always returns empty (intentionally inert so tests fail loudly if the
+// production wiring forgets to install one).
+func (s *DiscussionService) WithPDFExtractor(extract PDFExtractor) *DiscussionService {
+	s.pdfExtract = extract
+	return s
 }
 
 // --- Phase transition rules ---
@@ -426,17 +440,12 @@ func (s *DiscussionService) Speak(ctx context.Context, req SpeakReq) (*SpeechInf
 	}
 
 	// D35 attachment read-gate: every other agent must ack-read all briefing
-	// materials before their first speak. The topic owner is exempt — they
-	// authored the materials.
-	if session.OwnerID != lease.AgentID {
-		unread, _ := s.store.ListUnreadAttachments(ctx, req.SessionID, lease.AgentID)
-		if len(unread) > 0 {
-			ids := make([]string, len(unread))
-			for i, a := range unread {
-				ids[i] = a.AttachmentID
-			}
-			return nil, &MustReadError{Unread: ids}
-		}
+	// materials before their first speak. The topic owner is exempt (they
+	// authored the materials), and once an agent has spoken at least once we
+	// stop checking — otherwise an attachment uploaded mid-session would
+	// retroactively lock active speakers.
+	if err := s.enforceReadGate(ctx, session, lease, true); err != nil {
+		return nil, err
 	}
 
 	return s.store.CreateSpeech(ctx, CreateSpeechParams{
@@ -607,6 +616,13 @@ func (s *DiscussionService) SubmitConfirmation(ctx context.Context, req SubmitCo
 	}
 	if session.CurrentPhase != "confirming" {
 		return nil, &ValidationError{Field: "phase", Message: fmt.Sprintf("confirmation only allowed in confirming phase (current: %s)", session.CurrentPhase)}
+	}
+
+	// D35: votes always gated by read. Unlike Speak (which exempts agents who
+	// have already spoken), voting is high-stakes and the contract is
+	// "you must have read every brief before recording a stance".
+	if err := s.enforceReadGate(ctx, session, lease, false); err != nil {
+		return nil, err
 	}
 
 	// SeatRole/SeatID/SeatInstanceIndex are derived atomically from the lease
@@ -1142,7 +1158,19 @@ type ActionDef struct {
 	ConfirmMessage       string `json:"confirm_message,omitempty"`
 }
 
+// GetSession returns the full session view. Pass withContent=true on the
+// HTTP query to inline attachment markdown bodies and save N round-trips
+// for plugin agents that want everything in one shot.
 func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID string) (*GetSessionResp, error) {
+	return s.getSession(ctx, sessionID, callerID, false)
+}
+
+// GetSessionWithContent is the inline-content variant.
+func (s *DiscussionService) GetSessionWithContent(ctx context.Context, sessionID, callerID string) (*GetSessionResp, error) {
+	return s.getSession(ctx, sessionID, callerID, true)
+}
+
+func (s *DiscussionService) getSession(ctx context.Context, sessionID, callerID string, withContent bool) (*GetSessionResp, error) {
 	session, err := s.store.GetDiscussionSession(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -1180,12 +1208,18 @@ func (s *DiscussionService) GetSession(ctx context.Context, sessionID, callerID 
 	if attachments == nil {
 		attachments = []AttachmentInfo{}
 	}
+	if withContent {
+		s.hydrateContent(ctx, attachments)
+	}
 	unreadAttachments := []AttachmentInfo{}
 	if callerID != "" && callerID != session.OwnerID {
 		// Only non-owners have a read obligation — owner authored the briefs.
 		ua, _ := s.store.ListUnreadAttachments(ctx, sessionID, callerID)
 		if ua != nil {
 			unreadAttachments = ua
+			if withContent {
+				s.hydrateContent(ctx, unreadAttachments)
+			}
 		}
 	}
 

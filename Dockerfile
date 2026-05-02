@@ -6,7 +6,7 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o /matrix-api ./cmd/matrix-api
 
 FROM alpine:3.21
-RUN apk add --no-cache ca-certificates tzdata python3 py3-yaml postgresql17-client
+RUN apk add --no-cache ca-certificates tzdata python3 py3-yaml postgresql17-client poppler-utils
 COPY --from=build /matrix-api /usr/local/bin/matrix-api
 COPY scripts/ /app/scripts/
 COPY build/ /app/build/
