@@ -6,16 +6,49 @@ import (
 	"strings"
 )
 
-// MustReadError is returned by Speak when the caller has not yet
-// acknowledged reading every briefing attachment. Mapped to HTTP 409 with
-// a structured body listing the unread attachment IDs so the agent can
-// fetch + ack them and retry.
+// MustReadError is returned by Speak/SubmitConfirmation when the caller
+// has not yet acknowledged reading every briefing attachment. Mapped to
+// HTTP 409 with a structured body listing the unread attachment IDs so
+// the agent can fetch + ack them and retry.
 type MustReadError struct {
 	Unread []string
 }
 
 func (e *MustReadError) Error() string {
 	return fmt.Sprintf("must read attachments: %s", strings.Join(e.Unread, ","))
+}
+
+// enforceReadGate is the shared check called by Speak and SubmitConfirmation.
+// Returns nil when the caller may proceed.
+//
+// exemptIfHasSpoken=true (Speak): if the agent has already spoken at least
+// once in this session, mid-session uploads don't retroactively block them.
+// This prevents a confusing "your last speak worked, this one 409s" race
+// when the owner attaches a new brief while the discussion is in flight.
+//
+// exemptIfHasSpoken=false (SubmitConfirmation): voting always checks. A
+// vote is higher-stakes than a single utterance — the contract is that
+// every brief must be read before a stance is recorded.
+func (s *DiscussionService) enforceReadGate(ctx context.Context, session *DiscussionSessionInfo, lease *SeatLeaseInfo, exemptIfHasSpoken bool) error {
+	if session.OwnerID == lease.AgentID {
+		// Owner authored the briefs — never gated.
+		return nil
+	}
+	if exemptIfHasSpoken {
+		spoken, err := s.store.HasAgentSpoken(ctx, session.InstanceID, lease.AgentID)
+		if err == nil && spoken {
+			return nil
+		}
+	}
+	unread, err := s.store.ListUnreadAttachments(ctx, session.InstanceID, lease.AgentID)
+	if err != nil || len(unread) == 0 {
+		return nil
+	}
+	ids := make([]string, len(unread))
+	for i, a := range unread {
+		ids[i] = a.AttachmentID
+	}
+	return &MustReadError{Unread: ids}
 }
 
 // MaxAttachmentsPerSession caps how many briefing files a topic owner can
@@ -35,6 +68,10 @@ type AttachFileReq struct {
 	Title     string `json:"title"`
 	Content   string `json:"content"` // markdown
 	CallerID  string // from header — must match topic owner
+	// UserID is optionally populated from the D36 session cookie so admins
+	// can audit which logged-in human uploaded a brief, even if the topic
+	// owner ID is a generic caller string. Empty for legacy/agent uploads.
+	UserID string
 }
 
 func (s *DiscussionService) AttachFile(ctx context.Context, req AttachFileReq) (*AttachmentInfo, error) {
@@ -89,12 +126,75 @@ func (s *DiscussionService) AttachFile(ctx context.Context, req AttachFileReq) (
 	}
 
 	return s.store.CreateDiscussionAttachment(ctx, CreateAttachmentParams{
-		AttachmentID: generateID("att-"),
+		AttachmentID:     generateID("att-"),
+		SessionID:        req.SessionID,
+		Ordinal:          ordinal,
+		Title:            req.Title,
+		Content:          req.Content,
+		UploadedBy:       req.CallerID,
+		UploadedByUserID: req.UserID,
+	})
+}
+
+// --- UpdateAttachment ---
+
+type UpdateAttachmentReq struct {
+	SessionID    string `json:"session_id"`
+	AttachmentID string `json:"attachment_id"`
+	Title        string `json:"title"`
+	Content      string `json:"content"` // markdown, replaces prior body
+	CallerID     string // header
+}
+
+// UpdateAttachment lets the owner replace an attachment's body during
+// framing or exploring. The link row stays (same attachment_id, same
+// ordinal) but the underlying box_item is rewritten — all prior reads are
+// invalidated, so every non-owner agent must re-ack.
+func (s *DiscussionService) UpdateAttachment(ctx context.Context, req UpdateAttachmentReq) (*AttachmentInfo, error) {
+	if req.SessionID == "" || req.AttachmentID == "" {
+		return nil, validationErr("attachment_id", "session_id and attachment_id required")
+	}
+	if req.Title == "" {
+		return nil, validationErr("title", "required")
+	}
+	if req.Content == "" {
+		return nil, validationErr("content", "required")
+	}
+	if len(req.Content) > MaxAttachmentBytes {
+		return nil, validationErr("content", "exceeds 200KiB limit")
+	}
+	if req.CallerID == "" {
+		return nil, ErrUnauthorized
+	}
+
+	session, err := s.store.GetDiscussionSession(ctx, req.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	if session.OwnerID != req.CallerID {
+		return nil, ErrForbidden
+	}
+	// Same upload window as AttachFile: framing or exploring.
+	if session.CurrentPhase != "framing" && session.CurrentPhase != "exploring" {
+		return nil, &ValidationError{
+			Field:   "phase",
+			Message: "update locked: only allowed during framing or exploring",
+		}
+	}
+	att, err := s.store.GetDiscussionAttachment(ctx, req.AttachmentID)
+	if err != nil {
+		return nil, err
+	}
+	if att.SessionID != req.SessionID {
+		return nil, validationErr("attachment_id", "does not belong to this session")
+	}
+
+	return s.store.ReplaceDiscussionAttachment(ctx, ReplaceAttachmentParams{
+		AttachmentID: req.AttachmentID,
 		SessionID:    req.SessionID,
-		Ordinal:      ordinal,
 		Title:        req.Title,
 		Content:      req.Content,
-		UploadedBy:   req.CallerID,
+		UpdatedBy:    req.CallerID,
 	})
 }
 
@@ -171,7 +271,7 @@ func (s *DiscussionService) AcknowledgeRead(ctx context.Context, req Acknowledge
 
 // --- ListAttachments / ListUnread / GetContent ---
 
-func (s *DiscussionService) ListAttachments(ctx context.Context, sessionID, callerID string) ([]AttachmentInfo, error) {
+func (s *DiscussionService) ListAttachments(ctx context.Context, sessionID, callerID string, withContent bool) ([]AttachmentInfo, error) {
 	if sessionID == "" {
 		return nil, validationErr("session_id", "required")
 	}
@@ -185,7 +285,22 @@ func (s *DiscussionService) ListAttachments(ctx context.Context, sessionID, call
 	if atts == nil {
 		atts = []AttachmentInfo{}
 	}
+	if withContent {
+		s.hydrateContent(ctx, atts)
+	}
 	return atts, nil
+}
+
+// hydrateContent fills in the Content field for each attachment. Best-effort:
+// any individual fetch failure leaves Content empty rather than failing the
+// whole call, since the metadata is still useful.
+func (s *DiscussionService) hydrateContent(ctx context.Context, atts []AttachmentInfo) {
+	for i := range atts {
+		c, err := s.store.GetAttachmentContent(ctx, atts[i].AttachmentID)
+		if err == nil {
+			atts[i].Content = c
+		}
+	}
 }
 
 func (s *DiscussionService) GetAttachmentContent(ctx context.Context, attachmentID, callerID string) (string, error) {

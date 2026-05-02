@@ -10,12 +10,14 @@ import (
 )
 
 type discussionHandler struct {
-	svc *service.DiscussionService
+	svc        *service.DiscussionService
+	sessionSvc *service.SessionService // optional; used to resolve cookie → user_id on attach
 }
 
 // RegisterDiscussionRoutes registers the Discussion Room API endpoints.
-func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService) {
-	h := &discussionHandler{svc: svc}
+// sessionSvc may be nil when D36 cookie auth isn't wired (legacy callers).
+func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService, sessionSvc *service.SessionService) {
+	h := &discussionHandler{svc: svc, sessionSvc: sessionSvc}
 	mux.HandleFunc("POST /api/discussion/create-topic", h.createTopic)
 	mux.HandleFunc("POST /api/discussion/confirm-topic", h.confirmTopic)
 	mux.HandleFunc("POST /api/discussion/join-seat", h.joinSeat)
@@ -34,6 +36,7 @@ func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService
 
 	// D35: briefing materials (≤3, owner-uploaded, hard read-gate before speak).
 	mux.HandleFunc("POST /api/discussion/attach", h.attach)
+	mux.HandleFunc("PUT /api/discussion/attach/{attachment_id}", h.updateAttach)
 	mux.HandleFunc("DELETE /api/discussion/attach/{attachment_id}", h.deleteAttach)
 	mux.HandleFunc("POST /api/discussion/acknowledge-read", h.acknowledgeRead)
 	mux.HandleFunc("GET /api/discussion/attachments", h.listAttachments)
@@ -252,7 +255,16 @@ func (h *discussionHandler) getSession(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "session_id query param required")
 		return
 	}
-	resp, err := h.svc.GetSession(r.Context(), sessionID, caller)
+	withContent := r.URL.Query().Get("with_content") == "true"
+	var (
+		resp *service.GetSessionResp
+		err  error
+	)
+	if withContent {
+		resp, err = h.svc.GetSessionWithContent(r.Context(), sessionID, caller)
+	} else {
+		resp, err = h.svc.GetSession(r.Context(), sessionID, caller)
+	}
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -315,7 +327,41 @@ func (h *discussionHandler) attach(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req.CallerID = caller
+	// Best-effort: if a D36 session cookie is present and resolves, stamp the
+	// uploader's user_id so admin views can attribute the upload to a real
+	// human. Failures here are non-fatal; the caller string still records who.
+	if h.sessionSvc != nil {
+		if u, err := userFromCookie(r, h.sessionSvc); err == nil && u != nil {
+			req.UserID = u.UserID
+		}
+	}
 	att, err := h.svc.AttachFile(r.Context(), req)
+	if err != nil {
+		writeDiscussionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, att)
+}
+
+func (h *discussionHandler) updateAttach(w http.ResponseWriter, r *http.Request) {
+	caller := callerID(r)
+	if caller == "" {
+		writeError(w, http.StatusUnauthorized, "missing X-Caller-ID")
+		return
+	}
+	attachmentID := r.PathValue("attachment_id")
+	if attachmentID == "" {
+		writeError(w, http.StatusBadRequest, "attachment_id required")
+		return
+	}
+	var req service.UpdateAttachmentReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON")
+		return
+	}
+	req.AttachmentID = attachmentID
+	req.CallerID = caller
+	att, err := h.svc.UpdateAttachment(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -377,7 +423,8 @@ func (h *discussionHandler) listAttachments(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusBadRequest, "session_id required")
 		return
 	}
-	atts, err := h.svc.ListAttachments(r.Context(), sessionID, caller)
+	withContent := r.URL.Query().Get("with_content") == "true"
+	atts, err := h.svc.ListAttachments(r.Context(), sessionID, caller, withContent)
 	if err != nil {
 		writeDiscussionError(w, err)
 		return
@@ -408,15 +455,19 @@ func (h *discussionHandler) getAttachmentContent(w http.ResponseWriter, r *http.
 
 // writeDiscussionError maps service errors to HTTP status codes.
 // Reuses the same pattern as writePluginError, plus D35 MustReadError → 409
-// with a structured body listing the attachments still owed an ack.
+// with a structured body. The body uses the consistent `{error, details}`
+// envelope so plugin error parsers can keep matching on `error` and only
+// dive into `details` when needed.
 func writeDiscussionError(w http.ResponseWriter, err error) {
 	var mre *service.MustReadError
 	if errors.As(err, &mre) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusConflict)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"error":  "must_read_attachments",
-			"unread": mre.Unread,
+			"error": "must_read_attachments",
+			"details": map[string]any{
+				"unread": mre.Unread,
+			},
 		})
 		return
 	}
