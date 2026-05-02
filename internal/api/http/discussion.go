@@ -15,12 +15,15 @@ import (
 type discussionHandler struct {
 	svc        *service.DiscussionService
 	sessionSvc *service.SessionService // optional; used to resolve cookie → user_id on attach
+	agentSvc   *service.MyAgentService // optional; used to resolve AgentSecret → agent_id + seat role
 }
 
 // RegisterDiscussionRoutes registers the Discussion Room API endpoints.
-// sessionSvc may be nil when D36 cookie auth isn't wired (legacy callers).
-func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService, sessionSvc *service.SessionService) {
-	h := &discussionHandler{svc: svc, sessionSvc: sessionSvc}
+// sessionSvc and agentSvc may be nil when those auth paths aren't wired
+// (e.g. legacy callers); the X-Caller-ID / X-Agent-ID legacy fallback
+// always works regardless.
+func RegisterDiscussionRoutes(mux *http.ServeMux, svc *service.DiscussionService, sessionSvc *service.SessionService, agentSvc *service.MyAgentService) {
+	h := &discussionHandler{svc: svc, sessionSvc: sessionSvc, agentSvc: agentSvc}
 	mux.HandleFunc("POST /api/discussion/create-topic", h.createTopic)
 	mux.HandleFunc("POST /api/discussion/confirm-topic", h.confirmTopic)
 	mux.HandleFunc("POST /api/discussion/join-seat", h.joinSeat)
@@ -117,12 +120,9 @@ func (h *discussionHandler) confirmTopic(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *discussionHandler) joinSeat(w http.ResponseWriter, r *http.Request) {
-	// D32: agent-side op, prefer X-Agent-ID. (Previously this used callerID()
-	// which preferred X-Caller-ID; any script that set X-Caller-ID globally
-	// made every joining agent look like the caller.)
-	agent := agentID(r)
-	if agent == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Agent-ID)")
 		return
 	}
 	var req service.JoinSeatReq
@@ -130,11 +130,31 @@ func (h *discussionHandler) joinSeat(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.AgentID = agent
-	if r.Header.Get("X-Agent-ID") == "" && r.Header.Get("X-Caller-ID") != "" {
+	req.AgentID = cc.callerID
+
+	// L1 product · seat-role lock: when the caller is authenticated as a
+	// user-owned agent, the seat role is fixed by the agent's profile.
+	// Body-supplied seat_role is rejected if it doesn't match — silently
+	// overriding would let plugin authors think they got the role they
+	// asked for when they actually didn't.
+	if cc.agent != nil {
+		if req.SeatRole != "" && req.SeatRole != cc.agent.DefaultSeatRole {
+			writeError(w, http.StatusForbidden,
+				"seat_role is locked to the agent's default ("+cc.agent.DefaultSeatRole+
+					"); update the agent profile to change it")
+			return
+		}
+		req.SeatRole = cc.agent.DefaultSeatRole
+		req.CallerType = "agent"
+	} else if cc.user != nil {
 		req.CallerType = "human"
 	} else {
-		req.CallerType = "agent"
+		// Legacy header path — preserve old behavior: the caller picks role.
+		if r.Header.Get("X-Agent-ID") == "" && r.Header.Get("X-Caller-ID") != "" {
+			req.CallerType = "human"
+		} else {
+			req.CallerType = "agent"
+		}
 	}
 	resp, err := h.svc.JoinSeat(r.Context(), req)
 	if err != nil {
@@ -145,10 +165,9 @@ func (h *discussionHandler) joinSeat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *discussionHandler) speak(w http.ResponseWriter, r *http.Request) {
-	// D32: speakers are seat holders, prefer X-Agent-ID.
-	agent := agentID(r)
-	if agent == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Agent-ID)")
 		return
 	}
 	var req service.SpeakReq
@@ -156,7 +175,7 @@ func (h *discussionHandler) speak(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = agent
+	req.CallerID = cc.callerID
 	resp, err := h.svc.Speak(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -189,10 +208,9 @@ func (h *discussionHandler) advancePhase(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *discussionHandler) submitConfirmation(w http.ResponseWriter, r *http.Request) {
-	// D32: confirmation comes from the seat holder agent.
-	agent := agentID(r)
-	if agent == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Agent-ID)")
 		return
 	}
 	var req service.SubmitConfirmationReq
@@ -200,7 +218,7 @@ func (h *discussionHandler) submitConfirmation(w http.ResponseWriter, r *http.Re
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = agent
+	req.CallerID = cc.callerID
 	resp, err := h.svc.SubmitConfirmation(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)
@@ -211,9 +229,9 @@ func (h *discussionHandler) submitConfirmation(w http.ResponseWriter, r *http.Re
 
 // D32 fix #7: record many stances in one call.
 func (h *discussionHandler) batchSubmitConfirmation(w http.ResponseWriter, r *http.Request) {
-	agent := agentID(r)
-	if agent == "" {
-		writeError(w, http.StatusUnauthorized, "missing X-Agent-ID or X-Caller-ID")
+	cc := h.resolveCaller(w, r)
+	if cc == nil {
+		writeError(w, http.StatusUnauthorized, "auth required (AgentSecret, cookie, or X-Agent-ID)")
 		return
 	}
 	var req service.BatchSubmitConfirmationReq
@@ -221,7 +239,7 @@ func (h *discussionHandler) batchSubmitConfirmation(w http.ResponseWriter, r *ht
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
-	req.CallerID = agent
+	req.CallerID = cc.callerID
 	resp, err := h.svc.BatchSubmitConfirmation(r.Context(), req)
 	if err != nil {
 		writeDiscussionError(w, err)

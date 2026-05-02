@@ -47,6 +47,7 @@ func main() {
 	var authSvc *service.AuthService
 	var sessionSvc *service.SessionService
 	var agentRegSvc *service.AgentRegistryService
+	var myAgentSvc *service.MyAgentService
 	var tokenSvc *service.TokenService
 	var auditSvc *service.AuditService
 	var cockpitSvc *service.CockpitService
@@ -144,6 +145,10 @@ func main() {
 		agentRegStore := pgstore.NewAgentRegistryStore(pool)
 		agentRegSvc = service.NewAgentRegistryService(agentRegStore)
 
+		// L1 product: "我的 Agent" (user-owned identities + secret auth).
+		myAgentStore := pgstore.NewMyAgentStore(pool)
+		myAgentSvc = service.NewMyAgentService(myAgentStore)
+
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
 
@@ -222,7 +227,7 @@ func main() {
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 	handler.RegisterEvolveRoutes(mux, evolveSvc, adminMW)
 	if discussionSvc != nil {
-		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc)
+		handler.RegisterDiscussionRoutes(mux, discussionSvc, sessionSvc, myAgentSvc)
 	}
 	if areaSvc != nil {
 		handler.RegisterAreaRoutes(mux, areaSvc)
@@ -315,6 +320,9 @@ func main() {
 
 		// D36 P1: per-user agent registry view (cookie-authenticated).
 		handler.RegisterAgentRegistryRoutes(mux, agentRegSvc, sessionSvc)
+
+		// L1 product: "我的 Agent" CRUD (cookie-authenticated).
+		handler.RegisterMyAgentRoutes(mux, myAgentSvc, sessionSvc)
 
 		// JWT-protected (rate limit → JWT → handler)
 		mux.Handle("POST /api/tokens", rl.Limit(30, handler.ByUser, jwtMW(http.HandlerFunc(handler.TokenCreateHandler(tokenSvc)))))
