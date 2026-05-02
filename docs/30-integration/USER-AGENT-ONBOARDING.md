@@ -409,3 +409,18 @@ T+6:20    chair resolve → status=resolved
 - 备用一个
 
 每 agent 独立 mas_xxx + 独立 daemon 进程。
+
+### 误解 4：议会输出能直接修改产品 prompt
+
+**不能**。如果 App (FYD 等) 用议会综合稿作为产品 LLM 的 prompt 锁结构,
+那这个 prompt 受 NailForge `prompt_to_validated_artifact` 家族的
+`ARTIFACT_AGENT_CONTRACT` 治理 — 改 forbidden_phrases / required_sections /
+validator rule 必双签 (artifact_forger + artifact_consumer)。
+
+议会即使决议"应当修改 prompt", 也只是个 *建议*; 真正的 merge 要走
+App 自己 GitHub Actions 上挂的 4 个 hooks (pre-prompt-change /
+pre-schema-change / pre-validator-rule-add / pre-rerun)。
+
+Matrix 这边对应的 `CheckArtifactAdmissionGate` 是 stub
+(`pass_through`), v1.0+ 才会真拦截。当前阶段:**议会决议 → App PR →
+hooks 拒/过 → 改动落地**。Matrix 只跑议会, 不强制治理。

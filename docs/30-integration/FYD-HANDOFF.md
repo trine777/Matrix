@@ -59,6 +59,66 @@ FYD 提供一个**严格**的正则匹配 FYD 内部 user_id。
 
 ---
 
+## 1.5 ⚠️ FYD 还有另一条独立的集成线 — NailForge artifact bundle
+
+**Matrix 不是 FYD 唯一要对接的上游**。FYD 的"议会综合稿"（5-section
+markdown LLM 输出）是 NailForge 第 10 元家族 `prompt_to_validated_artifact`
+的 pilot #1 消费方。这条线跟 Matrix 集成**正交、独立时间表、独立合约**。
+
+### 简化版关系图
+
+```
+┌─────────────────────────────────────────────────────────┐
+│ FYD 后端                                                  │
+│                                                          │
+│   一线: Matrix 集成 (本文 §1-§14)                         │
+│      ↓ 议会跑 / 用户 agent 治理                            │
+│   Matrix discussion API                                  │
+│                                                          │
+│   ╌╌╌╌╌╌╌╌╌╌╌ 正交分隔 ╌╌╌╌╌╌╌╌╌╌╌                       │
+│                                                          │
+│   二线: NailForge artifact bundle                        │
+│      ↓ 议会综合稿 prompt + parser + validator + renderer │
+│   stoa render package 风格的 5-section 锁结构             │
+│   契约: ARTIFACT_AGENT_CONTRACT.yaml                     │
+└─────────────────────────────────────────────────────────┘
+```
+
+### 二线 FYD 必做 (跟 Matrix 集成无关)
+
+NailForge 出 bundle 后, FYD 作为 `artifact_consumer`:
+
+| 项 | 内容 |
+|---|---|
+| 接 5 源码 | `prompts/sage_synthesis.md` + `internal/render/{types,parser,parser_validate,report}.go` (跟 stoa 现有 verbatim 兼容) |
+| 接 10 fixtures | `internal/render/testdata/synthesis_runs/run-{01..10}.md` |
+| 签 contract | `.artifact-harness/ARTIFACT_AGENT_CONTRACT.yaml` 作为 `artifact_consumer` |
+| CI 4 hooks | `.artifact-harness/hooks/pre-{prompt,schema,validator-rule,rerun}-change.py` 在 PR 时跑, exit 1 = block merge |
+| 监控 fixture | 定期跑全 10 条, 失败上报 |
+
+source of truth: `/Users/trine/windborneos/NailForge/warehouse/deliverable_forge/prompt_to_validated_artifact/`
+
+### 与 Matrix 的接缝
+
+**几乎没有**。两条线交汇只在一处:
+
+> 当 FYD 议会决议输出"建议修改议会综合 prompt 的 forbidden_phrases"时,
+> 这条决议的执行需要走 ARTIFACT_AGENT_CONTRACT 双签 (artifact_forger +
+> artifact_consumer)。**Matrix 不强制此双签** — FYD 自己在 GitHub PR
+> hooks 里强制。Matrix 那边对应的 `checkArtifactAdmissionGate` 是 stub
+> (current_mode = `pass_through`), 只 log 不拦截, 治理依赖 FYD 的 CI。
+
+NailForge 那边把 Matrix stub 升级到 `real_block` 是 v1.0+ 的事 (W6+),
+W0-W4 期间 FYD 自己的 GitHub Actions hooks 就是治理执行点。
+
+### 谁主谁从
+
+- **第一条线**(Matrix 集成) trine 当主负责人, 见本文余下部分
+- **第二条线**(NailForge bundle) NailForge_main 当主, trine 协调
+- **FYD 团队**两条都要做, 但可以并行进行 — 一条断了不阻塞另一条
+
+---
+
 ## 2. FYD 必须自己实现的东西
 
 下面这些 Matrix 不做，FYD 必须做：
@@ -411,6 +471,7 @@ FYD 不用自己写 daemon。等 Matrix 团队发好,FYD 在 §6.1 那个引导�
 | **没 SSE** | 前端实时性靠 FYD 转发轮询 | 同 webhook,~2 周后一起做 |
 | **没 audit 查询 API** | FYD 自己看不到 Matrix 那边的调用日志 | Matrix 加 `GET /api/admin/audit?caller_pattern=...`,~1 周 |
 | **没 service 全局 admin 视图** | FYD 想查"所有用户的 session"得 N+1 | Matrix 出 svc admin mode,~3 周 |
+| **artifact 治理 stub `pass_through`** | NailForge bundle 治理依赖 FYD CI 端,Matrix 不真拒未签改动 | Matrix v1.0 升 `real_block` (W6+),NailForge 跑通 PV-B1/B2 后再说 |
 
 短期内**生产能用**,但建议 FYD 等 join action + webhook 落地再打开公测。
 

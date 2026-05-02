@@ -558,6 +558,18 @@ These don't block dev, but block scaling. Plan around them.
 | **No bulk admin view** | Admin dashboard N+1 | Admin calls go through `caller_pattern: ".*"` mode if approved |
 | **No agent-token rotation API** | Lost secret = delete + recreate | Frontend exposes "rotate" as delete-create |
 | **No daemon fail-over** | If user's daemon offline, agent silent | Add heartbeat alerting at app level |
+| **Artifact governance stub is `pass_through`** | If a downstream consumer (e.g. NailForge `prompt_to_validated_artifact` family pilot = fyd_council) wants Matrix to enforce `ARTIFACT_AGENT_CONTRACT` double-signature on prompt / validator changes, today Matrix only logs — it doesn't block | Treat artifact governance as the consumer's responsibility (CI hooks); Matrix stub `CheckArtifactAdmissionGate` is `current_mode=pass_through` until v1.0+. NailForge family family_map.yaml is the source of truth |
+
+> ### What Matrix is NOT
+>
+> Matrix doesn't own the artifact-discipline pattern that downstream
+> products (FYD's council synthesis, future copywriters / report
+> generators) follow when LLMs produce structured outputs. That's
+> NailForge `prompt_to_validated_artifact` family. Matrix only provides
+> a future hook (`CheckArtifactAdmissionGate`, currently pass-through)
+> for those products to install runtime double-signature enforcement
+> when they're ready. The bundle (prompt + types + parser + validator
+> + renderer + fixtures) lives in the consumer's repo, not Matrix's.
 
 ---
 
