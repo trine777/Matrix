@@ -155,12 +155,17 @@ docker run --rm -i postgres:17 pg_restore --list < backups/test-*.dump | head
 
 Backups go to `backups/` which is **gitignored** — do NOT commit dumps.
 
-### 4.2 Scheduled backups (TODO)
+### 4.2 Scheduled backups — Weekly → R2
 
-Not yet implemented. Options:
-- **GitHub Actions** weekly: cron → `fly proxy` → `pg_dump` → upload to R2/S3
-- **Fly scheduled machine** with pg_dump binary + cloud CLI
-- Requires secret `BACKUP_R2_KEY` etc. Not set.
+Implemented via `.github/workflows/backup.yml`:
+- Cron: Monday 03:00 UTC
+- Flow: `fly proxy` → `pg_dump` → upload to Cloudflare R2
+- Retention: 90 days (auto-prune)
+- Cost: $0/month (within R2 free tier)
+
+Setup guide: [`./backup-r2-setup.md`](./backup-r2-setup.md) (one-time secrets + bucket).
+
+Manual trigger: Actions tab → "DB Backup" → Run workflow.
 
 ---
 
@@ -199,14 +204,15 @@ See `memory/project_migration_pipeline_incident.md` for the 2026-04-15 incident 
 
 ### Open
 
-- [ ] Off-site automated backups (R2/S3)
 - [ ] Cross-region standby replica
-- [ ] Monthly restore drill cadence
-- [ ] Retention extended beyond Fly's 5-day default
+- [ ] Monthly restore drill cadence (schedule)
+- [ ] Rotate `BACKUP_DB_URL` secret (6-month cadence)
 
 ### Closed
 
 - [x] `[deploy] release_command` wired (PR #35, 2026-04-17)
+- [x] Migrations 014/015 idempotent (PR #36, 2026-04-17)
+- [x] Off-site R2 backup workflow + 90-day retention (PR #37, 2026-04-17)
 - [x] `scripts/migrate.sh` committed (2b61131)
 - [x] Dockerfile has postgresql17-client (2b61131)
 
