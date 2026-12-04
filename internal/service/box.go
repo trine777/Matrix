@@ -1,5 +1,17 @@
 package service
 
+// Deprecated: Matrix Box is frozen (2026-12-04).
+//
+// It duplicates box-model and the long-term plan is to move artifact storage
+// behind an internal port backed by box-model. Do NOT add new capabilities or
+// endpoints here. Existing behaviour must stay stable because three in-repo
+// consumers depend on it:
+//   - area flows        (area.go StoreItem)
+//   - discussion attachments (box_items.content, migrations 025/027)
+//   - attestation       (box summary)
+//
+// Migration plan: docs/_process/ops/2026-12-04-box-deprecation.md
+
 import (
 	"context"
 	"crypto/sha256"
@@ -19,18 +31,18 @@ type ListItemsFilter struct {
 	Until          *time.Time
 	Latest         bool // if true, return only the latest revision per dedup key
 	Offset         int
-	Limit          int // default 50
+	Limit          int               // default 50
 	RefFilters     map[string]string // ref.* generic source_ref filtering
 	IncludeContent bool              // if true, include content in list response
 }
 
 // BoxSummary is the aggregated view returned by GET /api/box/{box_id}/summary.
 type BoxSummary struct {
-	BoxID          string            `json:"box_id"`
-	TotalItems     int               `json:"total_items"`
-	ByRoom         map[string]int    `json:"by_room"`
-	ByNode         map[string]int    `json:"by_node"`
-	LatestStoredAt *time.Time        `json:"latest_stored_at,omitempty"`
+	BoxID          string         `json:"box_id"`
+	TotalItems     int            `json:"total_items"`
+	ByRoom         map[string]int `json:"by_room"`
+	ByNode         map[string]int `json:"by_node"`
+	LatestStoredAt *time.Time     `json:"latest_stored_at,omitempty"`
 }
 
 // BoxStore abstracts persistence for Box's own 3 tables.

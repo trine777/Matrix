@@ -1,3 +1,7 @@
+> **位置变更（2026-12-04）**：本目录原为仓库根目录的 `agent-worker/`，已移入 `apps/`。
+> 它是用 Matrix 做的一个**示例应用**（SEO 文章生成），不属于治理运行时；
+> `docs/10-identity/D34-admin-endpoint-auth.md` 中的旧路径即指此处。
+
 # Matrix Agent Worker
 
 Contract-driven AI agent that executes Matrix room tasks via Kimi k2.5 with web search.
