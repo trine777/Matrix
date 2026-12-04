@@ -2,19 +2,21 @@ package service
 
 import (
 	"context"
+
 	crand "crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/windborneos/matrix/internal/errs"
 	"io"
 	"log/slog"
-	"sort"
-	"sync/atomic"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/windborneos/matrix/internal/engine"
@@ -54,14 +56,15 @@ func init() {
 	}
 }
 
-// Domain errors specific to Plugin API.
+// Domain errors specific to Plugin API — aliases into internal/errs so
+// extracted packages share the same sentinels.
 var (
-	ErrUnauthorized    = errors.New("unauthorized")
-	ErrForbidden       = errors.New("forbidden")
-	ErrGone            = errors.New("gone")
-	ErrConflict        = errors.New("conflict")
-	ErrIdempotencyHit  = errors.New("idempotency hit")
-	ErrIdempotencyMiss = errors.New("idempotency conflict")
+	ErrUnauthorized    = errs.ErrUnauthorized
+	ErrForbidden       = errs.ErrForbidden
+	ErrGone            = errs.ErrGone
+	ErrConflict        = errs.ErrConflict
+	ErrIdempotencyHit  = errs.ErrIdempotencyHit
+	ErrIdempotencyMiss = errs.ErrIdempotencyMiss
 )
 
 // ContextFetchResult represents the outcome of a context fetch operation.
@@ -158,7 +161,7 @@ type RoomDefInfo struct {
 	QualityGates      json.RawMessage
 	// F1 变律: optional evolution block from room.evolution.
 	// Empty/nil = legacy routing (pre_route_enabled implicitly false).
-	Evolution         json.RawMessage
+	Evolution json.RawMessage
 }
 
 // RoomDefinition is an alias for backward compatibility with VarianceBridge
@@ -317,18 +320,18 @@ type FinishNodePersist struct {
 	FailureReasons []string
 
 	// common
-	CurrentNode string          // node that just finished (for per-node gate_status keying)
+	CurrentNode string // node that just finished (for per-node gate_status keying)
 	GateResult  json.RawMessage
 }
 
 type ResumeParams struct {
-	Branch      string // "success", "soft_failure", "hard_failure"
-	InstanceID  string
-	AgentID     string
-	SeatID      string
-	SeatTTL     int
-	GracePeriod int
-	TaskID      string
+	Branch        string // "success", "soft_failure", "hard_failure"
+	InstanceID    string
+	AgentID       string
+	SeatID        string
+	SeatTTL       int
+	GracePeriod   int
+	TaskID        string
 	FailureReason string // for soft/hard failure
 }
 
@@ -364,12 +367,12 @@ type RequestPluginResp struct {
 }
 
 type EnterRoomReq struct {
-	RoomDefinitionID    string `json:"room_definition_id"`
-	TaskID              string `json:"task_id"`
-	AgentID             string `json:"agent_id"`
-	EnterRoomRequestID  string `json:"enter_room_request_id"`
-	IntentHint          string `json:"intent_hint,omitempty"`
-	PathHint            string `json:"path_hint,omitempty"`
+	RoomDefinitionID   string `json:"room_definition_id"`
+	TaskID             string `json:"task_id"`
+	AgentID            string `json:"agent_id"`
+	EnterRoomRequestID string `json:"enter_room_request_id"`
+	IntentHint         string `json:"intent_hint,omitempty"`
+	PathHint           string `json:"path_hint,omitempty"`
 
 	// Executor is the agent runtime self-identifying its kind so Matrix can
 	// enforce task.executor_mode='required' routing. Typical values: "claude-code",
@@ -484,13 +487,13 @@ type SubmitArtifactReq struct {
 	// Attestation — required when the room has attestation.required=true.
 	// See attestation.go for contract. Closes the trust gap where an agent
 	// could submit shape-valid JSON without actually consulting any skill.
-	Attestation     *Attestation    `json:"attestation,omitempty"`
+	Attestation *Attestation `json:"attestation,omitempty"`
 	// Header-sourced identity; populated by the HTTP handler from request
 	// headers so service layer can cross-check against Attestation fields.
 	// Not part of the on-wire JSON body.
-	HeaderCallerID  string          `json:"-"`
-	HeaderFramework string          `json:"-"`
-	HeaderModel     string          `json:"-"`
+	HeaderCallerID  string `json:"-"`
+	HeaderFramework string `json:"-"`
+	HeaderModel     string `json:"-"`
 }
 
 // AuditMeta is the D29 Phase 1 declarative audit record for implementation-type
@@ -608,7 +611,7 @@ type SubmitArtifactResp struct {
 }
 
 type ExecutionSummary struct {
-	ExecutionMode    string   `json:"execution_mode"`              // official_skill | external_agent | human | mixed
+	ExecutionMode    string   `json:"execution_mode"` // official_skill | external_agent | human | mixed
 	UsedSkills       []string `json:"used_skills"`
 	UsedTools        []string `json:"used_tools,omitempty"`
 	UpstreamConsumed []string `json:"upstream_consumed,omitempty"`
@@ -640,18 +643,18 @@ type DeployVerifyProbe struct {
 }
 
 type FinishNodeResp struct {
-	Result           string              `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
-	InstanceID       string              `json:"instance_id"`
-	TaskID           string              `json:"task_id"`
-	RoomDefinitionID string              `json:"room_definition_id"`
-	NextContract     *TaskContract       `json:"next_contract,omitempty"`
-	RetryCount       int                 `json:"retry_count,omitempty"`
-	MaxRetries       int                 `json:"max_retries,omitempty"`
-	FailureReasons   []string            `json:"failure_reasons,omitempty"`
-	ReviewInfo       json.RawMessage     `json:"review_info,omitempty"`
-	BlockedReason    string              `json:"blocked_reason,omitempty"`
-	ProcessGate      *ProcessGateResult  `json:"process_gate,omitempty"`
-	QualityGate      *QualityGateResult  `json:"quality_gate,omitempty"`
+	Result           string             `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
+	InstanceID       string             `json:"instance_id"`
+	TaskID           string             `json:"task_id"`
+	RoomDefinitionID string             `json:"room_definition_id"`
+	NextContract     *TaskContract      `json:"next_contract,omitempty"`
+	RetryCount       int                `json:"retry_count,omitempty"`
+	MaxRetries       int                `json:"max_retries,omitempty"`
+	FailureReasons   []string           `json:"failure_reasons,omitempty"`
+	ReviewInfo       json.RawMessage    `json:"review_info,omitempty"`
+	BlockedReason    string             `json:"blocked_reason,omitempty"`
+	ProcessGate      *ProcessGateResult `json:"process_gate,omitempty"`
+	QualityGate      *QualityGateResult `json:"quality_gate,omitempty"`
 }
 
 type HeartbeatReq struct {
@@ -697,16 +700,16 @@ type ForceReleaseSeatResp struct {
 
 // TaskContract is the runtime contract given to an agent for a node.
 type TaskContract struct {
-	TaskID               string              `json:"task_id"`
-	InstanceID           string              `json:"instance_id"`
-	RoomDefinitionID     string              `json:"room_definition_id"`
-	CurrentNode          TaskContractNode    `json:"current_node"`
-	Cell                 TaskContractCell    `json:"cell"`
-	Input                TaskContractInput   `json:"input"`
-	Constraints          TaskContractConstr  `json:"constraints"`
-	Runtime              TaskContractRuntime `json:"runtime"`
-	PreviousQualityGate  *QualityGateResult  `json:"previous_quality_gate,omitempty"`
-	MCPs                 []MCPBrief          `json:"mcps,omitempty"`
+	TaskID              string              `json:"task_id"`
+	InstanceID          string              `json:"instance_id"`
+	RoomDefinitionID    string              `json:"room_definition_id"`
+	CurrentNode         TaskContractNode    `json:"current_node"`
+	Cell                TaskContractCell    `json:"cell"`
+	Input               TaskContractInput   `json:"input"`
+	Constraints         TaskContractConstr  `json:"constraints"`
+	Runtime             TaskContractRuntime `json:"runtime"`
+	PreviousQualityGate *QualityGateResult  `json:"previous_quality_gate,omitempty"`
+	MCPs                []MCPBrief          `json:"mcps,omitempty"`
 }
 
 type TaskContractNode struct {
@@ -750,7 +753,7 @@ type UpstreamArtifactRef struct {
 
 type TaskContractInput struct {
 	TaskInput         json.RawMessage                `json:"task_input"`
-	UpstreamArtifacts map[string]UpstreamArtifactRef  `json:"upstream_artifacts,omitempty"`
+	UpstreamArtifacts map[string]UpstreamArtifactRef `json:"upstream_artifacts,omitempty"`
 }
 
 type TaskContractConstr struct {
@@ -781,10 +784,10 @@ type PluginService struct {
 	store            PluginStore
 	defaultSeatTTL   int
 	defaultSeatGrace int
-	areaFlowTrigger  AreaFlowTrigger  // optional
-	areaMCPProvider  AreaMCPProvider   // optional
-	auditSvc         *AuditService    // optional, v0.1a
-	variance         *VarianceBridge  // optional, F1; nil = legacy routing
+	areaFlowTrigger  AreaFlowTrigger // optional
+	areaMCPProvider  AreaMCPProvider // optional
+	auditSvc         *AuditService   // optional, v0.1a
+	variance         *VarianceBridge // optional, F1; nil = legacy routing
 }
 
 // SetVarianceBridge injects the F1 routing-governance bridge.
@@ -1076,10 +1079,10 @@ type QualityPolicy struct {
 	ForbiddenTools  []string
 	BoundSkills     []string
 	HardRules       []HardRule
-	AssessmentMode  string              // shadow | enforced | skip
+	AssessmentMode  string // shadow | enforced | skip
 	Threshold       int
 	Dimensions      []QualityDimension
-	RiskAdjustments map[string]int      // risk_level → threshold delta
+	RiskAdjustments map[string]int // risk_level → threshold delta
 }
 
 var nodeGatePolicies = map[string]*QualityPolicy{
@@ -1445,9 +1448,9 @@ func callQualityGateService(artifactContent json.RawMessage, policy *QualityPoli
 	}
 
 	var svcResp struct {
-		Score          int            `json:"score"`
+		Score           int            `json:"score"`
 		DimensionScores map[string]int `json:"dimension_scores"`
-		Feedback       string         `json:"feedback"`
+		Feedback        string         `json:"feedback"`
 	}
 	if err := json.Unmarshal(body, &svcResp); err != nil {
 		return assessmentResult{}, err
@@ -2571,7 +2574,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				RetryCount:     newRetryCount,
 				FailureReasons: gateReasons,
 				CurrentNode:    inst.CurrentNode,
-			GateResult:     gateResultJSON,
+				GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -2596,7 +2599,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				FailureReasons: gateReasons,
 				BlockedReason:  cfResult.Reason,
 				CurrentNode:    inst.CurrentNode,
-			GateResult:     gateResultJSON,
+				GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -2625,7 +2628,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 				SeatID:         seatID,
 				FailureReasons: append(gateReasons, cfResult.Reason),
 				CurrentNode:    inst.CurrentNode,
-			GateResult:     gateResultJSON,
+				GateResult:     gateResultJSON,
 			}); err != nil {
 				return nil, err
 			}
@@ -2819,13 +2822,13 @@ func (s *PluginService) ResumeInstance(ctx context.Context, req ResumeInstanceRe
 	}
 
 	params := ResumeParams{
-		Branch:      cfResult.Status,
-		InstanceID:  req.InstanceID,
-		AgentID:     req.AgentID,
-		SeatID:      seatID,
-		SeatTTL:     seatTTL,
-		GracePeriod: seatGrace,
-		TaskID:      inst.TaskID,
+		Branch:        cfResult.Status,
+		InstanceID:    req.InstanceID,
+		AgentID:       req.AgentID,
+		SeatID:        seatID,
+		SeatTTL:       seatTTL,
+		GracePeriod:   seatGrace,
+		TaskID:        inst.TaskID,
 		FailureReason: cfResult.Reason,
 	}
 
@@ -3291,7 +3294,12 @@ func (s *PluginService) buildContract(
 		},
 		Input: TaskContractInput{
 			// Only first node gets raw task input. Subsequent nodes work from upstream artifacts.
-			TaskInput:         func() json.RawMessage { if currentStep.Position == 0 { return taskInput }; return nil }(),
+			TaskInput: func() json.RawMessage {
+				if currentStep.Position == 0 {
+					return taskInput
+				}
+				return nil
+			}(),
 			UpstreamArtifacts: upstreamArtifacts,
 		},
 		Constraints: TaskContractConstr{
