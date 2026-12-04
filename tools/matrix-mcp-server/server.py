@@ -7,6 +7,7 @@ Identity: caller_id × framework × model (no fake agent_id).
 import asyncio
 import json
 import logging
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -15,6 +16,7 @@ import yaml
 from mcp.server.fastmcp import FastMCP
 
 from matrix_client import MatrixClient
+from settings import SettingsError, resolve_matrix_settings
 
 # --- Config ---
 
@@ -22,8 +24,11 @@ CONFIG_PATH = Path(__file__).parent / "config.yaml"
 with open(CONFIG_PATH) as f:
     CONFIG = yaml.safe_load(f)
 
-MATRIX_BASE = CONFIG["matrix"]["base_url"]
-ADMIN_SECRET = CONFIG["matrix"]["admin_secret"]
+try:
+    MATRIX_BASE, ADMIN_SECRET = resolve_matrix_settings(CONFIG)
+except SettingsError as exc:
+    print(f"[matrix-mcp] {exc}", file=sys.stderr)
+    raise SystemExit(2)
 HB_INTERVAL = CONFIG["heartbeat"]["interval"]
 HB_ENABLED = CONFIG["heartbeat"]["enabled"]
 
