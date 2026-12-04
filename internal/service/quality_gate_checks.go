@@ -98,6 +98,14 @@ func RunQualityGateChecks(
 					fmt.Sprintf("%s.%s: %s", g.GateID, name, detail))
 			}
 		}
+		if gatePassed && len(g.Commands) > 0 {
+			cmdOK, cmdReasons, failedCmds := runGateCommands(g.GateID, g.Commands, content)
+			if !cmdOK {
+				gatePassed = false
+				reasons = append(reasons, cmdReasons...)
+				eval.FailedChecks = append(eval.FailedChecks, failedCmds...)
+			}
+		}
 		eval.Passed = gatePassed
 		evaluations = append(evaluations, eval)
 		if !gatePassed {
@@ -111,6 +119,9 @@ type qualityGateDecl struct {
 	GateID    string   `json:"gate_id"`
 	AppliesTo []string `json:"applies_to"`
 	Checks    []string `json:"checks"`
+	// Commands are external validators (P1.2). They run only after the
+	// named checks above pass, and only if the binary is allowlisted.
+	Commands []qualityCommandDecl `json:"commands,omitempty"`
 }
 
 func stringInList(xs []string, s string) bool {
