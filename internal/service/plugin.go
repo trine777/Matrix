@@ -391,6 +391,7 @@ type EnterRoomResp struct {
 	PathResolution   json.RawMessage `json:"path_resolution"`
 	Contract         *TaskContract   `json:"contract"`
 	Recovered        bool            `json:"recovered,omitempty"` // D21: true when returning existing instance
+	TraceID          string          `json:"trace_id,omitempty"`
 }
 
 // D21: Protocol v2 types
@@ -608,6 +609,7 @@ type SubmitArtifactResp struct {
 	InstanceID       string `json:"instance_id"`
 	TaskID           string `json:"task_id"`
 	RoomDefinitionID string `json:"room_definition_id"`
+	TraceID          string `json:"trace_id,omitempty"`
 }
 
 type ExecutionSummary struct {
@@ -643,6 +645,7 @@ type DeployVerifyProbe struct {
 }
 
 type FinishNodeResp struct {
+	TraceID          string             `json:"trace_id,omitempty"`
 	Result           string             `json:"result"` // next_node / pending_review / approved / retry / blocked / failed
 	InstanceID       string             `json:"instance_id"`
 	TaskID           string             `json:"task_id"`
@@ -700,6 +703,7 @@ type ForceReleaseSeatResp struct {
 
 // TaskContract is the runtime contract given to an agent for a node.
 type TaskContract struct {
+	TraceID             string              `json:"trace_id,omitempty"`
 	TaskID              string              `json:"task_id"`
 	InstanceID          string              `json:"instance_id"`
 	RoomDefinitionID    string              `json:"room_definition_id"`
