@@ -24,7 +24,7 @@ Owner: `trine`
 | [`10-identity/`](./10-identity/) | **身份**：三元组 / RBAC / 审计链 / ACL | placeholder（D27/D28/D30 待落地） |
 | [`20-protocol/`](./20-protocol/) | **协议**：Room / Skill / Node / Flow / Box · manifest 描述语言 | concept-model · contracts · nail-protocol · system-engineering · api-rules · data-ownership · area · room-compiler |
 | [`30-integration/`](./30-integration/) | **接入**：外部 agent / human 进 Matrix | D21 plugin protocol v2 · D22 elemental MCP · D33 claude-code plugin · cockpit |
-| [`40-governance/`](./40-governance/) | **治理**：质量门 · attestation · routing | D19 intent flow steering · F1 变律 (bianlu-routing) |
+| [`40-governance/`](./40-governance/) | **治理**：质量门 · attestation · routing | D19 intent flow steering · F1 变律 (bianlu-routing) · P1.2 外挂命令门 · P1.3 World Model 结构门 |
 | [`50-evolution/`](./50-evolution/) | **演化**：自编译 · Hibernation · meta-room | F2 化律 (huayu) |
 
 ---

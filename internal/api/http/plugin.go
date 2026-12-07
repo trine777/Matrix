@@ -62,6 +62,8 @@ func (h *pluginHandler) enterRoom(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err)
 		return
 	}
+	noteTraceRefs(r.Context(), "task_id", resp.TaskID, "instance_id", resp.InstanceID,
+		"room_definition_id", resp.RoomDefinitionID, "seat_id", resp.SeatID)
 	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -76,6 +78,7 @@ func (h *pluginHandler) getContract(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "instance_id required")
 		return
 	}
+	noteTraceRefs(r.Context(), "instance_id", instanceID)
 	resp, err := h.svc.GetContract(r.Context(), instanceID)
 	if err != nil {
 		writePluginError(w, err)
@@ -102,11 +105,13 @@ func (h *pluginHandler) submitArtifact(w http.ResponseWriter, r *http.Request) {
 	req.HeaderCallerID = strings.TrimSpace(r.Header.Get("X-Caller-ID"))
 	req.HeaderFramework = firstNonEmpty(r.Header.Get("X-Framework"), r.Header.Get("X-Agent-Framework"))
 	req.HeaderModel = firstNonEmpty(r.Header.Get("X-Model"), r.Header.Get("X-Agent-Model"))
+	noteTraceRefs(r.Context(), "instance_id", req.InstanceID, "node_id", req.NodeID)
 	resp, err := h.svc.SubmitArtifact(r.Context(), req)
 	if err != nil {
 		writePluginError(w, err)
 		return
 	}
+	noteTraceRefs(r.Context(), "task_id", resp.TaskID, "artifact_id", resp.ArtifactID)
 	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -121,11 +126,13 @@ func (h *pluginHandler) finishNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON")
 		return
 	}
+	noteTraceRefs(r.Context(), "instance_id", req.InstanceID)
 	resp, err := h.svc.FinishNode(r.Context(), req)
 	if err != nil {
 		writePluginError(w, err)
 		return
 	}
+	noteTraceRefs(r.Context(), "task_id", resp.TaskID, "result", resp.Result)
 	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }

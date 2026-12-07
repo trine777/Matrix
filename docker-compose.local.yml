@@ -1,0 +1,44 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: matrix
+      POSTGRES_USER: matrix
+      POSTGRES_PASSWORD: matrix
+    ports:
+      - "127.0.0.1:5439:5432"
+    volumes:
+      - matrix_local_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U matrix"]
+      interval: 3s
+      retries: 10
+
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8090:8000"
+    environment:
+      DATABASE_URL: postgres://matrix:matrix@postgres:5432/matrix?sslmode=disable
+      PORT: "8000"
+      LOG_FORMAT: json
+      LOG_LEVEL: info
+      REAPER_INTERVAL: "10"
+      SHUTDOWN_TIMEOUT: "15"
+      MATRIX_DEPLOY_TOKEN: "local-dev-token"
+      MATRIX_ADMIN_TOKEN: "wbos-local-admin-token"
+      MATRIX_ADMIN_AUTH_MODE: "enforce"
+      JWT_SECRET: "wbos-local-jwt-secret-change-in-prod"
+      MATRIX_WM_URL: "http://host.docker.internal:3001"
+      MATRIX_VARIANCE_FEEDBACK_ENABLED: "true"
+      MATRIX_VARIANCE_ER_ENABLED: "true"
+      MATRIX_VARIANCE_METRICS_ENABLED: "true"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["/bin/sh", "-c", "/app/scripts/migrate.sh && exec matrix-api"]
+
+volumes:
+  matrix_local_pgdata:

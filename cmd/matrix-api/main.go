@@ -175,6 +175,13 @@ func main() {
 		pluginSvc.SetAuditService(auditSvc)
 		tokenSvc.SetAuditService(auditSvc)
 
+		// WM → Matrix structural gate. Unset MATRIX_WM_URL → world_model
+		// gates run advisory-only with a "not configured" warning.
+		if wmClient := service.NewWorldModelClientFromEnv(); wmClient != nil {
+			pluginSvc.SetWorldModelClient(wmClient)
+			slog.Info("world-model gate client configured", "url", wmClient.BaseURL)
+		}
+
 		cockpitStore := pgstore.NewCockpitStore(pool)
 		cockpitSvc = service.NewCockpitService(cockpitStore)
 		// COCKPIT_PUBLIC=true bypasses area-admin check (test env).
@@ -247,6 +254,15 @@ func main() {
 	handler.RegisterAdminRoutes(mux, adminSvc, adminMW)
 	handler.RegisterServiceTokenAdminRoutes(mux, svcTokenSvc, adminMW)
 	handler.RegisterPluginRoutes(mux, pluginSvc)
+	// RSN-022 follow-up: persist plugin calls by trace_id + read-only
+	// timeline query (admin_access_log ∪ matrix_trace_events).
+	if pool != nil {
+		traceStore := pgstore.NewTraceStore(pool)
+		handler.SetPluginTraceRecorder(traceStore)
+		handler.RegisterTraceRoutes(mux, traceStore, adminMW)
+	} else {
+		handler.RegisterTraceRoutes(mux, nil, adminMW)
+	}
 	handler.RegisterReviewRoutes(mux, reviewSvc)
 	handler.RegisterDeployRoutes(mux, deploySvc, cfg.DeployToken)
 	handler.RegisterEvolveRoutes(mux, evolveSvc, adminMW)

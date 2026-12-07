@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/windborneos/matrix/internal/service"
 	pgstore "github.com/windborneos/matrix/internal/store/postgres"
 )
 
@@ -95,6 +96,7 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 			}
 
 			// Always emit an audit row (success or failure).
+			rec := &statusRecorder{ResponseWriter: w}
 			defer func() {
 				go writeAdminAuditAsync(cfg.AuditStore, pgstore.AdminAccessLogEntry{
 					TraceID:    traceID,
@@ -105,6 +107,7 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 					Path:       r.URL.Path,
 					AuthMode:   string(mode),
 					AuthOK:     authOK,
+					StatusCode: rec.status,
 					RemoteAddr: r.RemoteAddr,
 					UserAgent:  r.UserAgent(),
 				})
@@ -118,7 +121,7 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 					"remote", r.RemoteAddr,
 					"ua", r.UserAgent())
 				if mode == AdminAuthModeEnforce {
-					writeError(w, http.StatusUnauthorized, "invalid admin token")
+					writeError(rec, http.StatusUnauthorized, "invalid admin token")
 					return
 				}
 				// warn mode: pass through
@@ -128,7 +131,9 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 					"caller_id", caller, "framework", fw, "model", model)
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(rec, r.WithContext(service.WithTraceAttribution(r.Context(), service.TraceAttribution{
+				TraceID: traceID, CallerID: caller, Framework: fw, Model: model,
+			})))
 		})
 	}
 }

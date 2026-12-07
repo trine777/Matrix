@@ -220,6 +220,9 @@ func emitQualityGatesAndProfiles(gates []QualityGateDecl, profiles []ResolvedQua
 		if len(g.Config) > 0 {
 			m["config"] = g.Config
 		}
+		if len(g.WorldModel) > 0 {
+			m["world_model"] = g.WorldModel
+		}
 		out = append(out, m)
 	}
 

@@ -658,6 +658,9 @@ type FinishNodeResp struct {
 	BlockedReason    string             `json:"blocked_reason,omitempty"`
 	ProcessGate      *ProcessGateResult `json:"process_gate,omitempty"`
 	QualityGate      *QualityGateResult `json:"quality_gate,omitempty"`
+	// WorldModelGate carries wm health + advisories when the room declares
+	// world_model gates (soft mode never blocks; hard mode may).
+	WorldModelGate *WorldModelGateResult `json:"world_model_gate,omitempty"`
 }
 
 type HeartbeatReq struct {
@@ -702,6 +705,17 @@ type ForceReleaseSeatResp struct {
 }
 
 // TaskContract is the runtime contract given to an agent for a node.
+// LastAttempt is the node's most recent submission, surfaced on re-entry so
+// an agent can see what it produced last time instead of starting from zero
+// (ISSUE-004).
+type LastAttempt struct {
+	ArtifactID       string          `json:"artifact_id"`
+	ArtifactType     string          `json:"artifact_type,omitempty"`
+	ArtifactRevision int             `json:"artifact_revision"`
+	ContentHash      string          `json:"content_hash,omitempty"`
+	Content          json.RawMessage `json:"content,omitempty"`
+}
+
 type TaskContract struct {
 	TraceID             string              `json:"trace_id,omitempty"`
 	TaskID              string              `json:"task_id"`
@@ -713,6 +727,8 @@ type TaskContract struct {
 	Constraints         TaskContractConstr  `json:"constraints"`
 	Runtime             TaskContractRuntime `json:"runtime"`
 	PreviousQualityGate *QualityGateResult  `json:"previous_quality_gate,omitempty"`
+	LastAttempt         *LastAttempt        `json:"last_attempt,omitempty"`
+	LastGateFindings    []string            `json:"last_gate_findings,omitempty"`
 	MCPs                []MCPBrief          `json:"mcps,omitempty"`
 }
 
@@ -788,10 +804,17 @@ type PluginService struct {
 	store            PluginStore
 	defaultSeatTTL   int
 	defaultSeatGrace int
-	areaFlowTrigger  AreaFlowTrigger // optional
-	areaMCPProvider  AreaMCPProvider // optional
-	auditSvc         *AuditService   // optional, v0.1a
-	variance         *VarianceBridge // optional, F1; nil = legacy routing
+	areaFlowTrigger  AreaFlowTrigger  // optional
+	areaMCPProvider  AreaMCPProvider  // optional
+	auditSvc         *AuditService    // optional, v0.1a
+	variance         *VarianceBridge  // optional, F1; nil = legacy routing
+	wmClient         WorldModelClient // optional; world_model gates degrade to advisory-only when nil
+}
+
+// SetWorldModelClient injects the world-model client used by world_model
+// quality gates. Nil-safe.
+func (s *PluginService) SetWorldModelClient(c WorldModelClient) {
+	s.wmClient = c
 }
 
 // SetVarianceBridge injects the F1 routing-governance bridge.
@@ -889,6 +912,26 @@ func generateID(prefix string) string {
 	b := make([]byte, 12)
 	_, _ = crand.Read(b)
 	return prefix + hex.EncodeToString(b)
+}
+
+func dedupeStrings(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
 }
 
 func parseRetryPolicy(raw json.RawMessage) int {
@@ -2327,6 +2370,19 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 		}
 	}
 
+	// WM → Matrix structural gate: consult world-model guidance for gates
+	// that declare a world_model block. Soft mode only annotates; hard mode
+	// violations feed the same retry/fail branches as other gate reasons.
+	var wmGateResult *WorldModelGateResult
+	if gatePassed && artifact != nil && len(room.QualityGates) > 0 {
+		var wmReasons []string
+		wmGateResult, wmReasons = RunWorldModelGates(ctx, s.wmClient, inst.CurrentNode, room.QualityGates)
+		if wmGateResult != nil && !wmGateResult.Passed {
+			gatePassed = false
+			gateReasons = append(gateReasons, wmReasons...)
+		}
+	}
+
 	// Node Gate: process gate + hard rules (Phase 1a)
 	var processGateResult *ProcessGateResult
 	var qualityGateResult *QualityGateResult
@@ -2419,6 +2475,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 		"reasons":           gateReasons,
 		"process_gate":      processGateResult,
 		"quality_gate":      qualityGateResult,
+		"world_model_gate":  wmGateResult,
 		"execution_summary": req.ExecutionSummary,
 	})
 
@@ -2677,6 +2734,7 @@ func (s *PluginService) FinishNode(ctx context.Context, req FinishNodeReq) (*Fin
 	if resp != nil {
 		resp.ProcessGate = processGateResult
 		resp.QualityGate = qualityGateResult
+		resp.WorldModelGate = wmGateResult
 	}
 
 	// Record integrity epoch — only after gates passed AND persist succeeded.
@@ -3209,10 +3267,12 @@ func (s *PluginService) buildContract(
 		})
 	}
 
-	// Get artifact revision for current node.
+	// Get artifact revision + previous submission for current node (ISSUE-004).
 	artRev := 0
+	var latestArt *ArtifactInfo
 	if art, _ := s.store.GetLatestArtifact(ctx, instanceID, currentNodeID); art != nil {
 		artRev = art.ArtifactRevision
+		latestArt = art
 	}
 
 	// Get upstream artifacts: collect all previous nodes' artifacts, indexed by node_id.
@@ -3260,21 +3320,44 @@ func (s *PluginService) buildContract(
 	// Inject previous quality gate feedback for retry.
 	// gate_status is map[node_id] → gate_result. Read current node's last result.
 	var prevGate *QualityGateResult
+	var gateFindings []string
 	if retryCount > 0 && len(gateStatus) > 0 {
 		var perNode map[string]json.RawMessage
 		if json.Unmarshal(gateStatus, &perNode) == nil {
 			if nodeGate, ok := perNode[currentNodeID]; ok {
 				var gr struct {
+					Passed      bool               `json:"passed"`
+					Reasons     []string           `json:"reasons"`
 					QualityGate *QualityGateResult `json:"quality_gate"`
 				}
 				if json.Unmarshal(nodeGate, &gr) == nil {
 					prevGate = gr.QualityGate
+					gateFindings = append(gateFindings, gr.Reasons...)
+					if gr.QualityGate != nil {
+						gateFindings = append(gateFindings, gr.QualityGate.HardRuleViolations...)
+						if gr.QualityGate.Feedback != "" {
+							gateFindings = append(gateFindings, gr.QualityGate.Feedback)
+						}
+					}
 				}
 			}
 		}
 	}
+	gateFindings = dedupeStrings(gateFindings)
+
+	var lastAttempt *LastAttempt
+	if latestArt != nil {
+		lastAttempt = &LastAttempt{
+			ArtifactID:       latestArt.ArtifactID,
+			ArtifactType:     latestArt.ArtifactType,
+			ArtifactRevision: latestArt.ArtifactRevision,
+			ContentHash:      latestArt.ContentHash,
+			Content:          latestArt.Content,
+		}
+	}
 
 	contract := &TaskContract{
+		TraceID:          TraceAttributionFrom(ctx).TraceID,
 		TaskID:           taskID,
 		InstanceID:       instanceID,
 		RoomDefinitionID: roomDefID,
@@ -3316,6 +3399,8 @@ func (s *PluginService) buildContract(
 			WorkflowPath:     workflowPath,
 		},
 		PreviousQualityGate: prevGate,
+		LastAttempt:         lastAttempt,
+		LastGateFindings:    gateFindings,
 	}
 
 	// Inject area MCPs into contract (best-effort).

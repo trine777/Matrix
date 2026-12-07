@@ -76,6 +76,7 @@ func allRules() []validationRule {
 		{"is_final_is_last", "error", ruleIsFinalIsLast},
 		{"quality_gate_node_exists", "error", ruleQualityGateNodeExists},
 		{"quality_gate_layer_valid", "error", ruleQualityGateLayerValid},
+		{"quality_gate_world_model_valid", "error", ruleQualityGateWorldModelValid},
 		{"quality_profile_node_exists", "error", ruleQualityProfileNodeExists},
 		{"quality_profile_file_exists", "error", ruleQualityProfileFileExists},
 		{"gate_policy_on_nonfinal", "warning", ruleGatePolicyOnNonfinal},
@@ -341,6 +342,30 @@ func ruleQualityGateLayerValid(m *Manifest, _ string) *ValidationResult {
 			return vfail("quality_gate_layer_valid", "error",
 				fmt.Sprintf("quality_gate %q has invalid layer %q (must be structure|process|quality)", gate.GateID, gate.Layer),
 				fmt.Sprintf("quality_gates[%d].layer", gi))
+		}
+	}
+	return nil
+}
+
+// ruleQualityGateWorldModelValid checks the optional world_model block:
+// domain is required, mode must be soft|hard.
+func ruleQualityGateWorldModelValid(m *Manifest, _ string) *ValidationResult {
+	for gi, gate := range m.QualityGates {
+		if gate.WorldModel == nil {
+			continue
+		}
+		if d, _ := gate.WorldModel["domain"].(string); strings.TrimSpace(d) == "" {
+			return vfail("quality_gate_world_model_valid", "error",
+				fmt.Sprintf("quality_gate %q world_model.domain is required", gate.GateID),
+				fmt.Sprintf("quality_gates[%d].world_model.domain", gi))
+		}
+		if raw, ok := gate.WorldModel["mode"]; ok {
+			mode, _ := raw.(string)
+			if mode != "soft" && mode != "hard" {
+				return vfail("quality_gate_world_model_valid", "error",
+					fmt.Sprintf("quality_gate %q world_model.mode %v invalid (must be soft|hard)", gate.GateID, raw),
+					fmt.Sprintf("quality_gates[%d].world_model.mode", gi))
+			}
 		}
 	}
 	return nil

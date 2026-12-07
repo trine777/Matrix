@@ -122,6 +122,9 @@ type qualityGateDecl struct {
 	// Commands are external validators (P1.2). They run only after the
 	// named checks above pass, and only if the binary is allowlisted.
 	Commands []qualityCommandDecl `json:"commands,omitempty"`
+	// WorldModel consults world-model guidance (WM → Matrix gate). Evaluated
+	// separately by RunWorldModelGates because it needs ctx + network.
+	WorldModel *wmGateDecl `json:"world_model,omitempty"`
 }
 
 func stringInList(xs []string, s string) bool {
