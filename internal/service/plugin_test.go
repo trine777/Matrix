@@ -2217,3 +2217,77 @@ func TestRecordGateApproval_WrongSeat_Rejected(t *testing.T) {
 		t.Fatalf("expected ErrForbidden, got: %v", err)
 	}
 }
+
+// ============================================================
+// ISSUE-004: contract carries last submission + gate findings
+// ============================================================
+
+func TestBuildContract_IncludesLastAttemptAndFindings(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	store.artifacts["inst-1:nt-1"] = &ArtifactInfo{
+		ArtifactID:       "art-1",
+		ArtifactType:     "json",
+		ArtifactRevision: 2,
+		ContentHash:      "sha256:abc",
+		Content:          json.RawMessage(`{"result":"v1"}`),
+	}
+	svc := NewPluginService(store)
+
+	ctx := WithTraceAttribution(context.Background(), TraceAttribution{
+		TraceID: "trace-test-1", CallerID: "agent-1",
+	})
+	gateStatus := json.RawMessage(`{"nt-1":{"passed":false,"reasons":["missing field: result"],"quality_gate":{"hard_rule_violations":["H1"],"hard_rule_passed":false,"feedback":"redo"}}}`)
+
+	contract, err := svc.buildContract(
+		ctx, "inst-1", "task-1", "room-1", "nt-1", "wf-1",
+		store.workflows["wf-1"], 1, json.RawMessage(`{}`), gateStatus,
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	if contract.TraceID != "trace-test-1" {
+		t.Fatalf("trace id not propagated: %q", contract.TraceID)
+	}
+	if contract.LastAttempt == nil {
+		t.Fatal("expected last_attempt")
+	}
+	if contract.LastAttempt.ArtifactID != "art-1" || contract.LastAttempt.ArtifactRevision != 2 {
+		t.Fatalf("unexpected last_attempt: %+v", contract.LastAttempt)
+	}
+	if string(contract.LastAttempt.Content) != `{"result":"v1"}` {
+		t.Fatalf("content not carried: %s", contract.LastAttempt.Content)
+	}
+	for _, want := range []string{"missing field: result", "H1", "redo"} {
+		found := false
+		for _, f := range contract.LastGateFindings {
+			if f == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("missing finding %q in %v", want, contract.LastGateFindings)
+		}
+	}
+}
+
+func TestBuildContract_NoAttemptOnFirstRun(t *testing.T) {
+	store := newMockPluginStore()
+	setupTestRoom(store)
+	svc := NewPluginService(store)
+
+	contract, err := svc.buildContract(
+		context.Background(), "inst-2", "task-1", "room-1", "nt-1", "wf-1",
+		store.workflows["wf-1"], 0, json.RawMessage(`{}`), nil,
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if contract.LastAttempt != nil {
+		t.Fatalf("expected no last_attempt, got %+v", contract.LastAttempt)
+	}
+	if len(contract.LastGateFindings) != 0 {
+		t.Fatalf("expected no findings, got %v", contract.LastGateFindings)
+	}
+}

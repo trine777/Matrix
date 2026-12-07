@@ -79,6 +79,9 @@ type QualityGateDecl struct {
 	HardRules  []string               `yaml:"hard_rules,omitempty"`
 	Assessment map[string]interface{} `yaml:"assessment,omitempty"` // mode, threshold, dimensions
 	Config     map[string]interface{} `yaml:"config,omitempty"`
+	// WorldModel is passed through verbatim to the runtime world_model gate
+	// (domain / mode / min_health / block_on / max_advisories / fail_closed).
+	WorldModel map[string]interface{} `yaml:"world_model,omitempty"`
 }
 
 type QualityProfileRef struct {
