@@ -10,6 +10,7 @@ import (
 // AdminAccessLogEntry is one row of the admin_access_log table.
 // All admin endpoint hits — successful or not — produce one entry.
 type AdminAccessLogEntry struct {
+	TraceID    string
 	CallerID   string
 	Framework  string
 	Model      string
@@ -55,12 +56,12 @@ func (s *AdminAuditStore) LogAccess(ctx context.Context, e AdminAccessLogEntry) 
 
 	const q = `
 		INSERT INTO admin_access_log
-			(caller_id, framework, model, method, path,
+			(trace_id, caller_id, framework, model, method, path,
 			 auth_mode, auth_ok, status_code, ua, remote_addr)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::inet)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::inet)
 	`
 	_, err := s.pool.Exec(ctx, q,
-		e.CallerID, e.Framework, e.Model, e.Method, e.Path,
+		e.TraceID, e.CallerID, e.Framework, e.Model, e.Method, e.Path,
 		e.AuthMode, e.AuthOK, statusCode, e.UserAgent, remote)
 	return err
 }

@@ -17,16 +17,16 @@ type pluginHandler struct {
 // If svc is nil, all endpoints return 501 Not Implemented.
 func RegisterPluginRoutes(mux *http.ServeMux, svc *service.PluginService) {
 	h := &pluginHandler{svc: svc}
-	mux.HandleFunc("POST /api/plugin/request-plugin", h.requestPlugin)
-	mux.HandleFunc("POST /api/plugin/enter-room", h.enterRoom)
-	mux.HandleFunc("GET /api/plugin/contract/{instance_id}", h.getContract)
-	mux.HandleFunc("POST /api/plugin/submit-artifact", h.submitArtifact)
-	mux.HandleFunc("POST /api/plugin/finish-node", h.finishNode)
-	mux.HandleFunc("POST /api/plugin/heartbeat", h.heartbeat)
-	mux.HandleFunc("POST /api/plugin/block-instance", h.blockInstance)
-	mux.HandleFunc("POST /api/plugin/resume-instance", h.resumeInstance)
-	mux.HandleFunc("POST /api/plugin/force-release-seat", h.forceReleaseSeat)
-	mux.HandleFunc("POST /api/plugin/record-gate-approval", h.recordGateApproval)
+	mux.Handle("POST /api/plugin/request-plugin", withPluginTrace(http.HandlerFunc(h.requestPlugin)))
+	mux.Handle("POST /api/plugin/enter-room", withPluginTrace(http.HandlerFunc(h.enterRoom)))
+	mux.Handle("GET /api/plugin/contract/{instance_id}", withPluginTrace(http.HandlerFunc(h.getContract)))
+	mux.Handle("POST /api/plugin/submit-artifact", withPluginTrace(http.HandlerFunc(h.submitArtifact)))
+	mux.Handle("POST /api/plugin/finish-node", withPluginTrace(http.HandlerFunc(h.finishNode)))
+	mux.Handle("POST /api/plugin/heartbeat", withPluginTrace(http.HandlerFunc(h.heartbeat)))
+	mux.Handle("POST /api/plugin/block-instance", withPluginTrace(http.HandlerFunc(h.blockInstance)))
+	mux.Handle("POST /api/plugin/resume-instance", withPluginTrace(http.HandlerFunc(h.resumeInstance)))
+	mux.Handle("POST /api/plugin/force-release-seat", withPluginTrace(http.HandlerFunc(h.forceReleaseSeat)))
+	mux.Handle("POST /api/plugin/record-gate-approval", withPluginTrace(http.HandlerFunc(h.recordGateApproval)))
 }
 
 func (h *pluginHandler) requestPlugin(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +62,7 @@ func (h *pluginHandler) enterRoom(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err)
 		return
 	}
+	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -80,6 +81,7 @@ func (h *pluginHandler) getContract(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err)
 		return
 	}
+	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -98,13 +100,14 @@ func (h *pluginHandler) submitArtifact(w http.ResponseWriter, r *http.Request) {
 	// Service ignores empty headers — keeps back-compat for callers that
 	// didn't set them before attestation gate existed.
 	req.HeaderCallerID = strings.TrimSpace(r.Header.Get("X-Caller-ID"))
-	req.HeaderFramework = strings.TrimSpace(r.Header.Get("X-Framework"))
-	req.HeaderModel = strings.TrimSpace(r.Header.Get("X-Model"))
+	req.HeaderFramework = firstNonEmpty(r.Header.Get("X-Framework"), r.Header.Get("X-Agent-Framework"))
+	req.HeaderModel = firstNonEmpty(r.Header.Get("X-Model"), r.Header.Get("X-Agent-Model"))
 	resp, err := h.svc.SubmitArtifact(r.Context(), req)
 	if err != nil {
 		writePluginError(w, err)
 		return
 	}
+	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -123,6 +126,7 @@ func (h *pluginHandler) finishNode(w http.ResponseWriter, r *http.Request) {
 		writePluginError(w, err)
 		return
 	}
+	resp.TraceID = traceFromContext(r.Context()).TraceID
 	writeJSON(w, http.StatusOK, resp)
 }
 

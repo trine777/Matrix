@@ -1,6 +1,11 @@
 matrix:
   base_url: https://matrix-os.fly.dev
-  admin_secret: admin-secret
+  # 留空：必须通过 MATRIX_ADMIN_SECRET 环境变量提供。
+  # 仓库不再携带可用默认口令；留空启动会直接失败（fail-closed）。
+  # 本地开发示例：
+  #   export MATRIX_ADMIN_SECRET=dev-secret-change-me
+  #   export MATRIX_BASE_URL=http://127.0.0.1:8000
+  admin_secret: ""
 
 server:
   host: 0.0.0.0

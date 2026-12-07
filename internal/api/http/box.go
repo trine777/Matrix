@@ -1,5 +1,10 @@
 package http
 
+// Deprecated: Matrix Box API is frozen (2026-12-04).
+//
+// These routes stay for compatibility; new artifact storage should go through
+// box-model. See docs/_process/ops/2026-12-04-box-deprecation.md.
+
 import (
 	"encoding/json"
 	"net/http"

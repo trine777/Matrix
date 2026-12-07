@@ -209,24 +209,6 @@ type MCPInfo struct {
 	MountedAt time.Time       `json:"mounted_at"`
 }
 
-// MCPBrief is the minimal MCP info injected into task contracts.
-type MCPBrief struct {
-	MCPKey   string          `json:"mcp_key"`
-	MCPType  string          `json:"mcp_type"`
-	Endpoint string          `json:"endpoint"`
-	Config   json.RawMessage `json:"config,omitempty"`
-}
-
-// MCPBriefInfo is the public-facing MCP view (no config/credentials).
-type MCPBriefInfo struct {
-	AreaID    string    `json:"area_id"`
-	MCPKey    string    `json:"mcp_key"`
-	MCPType   string    `json:"mcp_type"`
-	Endpoint  string    `json:"endpoint"`
-	Status    string    `json:"status"`
-	MountedAt time.Time `json:"mounted_at"`
-}
-
 type AreaOverview struct {
 	Area  AreaInfo         `json:"area"`
 	Rooms []AreaRoomInfo   `json:"rooms"`

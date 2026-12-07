@@ -2,7 +2,9 @@ package http
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -37,18 +39,18 @@ type AdminAuthConfig struct {
 }
 
 // RequireAdminToken returns a middleware that gates admin endpoints with:
-//   1. Bearer token (primary or next, ConstantTimeCompare)
-//   2. D27 triple headers (X-Caller-ID + X-Framework + X-Model — all required)
-//   3. Audit row write to admin_access_log (best-effort, async)
+//  1. Bearer token (primary or next, ConstantTimeCompare)
+//  2. D27 triple headers (X-Caller-ID + X-Framework + X-Model — all required)
+//  3. Audit row write to admin_access_log (best-effort, async)
 //
 // Behavior matrix:
 //
-//   No primary token configured        → 503 Service Unavailable
-//   Missing D27 triple                 → 401 (always; not affected by warn mode)
-//   Bearer token mismatch / missing
-//     mode=enforce                     → 401
-//     mode=warn                        → pass through, log warn + audit row auth_ok=false
-//   All checks pass                    → next.ServeHTTP, log info + audit row auth_ok=true
+//	No primary token configured        → 503 Service Unavailable
+//	Missing D27 triple                 → 401 (always; not affected by warn mode)
+//	Bearer token mismatch / missing
+//	  mode=enforce                     → 401
+//	  mode=warn                        → pass through, log warn + audit row auth_ok=false
+//	All checks pass                    → next.ServeHTTP, log info + audit row auth_ok=true
 //
 // The audit write happens in a goroutine with a 2s timeout; failures are
 // logged but never propagate to the request.
@@ -63,8 +65,22 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 
 			// 2. D27 triple required (always, even in warn mode).
 			caller := strings.TrimSpace(r.Header.Get("X-Caller-ID"))
+			// Canonical names are X-Agent-Framework / X-Agent-Model; the
+			// legacy X-Framework / X-Model short forms remain accepted so
+			// existing callers keep working.
 			fw := strings.TrimSpace(r.Header.Get("X-Framework"))
+			if fw == "" {
+				fw = strings.TrimSpace(r.Header.Get("X-Agent-Framework"))
+			}
 			model := strings.TrimSpace(r.Header.Get("X-Model"))
+			if model == "" {
+				model = strings.TrimSpace(r.Header.Get("X-Agent-Model"))
+			}
+			traceID := strings.TrimSpace(r.Header.Get("X-Trace-ID"))
+			if traceID == "" {
+				traceID = "mtx-" + randomHex(16)
+			}
+			w.Header().Set("X-Trace-ID", traceID)
 			if caller == "" || fw == "" || model == "" {
 				writeError(w, http.StatusUnauthorized, "missing D27 triple headers (X-Caller-ID, X-Framework, X-Model)")
 				return
@@ -81,6 +97,7 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 			// Always emit an audit row (success or failure).
 			defer func() {
 				go writeAdminAuditAsync(cfg.AuditStore, pgstore.AdminAccessLogEntry{
+					TraceID:    traceID,
 					CallerID:   caller,
 					Framework:  fw,
 					Model:      model,
@@ -96,7 +113,7 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 			if !authOK {
 				slog.Warn("admin.auth.fail",
 					"method", r.Method, "path", r.URL.Path,
-					"caller_id", caller, "framework", fw, "model", model,
+					"caller_id", caller, "framework", fw, "model", model, "trace_id", traceID,
 					"mode", mode,
 					"remote", r.RemoteAddr,
 					"ua", r.UserAgent())
@@ -107,7 +124,7 @@ func RequireAdminToken(cfg AdminAuthConfig) func(http.Handler) http.Handler {
 				// warn mode: pass through
 			} else {
 				slog.Info("admin.access",
-					"method", r.Method, "path", r.URL.Path,
+					"method", r.Method, "path", r.URL.Path, "trace_id", traceID,
 					"caller_id", caller, "framework", fw, "model", model)
 			}
 
@@ -151,4 +168,14 @@ func writeAdminAuditAsync(store *pgstore.AdminAuditStore, entry pgstore.AdminAcc
 			"caller_id", entry.CallerID,
 			"path", entry.Path)
 	}
+}
+
+// randomHex returns n random bytes as hex; used for trace ids when the caller
+// did not provide X-Trace-ID.
+func randomHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b)
 }

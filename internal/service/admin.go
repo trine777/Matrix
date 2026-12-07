@@ -2,35 +2,28 @@ package service
 
 import (
 	"context"
+
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/windborneos/matrix/internal/errs"
 	"sort"
 )
 
-// Domain errors returned by AdminService methods.
+// Domain errors returned by AdminService methods — aliases into internal/errs.
 var (
-	ErrAlreadyExists   = errors.New("already exists")
-	ErrNotFound        = errors.New("not found")
-	ErrTaskIDConflict  = errors.New("task_id already exists")
-	ErrPayloadMismatch = errors.New("idempotency_key reused with different payload")
+	ErrAlreadyExists   = errs.ErrAlreadyExists
+	ErrNotFound        = errs.ErrNotFound
+	ErrTaskIDConflict  = errs.ErrTaskIDConflict
+	ErrPayloadMismatch = errs.ErrPayloadMismatch
 )
 
-// ValidationError indicates a client-supplied value is invalid.
-type ValidationError struct {
-	Field   string
-	Message string
-}
-
-func (e *ValidationError) Error() string {
-	if e.Field != "" {
-		return e.Field + ": " + e.Message
-	}
-	return e.Message
-}
+// ValidationError is re-exported from internal/errs (type alias keeps
+// *service.ValidationError and *errs.ValidationError identical).
+type ValidationError = errs.ValidationError
 
 func validationErr(field, msg string) error {
-	return &ValidationError{Field: field, Message: msg}
+	return errs.NewValidation(field, msg)
 }
 
 // AdminStore abstracts persistence for definition asset registration.
@@ -163,23 +156,23 @@ type WorkflowPathRef struct {
 }
 
 type RegisterRoomReq struct {
-	RoomDefinitionID   string             `json:"room_definition_id"`
-	RoomKey            string             `json:"room_key"`
-	OwnerID            string             `json:"owner_id,omitempty"`
-	Version            int                `json:"version"`
-	SupersedesID       string             `json:"supersedes_id,omitempty"`
-	AcceptedTaskTypes  []string           `json:"accepted_task_types"`
-	InputSchema        json.RawMessage    `json:"input_schema"`
-	WorkflowPaths      json.RawMessage    `json:"workflow_paths"`
-	CapabilityBindings json.RawMessage    `json:"capability_bindings"`
-	MemorySlots        json.RawMessage    `json:"memory_slots"`
-	QualityGates       json.RawMessage    `json:"quality_gates"`
-	OutputSchema       json.RawMessage    `json:"output_schema"`
-	SeatPolicy         json.RawMessage    `json:"seat_policy"`
-	InstancePolicy     json.RawMessage    `json:"instance_policy"`
-	ReviewPolicy       json.RawMessage    `json:"review_policy,omitempty"`
-	DispatchRules      json.RawMessage    `json:"dispatch_rules"`
-	XingjiSpecs        json.RawMessage    `json:"xingji_specs"`
+	RoomDefinitionID   string               `json:"room_definition_id"`
+	RoomKey            string               `json:"room_key"`
+	OwnerID            string               `json:"owner_id,omitempty"`
+	Version            int                  `json:"version"`
+	SupersedesID       string               `json:"supersedes_id,omitempty"`
+	AcceptedTaskTypes  []string             `json:"accepted_task_types"`
+	InputSchema        json.RawMessage      `json:"input_schema"`
+	WorkflowPaths      json.RawMessage      `json:"workflow_paths"`
+	CapabilityBindings json.RawMessage      `json:"capability_bindings"`
+	MemorySlots        json.RawMessage      `json:"memory_slots"`
+	QualityGates       json.RawMessage      `json:"quality_gates"`
+	OutputSchema       json.RawMessage      `json:"output_schema"`
+	SeatPolicy         json.RawMessage      `json:"seat_policy"`
+	InstancePolicy     json.RawMessage      `json:"instance_policy"`
+	ReviewPolicy       json.RawMessage      `json:"review_policy,omitempty"`
+	DispatchRules      json.RawMessage      `json:"dispatch_rules"`
+	XingjiSpecs        json.RawMessage      `json:"xingji_specs"`
 	AuthorizedAgents   []AuthorizedAgentReq `json:"authorized_agents,omitempty"`
 }
 
@@ -192,7 +185,7 @@ type UpdateRoomParams struct {
 	// F1 A4.1: caller opt-in to preserve auto_metrics/feedback_metrics per
 	// path_id when replacing workflow_paths. env MATRIX_VARIANCE_PRESERVE_
 	// METRICS_ON_UPDATE=true can flip this on globally for rollout/rollback.
-	PreserveMetrics    bool            `json:"preserve_metrics,omitempty"`
+	PreserveMetrics bool `json:"preserve_metrics,omitempty"`
 }
 
 // AuthEntry is passed to the store for auth_registry insertion.
