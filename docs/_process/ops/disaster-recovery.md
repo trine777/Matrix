@@ -1,4 +1,7 @@
 # Matrix Disaster Recovery Runbook
+> **注意（2026-12-07）**：Fly.io 已废弃，本文件保留为历史 runbook。
+> 当前部署方式见 `docs/ops/deploy-local.md`（本地 Docker Compose）。
+
 
 Status: `v0.1 — baseline`
 Last updated: `2026-04-17`

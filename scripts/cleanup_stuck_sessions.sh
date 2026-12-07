@@ -9,7 +9,7 @@
 
 set -euo pipefail
 
-BASE="${MATRIX_URL:-https://matrix-os.fly.dev}"
+BASE="${MATRIX_URL:-http://127.0.0.1:8090}"
 OWNER="${OWNER_ID:-trine}"
 ADMIN_SECRET="${ADMIN_SECRET:-admin-secret}"
 DRY_RUN=true
