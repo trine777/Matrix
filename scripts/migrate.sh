@@ -1,7 +1,8 @@
 #!/bin/sh
 # migrate.sh — Apply pending DB migrations, tracked by schema_migrations table.
 #
-# Invoked by Fly's [deploy] release_command before each deploy.
+# Invoked by the API container entrypoint (docker-compose.local.yml)
+# and by CI before tests.
 # Safe to run repeatedly: already-applied migrations are skipped.
 #
 # Requires: $DATABASE_URL, psql (postgresql-client)

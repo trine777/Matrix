@@ -1,5 +1,5 @@
 matrix:
-  base_url: https://matrix-os.fly.dev
+  base_url: http://127.0.0.1:8090
   # 留空：必须通过 MATRIX_ADMIN_SECRET 环境变量提供。
   # 仓库不再携带可用默认口令；留空启动会直接失败（fail-closed）。
   # 本地开发示例：

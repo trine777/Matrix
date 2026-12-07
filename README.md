@@ -53,7 +53,7 @@ bash scripts/register_defi_engine.sh http://localhost:8000 owner-id
 
 ## Production
 
-Live on Fly.io: `matrix-os.fly.dev`
+本地运行：`docker compose -f docker-compose.local.yml up -d --build` → `http://127.0.0.1:8090`
 
 ## API
 
